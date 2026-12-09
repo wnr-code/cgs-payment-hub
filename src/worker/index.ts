@@ -1,0 +1,124 @@
+import { authenticateAdmin } from './auth';
+import { createApplication, configureTrakteerConnector, getAdminOverview, getAdminSettings, getTrakteerConnector, listApplications, listAuditLogs, listPaymentEvents, listWebhookDeliveries, updateApplication } from './admin';
+import { HttpError } from './errors';
+import { errorResponse, jsonResponse, requestId as getRequestId, withSecurityHeaders } from './http';
+import { createPayment, getCheckoutInfo, getOrderStatus, getPayment, listAppPayments } from './payments';
+import { expirePendingPayments, processPendingDeliveries } from './outbox';
+import { handleTrakteerWebhook, replayWebhookDelivery } from './webhooks';
+import type { Env } from './types';
+
+async function serveAsset(request: Request, env: Env, pathname?: string): Promise<Response> {
+  if (!env.ASSETS) throw new HttpError(503, 'assets_not_configured', 'Static asset binding ASSETS belum dikonfigurasi.');
+  const assetUrl = new URL(pathname ?? new URL(request.url).pathname, request.url);
+  const assetRequest = new Request(assetUrl, request);
+  return withSecurityHeaders(await env.ASSETS.fetch(assetRequest));
+}
+
+function decodePathSegment(value: string): string {
+  try { return decodeURIComponent(value); } catch { throw new HttpError(400, 'invalid_path', 'Path tidak valid.'); }
+}
+
+async function route(request: Request, env: Env, executionContext: ExecutionContext, reqId: string): Promise<Response> {
+  const url = new URL(request.url);
+  const path = url.pathname.replace(/\/$/, '') || '/';
+  const method = request.method.toUpperCase();
+
+  if (path === '/healthz' || path === '/api/v1/health') {
+    if (method !== 'GET') throw new HttpError(405, 'method_not_allowed', 'Gunakan GET.');
+    try {
+      await env['bin-pay'].prepare('SELECT 1 AS ok').first();
+      return jsonResponse({ status: 'ok', service: 'cgs-payment-hub', d1_binding: 'bin-pay', request_id: reqId });
+    } catch {
+      throw new HttpError(503, 'database_unavailable', 'D1 belum siap. Jalankan migrasi terlebih dahulu.');
+    }
+  }
+
+  if (path === '/api/v1/payments/create' || path === '/api/v1/intents') {
+    if (method !== 'POST') throw new HttpError(405, 'method_not_allowed', 'Gunakan POST.');
+    return createPayment(request, env);
+  }
+  if (path === '/api/v1/payments') {
+    if (method !== 'GET') throw new HttpError(405, 'method_not_allowed', 'Gunakan GET.');
+    return listAppPayments(request, env);
+  }
+
+  const paymentMatch = path.match(/^\/api\/v1\/payments\/([^/]+)$/);
+  if (paymentMatch) {
+    if (method !== 'GET') throw new HttpError(405, 'method_not_allowed', 'Gunakan GET.');
+    return getPayment(request, env, decodePathSegment(paymentMatch[1]));
+  }
+  const orderMatch = path.match(/^\/api\/v1\/orders\/([^/]+)\/status$/);
+  if (orderMatch) {
+    if (method !== 'GET') throw new HttpError(405, 'method_not_allowed', 'Gunakan GET.');
+    return getOrderStatus(request, env, decodePathSegment(orderMatch[1]));
+  }
+
+  const checkoutApiMatch = path.match(/^\/api\/v1\/checkout\/([^/]+)$/);
+  if (checkoutApiMatch) {
+    if (method !== 'GET') throw new HttpError(405, 'method_not_allowed', 'Gunakan GET.');
+    const info = await getCheckoutInfo(env, decodePathSegment(checkoutApiMatch[1]));
+    return jsonResponse(info);
+  }
+  const checkoutPageMatch = path.match(/^\/checkout\/([^/]+)$/);
+  if (checkoutPageMatch) {
+    if (method !== 'GET') throw new HttpError(405, 'method_not_allowed', 'Gunakan GET.');
+    await getCheckoutInfo(env, decodePathSegment(checkoutPageMatch[1]));
+    return serveAsset(request, env, '/checkout.html');
+  }
+
+  if (path === '/api/v1/webhooks/trakteer' || path === '/api/v1/trakteer/webhook-ingress') {
+    if (method !== 'POST') throw new HttpError(405, 'method_not_allowed', 'Gunakan POST.');
+    return handleTrakteerWebhook(request, env, executionContext, reqId);
+  }
+  if (path === '/api/v1/webhooks/replay') {
+    if (method !== 'POST') throw new HttpError(405, 'method_not_allowed', 'Gunakan POST.');
+    const actor = await authenticateAdmin(request, env);
+    return replayWebhookDelivery(request, env, reqId, actor);
+  }
+
+  if (path === '/api/v1/admin/overview' && method === 'GET') return getAdminOverview(request, env);
+  if (path === '/api/v1/admin/settings' && method === 'GET') return getAdminSettings(request, env);
+  if (path === '/api/v1/admin/applications') {
+    if (method === 'GET') return listApplications(request, env);
+    if (method === 'POST') return createApplication(request, env, reqId);
+    throw new HttpError(405, 'method_not_allowed', 'Gunakan GET atau POST.');
+  }
+  const applicationMatch = path.match(/^\/api\/v1\/admin\/applications\/([^/]+)$/);
+  if (applicationMatch) {
+    if (method !== 'PUT') throw new HttpError(405, 'method_not_allowed', 'Gunakan PUT.');
+    return updateApplication(request, env, decodePathSegment(applicationMatch[1]), reqId);
+  }
+  if (path === '/api/v1/admin/providers/trakteer') {
+    if (method === 'GET') return getTrakteerConnector(request, env);
+    if (method === 'PUT') return configureTrakteerConnector(request, env, reqId);
+    throw new HttpError(405, 'method_not_allowed', 'Gunakan GET atau PUT.');
+  }
+  if (path === '/api/v1/admin/webhook-deliveries' && method === 'GET') return listWebhookDeliveries(request, env);
+  if (path === '/api/v1/admin/audit-logs' && method === 'GET') return listAuditLogs(request, env);
+  if (path === '/api/v1/admin/payment-events' && method === 'GET') return listPaymentEvents(request, env);
+
+  if (path === '/' || path === '/index.html') return serveAsset(request, env, '/cgs_payment_hub.html');
+  return serveAsset(request, env);
+}
+
+const worker = {
+  async fetch(request: Request, env: Env, executionContext: ExecutionContext): Promise<Response> {
+    const reqId = getRequestId(request);
+    try {
+      return await route(request, env, executionContext, reqId);
+    } catch (error) {
+      if (!(error instanceof HttpError)) {
+        console.error('CGS Payment Hub request failed', reqId);
+      }
+      return errorResponse(error, reqId);
+    }
+  },
+  async scheduled(_controller: ScheduledController, env: Env, executionContext: ExecutionContext): Promise<void> {
+    executionContext.waitUntil((async () => {
+      await expirePendingPayments(env);
+      await processPendingDeliveries(env, 20);
+    })());
+  },
+};
+
+export default worker;

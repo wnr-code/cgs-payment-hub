@@ -1,0 +1,60 @@
+export interface Env {
+  'bin-pay': D1Database;
+  ASSETS: Fetcher;
+  PUBLIC_BASE_URL?: string;
+  ENVIRONMENT?: string;
+  ADMIN_API_KEY?: string;
+  CHECKOUT_TOKEN_SECRET?: string;
+  CREDENTIALS_ENCRYPTION_KEY?: string;
+}
+
+export interface AppAuth {
+  appId: string;
+  appName: string;
+  credentialId: string;
+}
+
+export interface AdminAuth {
+  id: string;
+  displayName: string;
+}
+
+export interface PaymentRow {
+  id: string;
+  order_id: string;
+  app_id: string;
+  reference_code: string;
+  amount: number;
+  currency: string;
+  status: string;
+  checkout_token_hash: string;
+  expires_at: string;
+  created_at: string;
+  updated_at: string;
+  paid_at: string | null;
+  provider_reference: string | null;
+  instructions_json: string | null;
+  order_description: string | null;
+  external_reference: string | null;
+  app_name: string;
+  app_webhook_url?: string | null;
+  app_webhook_secret_ciphertext?: string;
+}
+
+export interface WebhookEventPayload {
+  id: string;
+  event: string;
+  data: {
+    payment_id?: string;
+    order_id?: string;
+    app_id?: string;
+    reference_code?: string;
+    external_reference?: string;
+    provider?: string;
+    provider_reference: string;
+    amount: number;
+    currency: string;
+    status: string;
+    paid_at?: string;
+  };
+}
