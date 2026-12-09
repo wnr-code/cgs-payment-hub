@@ -1,5 +1,5 @@
 name = "cgs-payment-hub"
-account_id = "880c5e424f64b605d1f118776956fd0"
+account_id = "880c5e424f64b605d1f118776956fd0b"
 main = "src/worker/index.ts"
 compatibility_date = "2026-12-09"
 workers_dev = true
