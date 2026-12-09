@@ -8,6 +8,12 @@ workers_dev = true
 PUBLIC_BASE_URL = "https://pay.cgs.my.id"
 ENVIRONMENT = "production"
 
+# PR previews must not connect to production D1 or expose live checkout URLs.
+# Add a dedicated preview D1 binding only after a separate staging database exists.
+[previews.vars]
+PUBLIC_BASE_URL = "https://preview.invalid"
+ENVIRONMENT = "preview"
+
 [[d1_databases]]
 binding = "bin-pay"
 database_name = "cgs-payment-hub"

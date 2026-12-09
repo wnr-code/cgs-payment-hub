@@ -59,6 +59,10 @@ Cloudflare Workers + D1 payment orchestration scaffold for `pay.cgs.my.id`. The 
 - Put the admin UI and `/api/v1/admin/*` behind Cloudflare Access or an equivalent trusted access policy. The admin key is held only in page memory by the dashboard, but same-origin XSS prevention and network access restrictions remain important.
 - Keep `CREDENTIALS_ENCRYPTION_KEY` stable and backed up. Rotating it requires re-encrypting stored provider and application webhook secrets before the old key is discarded.
 
+## Worker previews
+
+Cloudflare PR previews use `ENVIRONMENT=preview` and `https://preview.invalid` and intentionally have no D1 binding. This keeps preview builds isolated from production payments and prevents live checkout URLs from being generated. Static UI can be previewed; API and checkout routes return 503 until a dedicated staging D1 database is provisioned and added under `[previews.d1_databases]`. Do not reuse the production D1 ID for branch previews.
+
 ## Payment lifecycle
 
 1. An application backend authenticates with its `cgs_live_…` API key and calls `POST /api/v1/payments/create` with an `Idempotency-Key`.
