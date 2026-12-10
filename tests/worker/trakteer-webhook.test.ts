@@ -160,6 +160,7 @@ function databaseFor(ciphertext: string, payment = makePayment()) {
                 amount: bindings[8],
                 currency: bindings[9],
                 provider_reference: bindings[10],
+                payload_summary_json: bindings[11],
               });
             }
           } else if (sql.includes('UPDATE payments')) {
@@ -257,6 +258,7 @@ describe('Trakteer webhook authentication and settlement policy', () => {
       transaction_id: 9001,
       supporter_message: `Donasi [${referenceCode}]`,
       price: '15000',
+      net_amount: '14250',
       currency: 'idr',
       status: 'success',
     }, 'shared-token')).toMatchObject({
@@ -264,6 +266,8 @@ describe('Trakteer webhook authentication and settlement policy', () => {
       eventType: 'trakteer.transaction',
       referenceCode,
       amount: 15_000,
+      price: 15_000,
+      netAmount: 14_250,
       currency: 'IDR',
       authMethod: 'shared-token',
       signatureVerified: false,
@@ -302,7 +306,7 @@ describe('Trakteer webhook authentication and settlement policy', () => {
     const { context, pending } = executionContext();
 
     const response = await handleTrakteerWebhook(
-      nativeTestRequest(nativeToken), env, context, 'req_native_paid',
+      nativeTestRequest(nativeToken, { net_amount: 14_250 }), env, context, 'req_native_paid',
     );
     await Promise.all(pending);
 
@@ -330,8 +334,41 @@ describe('Trakteer webhook authentication and settlement policy', () => {
         currency: 'IDR',
       }),
     ]);
+    expect(JSON.parse(String([...state.events.values()][0]?.payload_summary_json))).toMatchObject({
+      amount: 15_000,
+      price: 15_000,
+      net_amount: 14_250,
+      matched_amount: 15_000,
+      matched_amount_source: 'price',
+    });
     expect(state.deliveries).toHaveLength(1);
     expect(state.auditActions).toContain('payment.paid_verified');
+  });
+
+  it('matches net_amount exactly when the supporter pays the platform fee', async () => {
+    const payment = makePayment({ amount: 10_000, requested_amount: 10_000, app_webhook_url: null });
+    const { database, state } = databaseFor('unused', payment);
+    const env = { 'bin-pay': database, TRAKTEER_WEBHOOK_TOKEN: nativeToken } as unknown as Env;
+
+    const response = await handleTrakteerWebhook(
+      nativeTestRequest(nativeToken, { price: 10_500, net_amount: 10_000 }),
+      env,
+      executionContext().context,
+      'req_supporter_fee_paid',
+    );
+
+    expect(response.status).toBe(200);
+    expect(await response.json()).toMatchObject({ status: 'PAID', payment_id: payment.id });
+    expect(state.payment.status).toBe('PAID');
+    const acceptedEvent = [...state.events.values()][0];
+    expect(acceptedEvent).toMatchObject({ disposition: 'ACCEPTED', amount: 10_000 });
+    expect(JSON.parse(String(acceptedEvent?.payload_summary_json))).toMatchObject({
+      amount: 10_500,
+      price: 10_500,
+      net_amount: 10_000,
+      matched_amount: 10_000,
+      matched_amount_source: 'net_amount',
+    });
   });
 
   it('uses the encrypted D1 fallback token when the Worker secret is absent', async () => {
@@ -354,7 +391,7 @@ describe('Trakteer webhook authentication and settlement policy', () => {
     const env = { 'bin-pay': database, TRAKTEER_WEBHOOK_TOKEN: nativeToken } as unknown as Env;
 
     const response = await handleTrakteerWebhook(
-      nativeTestRequest(nativeToken, { price: 14_999 }), env, executionContext().context, 'req_amount_mismatch',
+      nativeTestRequest(nativeToken, { price: 15_500, net_amount: 15_499 }), env, executionContext().context, 'req_amount_mismatch',
     );
 
     expect(response.status).toBe(200);

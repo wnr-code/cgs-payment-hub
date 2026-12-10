@@ -22,6 +22,8 @@ interface ProviderEventInput {
   referenceCode: string | null;
   providerReference: string;
   amount: number;
+  price: number | null;
+  netAmount: number | null;
   currency: string;
   paidAt: string;
   authMethod: ProviderAuthMethod;
@@ -110,6 +112,12 @@ export function parseTrakteerProviderEvent(value: unknown, authMethod: ProviderA
   const transactionAmount = data.amount ?? data.price ?? data.paid_amount ?? data.support_amount ??
     root.amount ?? root.price ?? root.paid_amount ?? root.support_amount;
   const amount = parseProviderAmount(transactionAmount);
+  const priceValue = data.price ?? root.price;
+  const price = priceValue === undefined || priceValue === null ? null : parseProviderAmount(priceValue);
+  const netAmountValue = data.net_amount ?? root.net_amount;
+  const netAmount = netAmountValue === undefined || netAmountValue === null
+    ? null
+    : parseProviderAmount(netAmountValue);
   const currency = requiredString(data.currency ?? root.currency, 'currency', 8).toUpperCase();
   const providerReference = optionalString(
     data.provider_reference ?? data.order_id ?? root.provider_reference ?? root.order_id,
@@ -130,6 +138,8 @@ export function parseTrakteerProviderEvent(value: unknown, authMethod: ProviderA
     referenceCode,
     providerReference,
     amount,
+    price,
+    netAmount,
     currency,
     paidAt: paidAt.toISOString(),
     authMethod,
@@ -256,6 +266,8 @@ async function recordRejectedEvent(
     auth_method: event.authMethod,
     reference_code: event.referenceCode,
     amount: event.amount,
+    price: event.price,
+    net_amount: event.netAmount,
     currency: event.currency,
     provider_reference: event.providerReference,
     disposition,
@@ -380,7 +392,7 @@ export async function handleTrakteerWebhook(
     await recordRejectedEvent(env, provider.id, event, bodyHash, payment, 'CURRENCY_MISMATCH', requestId);
     return rejectedEventResponse(event, 'CURRENCY_MISMATCH', payment.id);
   }
-  if (event.amount !== payment.amount) {
+  if (event.amount !== payment.amount && event.price !== payment.amount && event.netAmount !== payment.amount) {
     await recordRejectedEvent(env, provider.id, event, bodyHash, payment, 'AMOUNT_MISMATCH', requestId);
     return rejectedEventResponse(event, 'AMOUNT_MISMATCH', payment.id);
   }
@@ -410,16 +422,27 @@ export async function handleTrakteerWebhook(
     },
   };
   const payloadJson = JSON.stringify(webhookPayload);
+  const matchedAmountSource = event.price === payment.amount
+    ? 'price'
+    : event.amount === payment.amount
+      ? 'amount'
+      : 'net_amount';
   const summary = {
     event: event.eventType,
     auth_method: event.authMethod,
     reference_code: event.referenceCode,
     amount: event.amount,
+    price: event.price,
+    net_amount: event.netAmount,
+    matched_amount: payment.amount,
+    matched_amount_source: matchedAmountSource,
     currency: event.currency,
     provider_reference: event.providerReference,
     disposition: 'ACCEPTED',
   };
 
+  // The database PAID guard requires payment_events.amount to equal the billed
+  // amount. Raw provider amount/price/net_amount remain in the event summary.
   await env['bin-pay'].batch([
     env['bin-pay'].prepare(
       `INSERT INTO payment_events
@@ -434,8 +457,8 @@ export async function handleTrakteerWebhook(
        )
        ON CONFLICT(provider_account_id, provider_event_id) DO NOTHING`,
     ).bind(eventRowId, provider.id, event.providerEventId, event.eventType, payment.id, bodyHash,
-      event.signatureVerified ? 1 : 0, event.authMethod, event.amount, event.currency, event.providerReference,
-      JSON.stringify(summary), now, now, payment.id, provider.id, event.referenceCode, event.amount, event.currency, now),
+      event.signatureVerified ? 1 : 0, event.authMethod, payment.amount, event.currency, event.providerReference,
+      JSON.stringify(summary), now, now, payment.id, provider.id, event.referenceCode, payment.amount, event.currency, now),
     env['bin-pay'].prepare(
       `UPDATE payments
        SET status = 'PAID', provider_account_id = ?, provider_reference = ?, provider_event_id = ?,
@@ -449,7 +472,7 @@ export async function handleTrakteerWebhook(
              AND e.auth_method = ? AND e.signature_verified = ?
          )`,
     ).bind(provider.id, event.providerReference, event.providerEventId, eventRowId, event.paidAt, now,
-      payment.id, provider.id, event.referenceCode, event.amount, event.currency, now,
+      payment.id, provider.id, event.referenceCode, payment.amount, event.currency, now,
       eventRowId, provider.id, event.providerEventId, bodyHash, event.authMethod, event.signatureVerified ? 1 : 0),
     env['bin-pay'].prepare(
       `UPDATE orders SET status = 'PAID', paid_at = ?, updated_at = ?
@@ -476,6 +499,10 @@ export async function handleTrakteerWebhook(
       auth_method: event.authMethod,
       reference_code: event.referenceCode,
       amount: event.amount,
+      price: event.price,
+      net_amount: event.netAmount,
+      matched_amount: payment.amount,
+      matched_amount_source: matchedAmountSource,
       requested_amount: payment.requested_amount ?? payment.amount,
       currency: event.currency,
     }), requestId, now, payment.id, eventRowId),

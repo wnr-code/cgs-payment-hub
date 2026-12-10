@@ -1,5 +1,7 @@
 # Daftar Fitur & Alur Logika — CGS Payment Hub
 
+> Acuan tambahan untuk rancangan white-label/kuota tenant, Login/Register, dan dasbor Owner/Tenant: [feature-flow-reference-white-label.md](feature-flow-reference-white-label.md). Catatan keamanan dan rekonsiliasi status disertakan di dokumen tersebut.
+
 Acuan proyek: Cloudflare Workers + D1 (`bin-pay` → `paycgs-hub`), satu akun Trakteer untuk multi-aplikasi (Quran Digital, Cybersecurity, Buku Tamu, Shortlink/Bio), PWA dan TWA Android.
 
 > Disalin sebagai acuan proyek dari spesifikasi pemilik. Nilai kredensial yang mungkin ada di sumber sengaja tidak disalin. Jangan menyimpan token Trakteer, admin key, atau `whSecret` di dokumentasi; fingerprint Android hanya dipasang pada Digital Asset Links setelah diterima dari pemilik keystore.
@@ -9,7 +11,7 @@ Acuan proyek: Cloudflare Workers + D1 (`bin-pay` → `paycgs-hub`), satu akun Tr
 1. Trakteer mengirim `POST /api/v1/webhooks/trakteer` dengan `X-Webhook-Token` dan data transaksi native.
 2. Worker memeriksa token dari Worker secret `TRAKTEER_WEBHOOK_TOKEN` terlebih dahulu; bila tidak tersedia, gunakan token connector yang dienkripsi di D1. Token tidak valid harus gagal tertutup.
 3. `transaction_id` menjadi kunci idempotensi. Pengulangan identik dijawab `200` tanpa transisi kedua; penggunaan ID yang sama dengan body berbeda dicatat sebagai konflik.
-4. Korelasi referensi (misalnya `[QRN-…]`, `[SEC-…]`, `[BTM-…]`), nominal dan `IDR` harus cocok persis. Payment harus masih `PENDING` dan belum kedaluwarsa.
+4. Korelasi referensi (misalnya `[QRN-…]`, `[SEC-…]`, `[BTM-…]`) dan mata uang `IDR` harus cocok. Di branch kerja ini, nominal yang ditagih harus sama persis dengan salah satu field `amount`, `price`, atau `net_amount`; tidak ada toleransi untuk overpayment atau selisih. Arti field aktual—khususnya hubungan gross vs. supporter-paid `net_amount` saat biaya berlaku—masih perlu dikonfirmasi dari kontrak payload resmi atau transaksi live terkontrol sebelum rilis. Payment harus masih `PENDING` dan belum kedaluwarsa.
 5. Event native yang terautentikasi dapat mengubah payment dan order menjadi `PAID` tanpa menunggu settlement HMAC eksternal. Event, hasil, audit, dan relay disimpan di D1. Event berbeda yang berlomba pada payment yang sama tidak boleh tercatat `ACCEPTED` bila payment telah berubah.
 6. Webhook autentik yang sudah diproses atau ditolak secara deterministik dijawab `200` untuk mencegah retry provider yang tidak berguna; autentikasi salah tetap `401`.
 
