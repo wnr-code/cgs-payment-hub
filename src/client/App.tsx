@@ -26,6 +26,7 @@ import {
   Settings,
   ShieldCheck,
   Sun,
+  Trash2,
   Webhook,
   WifiOff,
   X,
@@ -129,7 +130,9 @@ interface Application {
   created_at: string;
   updated_at: string;
   active_credentials: number;
+  order_count: number;
   payment_count: number;
+  delivery_count: number;
 }
 
 interface ApplicationCredentials {
@@ -240,6 +243,10 @@ function formatDate(value?: string | null): string {
   return new Intl.DateTimeFormat('id-ID', { dateStyle: 'medium', timeStyle: 'short' }).format(date);
 }
 
+function applicationHasHistory(application: Application): boolean {
+  return application.order_count > 0 || application.payment_count > 0 || application.delivery_count > 0;
+}
+
 function statusClass(status: string): string {
   switch (status.toUpperCase()) {
     case 'DELIVERED':
@@ -299,6 +306,7 @@ function App() {
   const [newAppDescription, setNewAppDescription] = useState('');
   const [newAppWebhookUrl, setNewAppWebhookUrl] = useState('');
   const [savingApplication, setSavingApplication] = useState(false);
+  const [deletingApplication, setDeletingApplication] = useState(false);
   const [createdCredentials, setCreatedCredentials] = useState<ApplicationCredentials | null>(null);
   const [settings, setSettings] = useState<SettingsData | null>(null);
   const [deliveryFilter, setDeliveryFilter] = useState(() => readPreference('delivery-status-filter', PERSISTED_FILTERS['delivery-status-filter']));
@@ -514,7 +522,9 @@ function App() {
         created_at: now,
         updated_at: now,
         active_credentials: 1,
+        order_count: 0,
         payment_count: 0,
+        delivery_count: 0,
       };
       setApplications((current) => [application, ...current.filter((item) => item.id !== application.id)]);
       setSelectedApplicationId(application.id);
@@ -567,6 +577,34 @@ function App() {
       setError(err instanceof Error ? err.message : 'Gagal menyimpan aplikasi.');
     } finally {
       setSavingApplication(false);
+    }
+  };
+
+  const deleteSelectedApplication = async () => {
+    if (!selectedApplication) return;
+    const application = selectedApplication;
+    if (application.status !== 'SUSPENDED' || applicationHasHistory(application)) return;
+    const confirmed = window.confirm(`Hapus aplikasi "${application.name}" secara permanen? Kredensial aplikasi juga akan dicabut.`);
+    if (!confirmed) return;
+
+    setDeletingApplication(true);
+    setError('');
+    setNotice('');
+    try {
+      await apiRequest<{ deleted: boolean }>(
+        `/api/v1/admin/applications/${encodeURIComponent(application.id)}`,
+        adminKey,
+        { method: 'DELETE' },
+      );
+      setApplications((current) => current.filter((item) => item.id !== application.id));
+      setSelectedApplicationId('');
+      setCreatedCredentials((current) => current?.applicationId === application.id ? null : current);
+      setNotice(`Aplikasi ${application.name} berhasil dihapus.`);
+      openModule('apps');
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Gagal menghapus aplikasi.');
+    } finally {
+      setDeletingApplication(false);
     }
   };
 
@@ -727,22 +765,27 @@ function App() {
   const renderConnector = () => <div className="content-grid content-grid--connector">
     <section className="panel">
       <div className="panel-heading"><div><span className="eyebrow">PROVIDER INGRESS</span><h3>Trakteer Connector</h3></div><span className={statusClass(connector?.configured ? 'ACTIVE' : 'PENDING')}>{connector?.configured ? 'ACTIVE' : 'NOT CONFIGURED'}</span></div>
-      <p className="panel-intro">Ingress Trakteer memakai token statis <code>X-Webhook-Token</code>, bukan HMAC dari Trakteer. Token Worker <code>TRAKTEER_WEBHOOK_TOKEN</code> menjadi sumber utama; jika belum disetel, token terenkripsi di connector dipakai sebagai fallback.</p>
+      <p className="panel-intro">Trakteer memakai token ingress statis <code>X-Webhook-Token</code>. Worker secret diprioritaskan; token connector terenkripsi menjadi fallback.</p>
       {connector?.configured && <div className="connected-banner"><CheckCircle2 size={17} /><span>Webhook terpasang sebagai <strong>{connector.display_name}</strong><small>{connector.checkout_ready ? 'Checkout siap' : 'Isi Creator user ID untuk mengaktifkan pembuatan checkout'} · diperbarui {formatDate(connector.updated_at)}</small></span></div>}
       <form className="form-stack" onSubmit={saveConnector}>
         <label>Nama koneksi<input value={connectorName} onChange={(event) => setConnectorName(event.target.value)} maxLength={100} placeholder="Trakteer Primary" /></label>
         <label>Creator user ID<input value={creatorUserId} onChange={(event) => setCreatorUserId(event.target.value)} maxLength={100} placeholder="ID kreator Trakteer — bukan slug/URL" autoComplete="off" /></label>
         <label>HMAC secret adapter settlement (opsional)<small>Bukan token Trakteer atau whSecret aplikasi</small><input type="password" value={providerSecret} onChange={(event) => setProviderSecret(event.target.value)} minLength={31} maxLength={256} placeholder={connector?.hmac_secret_configured ? 'Kosongkan untuk mempertahankan secret saat ini' : 'Opsional · minimal 31 karakter jika digunakan'} autoComplete="new-password" /></label>
         <label>Fallback token ingress Trakteer · <code>X-Webhook-Token</code><small>Disimpan terenkripsi; Worker secret tetap diprioritaskan</small><input type="password" value={providerNativeToken} onChange={(event) => setProviderNativeToken(event.target.value)} maxLength={256} placeholder={connector?.native_webhook_token_configured ? 'Kosongkan untuk mempertahankan token saat ini' : connector?.native_token_source === 'worker_secret' ? 'Opsional selama Worker secret tersedia' : 'Masukkan token Trakteer yang sudah ada'} autoComplete="new-password" /></label>
-        <div className="form-hint"><LockKeyhole size={15} /><span>Token native yang valid dapat menuntaskan status setelah idempotensi transaksi dan kecocokan referensi, nominal, serta currency. HMAC adapter hanya jalur kompatibilitas opsional. Callback keluar memakai <code>X-CGS-Signature</code> dengan <code>whSecret</code> berbeda untuk setiap aplikasi.</span></div>
+        <div className="form-hint"><LockKeyhole size={15} /><span>Token ingress memvalidasi pembayaran. HMAC adapter opsional; relay keluar memakai <code>X-CGS-Signature</code> dan <code>whSecret</code> per aplikasi.</span></div>
         <button className="button button--primary" type="submit" disabled={!connected || savingConnector}>{savingConnector ? <RefreshCw className="spin" size={15} /> : <Save size={15} />}{savingConnector ? 'Menyimpan…' : connector?.configured ? 'Simpan konfigurasi' : 'Simpan connector'}</button>
       </form>
     </section>
-    <section className="panel panel--dark">
-      <span className="eyebrow">AUTHENTICATION BY DIRECTION</span><h3>Ingress vs outgoing relay</h3>
-      <p>Token ingress Trakteer dan signature callback aplikasi adalah kredensial terpisah. Jangan menyalin token Trakteer ke konfigurasi HMAC aplikasi.</p>
+    <section className="panel panel--dark connector-auth-panel">
+      <span className="eyebrow">AUTHENTICATION BY DIRECTION</span><h3>Kredensial per arah</h3>
+      <p className="connector-auth-intro">Token ingress dan secret relay berbeda. Jangan saling ditukar.</p>
       <div className="endpoint-card"><span>POST</span><code>https://pay.cgs.my.id/api/v1/webhooks/trakteer</code><button aria-label="Salin endpoint" onClick={() => void copy('endpoint', 'https://pay.cgs.my.id/api/v1/webhooks/trakteer')}>{copied === 'endpoint' ? <CheckCircle2 size={15} /> : <Copy size={15} />}</button></div>
-      <ul className="check-list"><li><CheckCircle2 size={15} /> <strong>Trakteer → CGS:</strong> token statis <code>X-Webhook-Token</code> memakai Worker secret atau fallback terenkripsi D1. Event sukses yang lolos idempotensi serta pencocokan referensi, nominal, dan IDR mengubah status menjadi <code>PAID</code>; request diproses mendapat HTTP <code>200</code>.</li><li><CheckCircle2 size={15} /> <strong>CGS → aplikasi:</strong> HMAC-SHA256 <code>X-CGS-Signature</code> menggunakan <code>whSecret</code> milik aplikasi tujuan, misalnya Quran Digital atau Buku Tamu.</li><li><CheckCircle2 size={15} /> HMAC adapter settlement tetap tersedia sebagai jalur kompatibilitas opsional, bukan syarat event native Trakteer. Kedua jalur memakai pencocokan ref, nominal, currency, expiry, dan idempotency yang sama.</li><li><AlertTriangle size={15} /> Token ingress, HMAC adapter opsional, dan whSecret aplikasi memiliki fungsi berbeda; jangan gunakan sebagai pengganti satu sama lain.</li></ul>
+      <ul className="check-list">
+        <li><CheckCircle2 size={15} /><span><strong>Trakteer → CGS:</strong> token <code>X-Webhook-Token</code>; Worker secret utama, D1 fallback.</span></li>
+        <li><CheckCircle2 size={15} /><span><strong>Validasi:</strong> payment menjadi <code>PAID</code> hanya setelah event terverifikasi dan cocok.</span></li>
+        <li><CheckCircle2 size={15} /><span><strong>CGS → aplikasi:</strong> HMAC <code>X-CGS-Signature</code> memakai <code>whSecret</code> per aplikasi.</span></li>
+        <li><AlertTriangle size={15} /><span><strong>Adapter HMAC Trakteer:</strong> opsional; bukan pengganti token ingress atau <code>whSecret</code>.</span></li>
+      </ul>
     </section>
   </div>;
 
@@ -815,8 +858,18 @@ function App() {
           <label>Webhook URL<input value={applicationDraft.webhook_url} onChange={(event) => setApplicationDraft((draft) => ({ ...draft, webhook_url: event.target.value }))} maxLength={2048} type="url" placeholder="https://app.example.com/webhooks/cgs" required /></label>
           <label>Status aplikasi<select value={applicationDraft.status} onChange={(event) => setApplicationDraft((draft) => ({ ...draft, status: event.target.value as AppStatus }))}><option value="ACTIVE">ACTIVE</option><option value="SUSPENDED">SUSPENDED</option></select></label>
           <div className="form-hint"><ShieldCheck size={15} /><span>Relay keluar menggunakan HMAC-SHA256 <code>X-CGS-Signature</code> dengan <code>whSecret</code> spesifik aplikasi. Secret ingress Trakteer <code>X-Webhook-Token</code> terpisah dan tidak dipakai oleh relay ini.</span></div>
-          <button className="button button--primary" type="submit" disabled={!connected || savingApplication}>{savingApplication ? <RefreshCw size={15} className="spin" /> : <Save size={15} />}{savingApplication ? 'Menyimpan…' : 'Simpan perubahan'}</button>
+          <button className="button button--primary" type="submit" disabled={!connected || savingApplication || deletingApplication}>{savingApplication ? <RefreshCw size={15} className="spin" /> : <Save size={15} />}{savingApplication ? 'Menyimpan…' : 'Simpan perubahan'}</button>
         </form>
+        <div className="application-danger-zone">
+          <div className="application-danger-copy"><strong>Hapus aplikasi</strong><p>{selectedApplication.status !== 'SUSPENDED'
+            ? 'Tangguhkan aplikasi dan simpan perubahan terlebih dahulu sebelum menghapusnya.'
+            : applicationHasHistory(selectedApplication)
+              ? `Aplikasi memiliki ${selectedApplication.order_count} order, ${selectedApplication.payment_count} payment, dan ${selectedApplication.delivery_count} relay. Riwayat finansial dipertahankan; aplikasi hanya dapat ditangguhkan.`
+              : 'Aplikasi ini belum memiliki riwayat order/payment/relay. Penghapusan permanen juga mencabut credential aktif.'}</p></div>
+          <button className="button button--danger" type="button" onClick={() => void deleteSelectedApplication()} disabled={!connected || deletingApplication || savingApplication || selectedApplication.status !== 'SUSPENDED' || applicationHasHistory(selectedApplication)}>
+            {deletingApplication ? <RefreshCw className="spin" size={15} /> : <Trash2 size={15} />}{deletingApplication ? 'Menghapus…' : 'Hapus aplikasi'}
+          </button>
+        </div>
       </>}
     </section>
   </div>;
@@ -935,7 +988,7 @@ bubblewrap build
               <li><CheckCircle2 size={16} /><span><strong>Payments & checkout:</strong> API membuat intent IDR, idempotensi, harga unit Trakteer, QR inline, halaman checkout token, polling status, expiry otomatis.</span></li>
               <li><CheckCircle2 size={16} /><span><strong>Integrasi Trakteer:</strong> daftar metode live, creator ID, webhook native bertoken, pencocokan reference/currency/nominal, deduplikasi event.</span></li>
               <li><CheckCircle2 size={16} /><span><strong>Outgoing relay:</strong> outbox D1, HMAC per aplikasi, retry/backoff, pemantauan, replay admin, dan Cron per menit.</span></li>
-              <li><CheckCircle2 size={16} /><span><strong>Admin PWA:</strong> overview, mutasi, daftar/detail aplikasi, connector, audit logs, settings, sesi admin HttpOnly 8 jam.</span></li>
+              <li><CheckCircle2 size={16} /><span><strong>Admin PWA:</strong> overview, mutasi, daftar/detail aplikasi, hapus app tanpa riwayat, connector, audit logs, settings, sesi admin HttpOnly 8 jam.</span></li>
               <li><CheckCircle2 size={16} /><span><strong>Security & mobile web:</strong> secret terenkripsi/hash, checkout token ter-hash, API tidak di-cache, PWA shell offline, endpoint Digital Asset Links.</span></li>
             </ul>
             <div className="docs-limit-note"><AlertTriangle size={16} /><span><strong>Belum tersedia:</strong> Login/Register tenant, dasbor Owner/Tenant, ledger/top-up credit white-label, dan APK Android bawaan repository. Untuk onboarding saat ini, Owner membuat aplikasi dan kredensial melalui admin. Fitur tenant lanjutan masih berupa rancangan.</span></div>
