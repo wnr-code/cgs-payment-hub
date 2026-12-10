@@ -28,7 +28,7 @@ API key aplikasi hanya untuk backend server-to-server. Jangan taruh API key atau
 | **Bridge / Overview** | Ringkasan jumlah pembayaran, total nominal `PAID`, pending, status Trakteer, dan beberapa delivery terbaru. |
 | **Mutasi** | Riwayat payment lintas aplikasi dengan filter status. Menampilkan requested amount bila berbeda dari amount yang ditagih. |
 | **Daftar App** | Membuat aplikasi dengan nama, slug, prefix korelasi 2–5 karakter, dan URL webhook HTTPS publik. API key serta `whSecret` ditampilkan sekali saat aplikasi dibuat. |
-| **Aplikasi** | Memilih aplikasi, mengubah konfigurasi, prefix, URL webhook, deskripsi, dan status `ACTIVE`/`SUSPENDED`. Tidak ada API publik untuk tenant mengubah aplikasi sendiri. |
+| **Aplikasi** | Mengubah konfigurasi, prefix, URL webhook, deskripsi, dan status `ACTIVE`/`SUSPENDED`. Aplikasi harus ditangguhkan sebelum dihapus; penghapusan permanen hanya diizinkan jika belum memiliki order, payment, atau delivery. Riwayat aplikasi yang pernah digunakan dipertahankan; nonaktifkan dengan status `SUSPENDED`. Tidak ada API publik untuk tenant mengubah aplikasi sendiri. |
 | **Relay** | Memantau status `PENDING`, `IN_FLIGHT`, `DELIVERED`, `DEAD`; admin dapat memasukkan delivery non-`IN_FLIGHT` kembali ke antrean. |
 | **Trakteer Connector** | Mengatur Creator user ID, token native `X-Webhook-Token`, serta secret HMAC adapter opsional. Secret fallback disimpan terenkripsi; nilainya tidak ditampilkan kembali. |
 | **Audit Logs** | Membaca payment events masuk dan log perubahan/hasil sistem dari D1; raw payload dan secret tidak ditampilkan. |

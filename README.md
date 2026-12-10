@@ -130,7 +130,8 @@ The payload distinguishes `amount` (actual amount charged) from `requested_amoun
 - `GET /api/v1/admin/session` — validate the current session; `DELETE` clears its browser cookie.
 - `GET /api/v1/admin/overview`
 - `GET|POST /api/v1/admin/applications` — create an app with a unique 2–5 character prefix and required HTTPS webhook URL; return API key/`whSecret` once.
-- `PUT /api/v1/admin/applications/{app_id}`
+- `PUT /api/v1/admin/applications/{app_id}` — update application details or suspend/reactivate it.
+- `DELETE /api/v1/admin/applications/{app_id}` — permanently delete only a `SUSPENDED` app with no order, payment, or relay history; used apps must remain suspended to preserve the ledger.
 - `GET|PUT /api/v1/admin/providers/trakteer`
 - `GET /api/v1/admin/webhook-deliveries`
 - `GET /api/v1/admin/payment-events`

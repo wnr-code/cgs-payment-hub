@@ -1,11 +1,18 @@
 import { describe, expect, it } from 'vitest';
-import { createApplication, updateApplication } from '../../src/worker/admin';
+import { createApplication, deleteApplication, updateApplication } from '../../src/worker/admin';
 import type { Env } from '../../src/worker/types';
 
 const adminKey = 'admin-test-key-that-is-longer-than-32-characters';
 const encryptionKey = btoa(String.fromCharCode(...new Uint8Array(32).fill(9)));
 
-function applicationEnv(options: { duplicatePrefix?: boolean; existingApplication?: boolean; existingPrefix?: string | null } = {}) {
+function applicationEnv(options: {
+  duplicatePrefix?: boolean;
+  existingApplication?: boolean;
+  existingPrefix?: string | null;
+  existingStatus?: string;
+  history?: { order_count?: number; payment_count?: number; delivery_count?: number };
+  deleteChanges?: number;
+} = {}) {
   const queries: Array<{ sql: string; bindings: unknown[] }> = [];
   const env = {
     ADMIN_API_KEY: adminKey,
@@ -30,8 +37,27 @@ function applicationEnv(options: { duplicatePrefix?: boolean; existingApplicatio
                 name: 'Quran Digital',
                 description: null,
                 webhook_url: 'https://quran.cgs.my.id/api/payment-webhook',
-                status: 'ACTIVE',
+                status: options.existingStatus ?? 'ACTIVE',
               } as T : null;
+            }
+            if (sql.includes('SELECT id, slug, prefix, name, status FROM applications WHERE id = ?')) {
+              return options.existingApplication ? {
+                id: 'app_test',
+                slug: 'quran-digital',
+                prefix: options.existingPrefix ?? 'LEG',
+                name: 'Quran Digital',
+                status: options.existingStatus ?? 'ACTIVE',
+              } as T : null;
+            }
+            if (sql.includes('SELECT (SELECT COUNT(*) FROM orders WHERE app_id = ?)')) {
+              return {
+                order_count: options.history?.order_count ?? 0,
+                payment_count: options.history?.payment_count ?? 0,
+                delivery_count: options.history?.delivery_count ?? 0,
+              } as T;
+            }
+            if (sql.includes('SELECT id FROM applications WHERE id = ? LIMIT 1')) {
+              return options.existingApplication ? { id: 'app_test' } as T : null;
             }
             if (sql.includes('SELECT id FROM applications WHERE prefix = ?')) {
               return options.duplicatePrefix ? { id: 'app_existing' } as T : null;
@@ -40,7 +66,10 @@ function applicationEnv(options: { duplicatePrefix?: boolean; existingApplicatio
           },
           async run() {
             queries.push({ sql, bindings });
-            return { success: true, meta: { changes: 1 } };
+            const changes = sql.trimStart().startsWith('DELETE FROM applications')
+              ? (options.deleteChanges ?? 1)
+              : 1;
+            return { success: true, meta: { changes } };
           },
         };
         return statement;
@@ -124,5 +153,77 @@ describe('application registration', () => {
     )).rejects.toMatchObject({ code: 'prefix_conflict' });
 
     expect(queries.some(({ sql }) => sql.includes('prefix = ? COLLATE NOCASE AND id != ?'))).toBe(true);
+  });
+
+  it('deletes a suspended unused application and audits the action', async () => {
+    const { env, queries } = applicationEnv({ existingApplication: true, existingStatus: 'SUSPENDED' });
+    const response = await deleteApplication(
+      new Request('https://pay.cgs.my.id/api/v1/admin/applications/app_test', {
+        method: 'DELETE',
+        headers: { 'x-admin-key': adminKey },
+      }),
+      env,
+      'app_test',
+      'req_delete_unused_app',
+    );
+
+    expect(response.status).toBe(200);
+    expect(await response.json()).toMatchObject({
+      deleted: true,
+      application: { id: 'app_test', slug: 'quran-digital', name: 'Quran Digital' },
+    });
+    expect(queries.some(({ sql, bindings }) => sql.includes('DELETE FROM applications') &&
+      sql.includes('NOT EXISTS (SELECT 1 FROM orders') && bindings.length === 4)).toBe(true);
+    expect(queries.some(({ sql, bindings }) => sql.includes('INSERT INTO audit_logs') &&
+      bindings.includes('application.deleted'))).toBe(true);
+  });
+
+  it('requires suspension and blocks deletion when order, payment, or relay history exists', async () => {
+    const active = applicationEnv({ existingApplication: true });
+    await expect(deleteApplication(
+      new Request('https://pay.cgs.my.id/api/v1/admin/applications/app_test', {
+        method: 'DELETE',
+        headers: { 'x-admin-key': adminKey },
+      }),
+      active.env,
+      'app_test',
+      'req_delete_active_app',
+    )).rejects.toMatchObject({ status: 409, code: 'application_must_be_suspended' });
+    expect(active.queries.some(({ sql }) => sql.includes('DELETE FROM applications'))).toBe(false);
+
+    const used = applicationEnv({
+      existingApplication: true,
+      existingStatus: 'SUSPENDED',
+      history: { order_count: 1, payment_count: 1, delivery_count: 1 },
+    });
+    await expect(deleteApplication(
+      new Request('https://pay.cgs.my.id/api/v1/admin/applications/app_test', {
+        method: 'DELETE',
+        headers: { 'x-admin-key': adminKey },
+      }),
+      used.env,
+      'app_test',
+      'req_delete_used_app',
+    )).rejects.toMatchObject({ status: 409, code: 'application_has_history' });
+    expect(used.queries.some(({ sql }) => sql.includes('DELETE FROM applications'))).toBe(false);
+  });
+
+  it('handles an application starting to be used during the delete race', async () => {
+    const { env, queries } = applicationEnv({
+      existingApplication: true,
+      existingStatus: 'SUSPENDED',
+      deleteChanges: 0,
+    });
+    await expect(deleteApplication(
+      new Request('https://pay.cgs.my.id/api/v1/admin/applications/app_test', {
+        method: 'DELETE',
+        headers: { 'x-admin-key': adminKey },
+      }),
+      env,
+      'app_test',
+      'req_delete_app_conflict',
+    )).rejects.toMatchObject({ status: 409, code: 'application_delete_conflict' });
+    expect(queries.some(({ sql }) => sql.includes('INSERT INTO audit_logs') &&
+      sql.includes('target_type, target_id'))).toBe(false);
   });
 });

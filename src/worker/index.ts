@@ -1,5 +1,5 @@
 import { authenticateAdmin, getAdminSession, issueAdminSession, revokeAdminSession } from './auth';
-import { createApplication, configureTrakteerConnector, getAdminOverview, getAdminSettings, getTrakteerConnector, listAdminPayments, listApplications, listAuditLogs, listPaymentEvents, listWebhookDeliveries, updateApplication } from './admin';
+import { createApplication, configureTrakteerConnector, deleteApplication, getAdminOverview, getAdminSettings, getTrakteerConnector, listAdminPayments, listApplications, listAuditLogs, listPaymentEvents, listWebhookDeliveries, updateApplication } from './admin';
 import { HttpError } from './errors';
 import { getAssetLinks } from './assetlinks';
 import { errorResponse, jsonResponse, requestId as getRequestId, withSecurityHeaders } from './http';
@@ -133,8 +133,10 @@ async function route(request: Request, env: Env, executionContext: ExecutionCont
   if (path === '/api/v1/admin/payments' && method === 'GET') return listAdminPayments(request, env);
   const applicationMatch = path.match(/^\/api\/v1\/admin\/applications\/([^/]+)$/);
   if (applicationMatch) {
-    if (method !== 'PUT') throw new HttpError(405, 'method_not_allowed', 'Gunakan PUT.');
-    return updateApplication(request, env, decodePathSegment(applicationMatch[1]), reqId);
+    const appId = decodePathSegment(applicationMatch[1]);
+    if (method === 'PUT') return updateApplication(request, env, appId, reqId);
+    if (method === 'DELETE') return deleteApplication(request, env, appId, reqId);
+    throw new HttpError(405, 'method_not_allowed', 'Gunakan PUT atau DELETE.');
   }
   if (path === '/api/v1/admin/providers/trakteer') {
     if (method === 'GET') return getTrakteerConnector(request, env);

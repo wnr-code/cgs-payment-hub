@@ -95,7 +95,9 @@ export async function listApplications(request: Request, env: Env): Promise<Resp
   const rows = await env['bin-pay'].prepare(
     `SELECT a.id, a.slug, a.prefix, a.name, a.description, a.webhook_url, a.status, a.created_at, a.updated_at,
             (SELECT COUNT(*) FROM application_credentials c WHERE c.app_id = a.id AND c.revoked_at IS NULL) AS active_credentials,
-            (SELECT COUNT(*) FROM payments p WHERE p.app_id = a.id) AS payment_count
+            (SELECT COUNT(*) FROM orders o WHERE o.app_id = a.id) AS order_count,
+            (SELECT COUNT(*) FROM payments p WHERE p.app_id = a.id) AS payment_count,
+            (SELECT COUNT(*) FROM webhook_deliveries d WHERE d.app_id = a.id) AS delivery_count
      FROM applications a ORDER BY a.created_at DESC LIMIT ?`,
   ).bind(queryLimit(request)).all<Record<string, unknown>>();
   return jsonResponse({ applications: rows.results ?? [] });
@@ -223,6 +225,53 @@ export async function updateApplication(request: Request, env: Env, appId: strin
     requestId,
   });
   return jsonResponse({ application: { id: appId, prefix, name, description, webhook_url: webhookUrl, status: statusValue } });
+}
+
+export async function deleteApplication(request: Request, env: Env, appId: string, requestId: string): Promise<Response> {
+  const actor = await admin(request, env);
+  const existing = await env['bin-pay'].prepare(
+    'SELECT id, slug, prefix, name, status FROM applications WHERE id = ? LIMIT 1',
+  ).bind(appId).first<{ id: string; slug: string; prefix: string | null; name: string; status: string }>();
+  if (!existing) throw new HttpError(404, 'application_not_found', 'Aplikasi tidak ditemukan.');
+  if (existing.status !== 'SUSPENDED') {
+    throw new HttpError(409, 'application_must_be_suspended', 'Tangguhkan aplikasi sebelum menghapusnya.');
+  }
+
+  const usage = await env['bin-pay'].prepare(
+    `SELECT (SELECT COUNT(*) FROM orders WHERE app_id = ?) AS order_count,
+            (SELECT COUNT(*) FROM payments WHERE app_id = ?) AS payment_count,
+            (SELECT COUNT(*) FROM webhook_deliveries WHERE app_id = ?) AS delivery_count`,
+  ).bind(appId, appId, appId).first<{ order_count: number; payment_count: number; delivery_count: number }>();
+  const orderCount = Number(usage?.order_count ?? 0);
+  const paymentCount = Number(usage?.payment_count ?? 0);
+  const deliveryCount = Number(usage?.delivery_count ?? 0);
+  if (orderCount > 0 || paymentCount > 0 || deliveryCount > 0) {
+    throw new HttpError(409, 'application_has_history', 'Aplikasi memiliki riwayat order, payment, atau relay. Data finansial dipertahankan; biarkan aplikasi berstatus SUSPENDED.');
+  }
+
+  const result = await env['bin-pay'].prepare(
+    `DELETE FROM applications
+     WHERE id = ? AND status = 'SUSPENDED'
+       AND NOT EXISTS (SELECT 1 FROM orders WHERE app_id = ?)
+       AND NOT EXISTS (SELECT 1 FROM payments WHERE app_id = ?)
+       AND NOT EXISTS (SELECT 1 FROM webhook_deliveries WHERE app_id = ?)`,
+  ).bind(appId, appId, appId, appId).run();
+  if ((result.meta?.changes ?? 0) !== 1) {
+    const stillExists = await env['bin-pay'].prepare('SELECT id FROM applications WHERE id = ? LIMIT 1')
+      .bind(appId).first<{ id: string }>();
+    if (!stillExists) throw new HttpError(404, 'application_not_found', 'Aplikasi sudah tidak ditemukan.');
+    throw new HttpError(409, 'application_delete_conflict', 'Aplikasi berubah atau mulai digunakan saat penghapusan. Muat ulang halaman dan coba lagi.');
+  }
+
+  await writeAudit(env, {
+    actor,
+    action: 'application.deleted',
+    targetType: 'application',
+    targetId: appId,
+    metadata: { slug: existing.slug, prefix: existing.prefix, name: existing.name, order_count: orderCount, payment_count: paymentCount, delivery_count: deliveryCount },
+    requestId,
+  });
+  return jsonResponse({ deleted: true, application: { id: appId, slug: existing.slug, name: existing.name } });
 }
 
 export async function getTrakteerConnector(request: Request, env: Env): Promise<Response> {
