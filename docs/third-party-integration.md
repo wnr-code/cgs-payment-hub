@@ -48,8 +48,10 @@ Koneksi dashboard memakai admin key hanya saat autentikasi awal. Worker menerbit
 
 ### Webhook dan retry
 
-- **Ingress:** Trakteer → CGS memakai header native `X-Webhook-Token`. Tidak perlu menunggu settlement HMAC eksternal. Jalur adapter HMAC terpisah tetap opsional.
-- Pada source branch saat ini, nominal settlement menerima kecocokan tepat di field `amount`, `price`, atau `net_amount`, tanpa toleransi overpayment. Perubahan matcher ini masih di branch kerja dan belum berarti sudah dirilis ke production. Makna field Trakteer yang sebenarnya—terutama gross vs. supporter-paid `net_amount` ketika biaya berlaku—belum terkonfirmasi dari kontrak resmi atau transaksi live; validasi sebelum release dan verifikasi versi Worker live sebelum mengandalkannya.
+- **Ingress:** Trakteer → CGS memakai header native `X-Webhook-Token`. Kontrak yang didokumentasikan Trakteer ada di [Panduan Webhook resmi](https://help.trakteer.id/help-center/articles/70/panduan-webhook): payload tip memakai `transaction_id`, `type`, `created_at`, `supporter_message`, `price` (total harga unit), dan `net_amount` (hasil bersih setelah potongan). Contoh resmi tidak menyertakan `currency` atau `status`; untuk webhook native yang terautentikasi, CGS menganggap mata uangnya IDR dan menggunakan `created_at` jika `paid_at` tidak ada.
+- Settlement mencocokkan nominal gross `price` (atau alias `amount`), bukan `net_amount`. `net_amount` hanya disimpan untuk audit karena dokumentasi Trakteer mendefinisikannya sebagai nilai setelah potongan. CGS tidak memberi toleransi nominal.
+- Tombol **Send Webhook Test** mengirim event sintetis (contoh resmi memakai `transaction_id` berawalan `test-`), bukan pembayaran CGS. CGS membalas HTTP 200 dengan `accepted:false`, `disposition: EVENT_IGNORED`, dan `reason_code: trakteer_test_event`; artinya delivery diterima tetapi tidak ada payment yang disettlement. Event autentik lain yang tidak membawa referensi CGS mendapat `payment_reference_required`. Trakteer menyatakan respons HTTP `>=300` dianggap gagal, dicoba ulang hingga tiga kali, lalu webhook dapat dimatikan.
+- JSR [`@fomnn/trakteer@0.0.3`](https://jsr.io/@fomnn/trakteer/0.0.3) dipakai sebagai referensi client untuk lookup metode dan pembuatan sesi. JSR menyebut client/payment endpoints itu unofficial dan dapat berubah; jangan menganggapnya kontrak resmi Trakteer. `TrakteerPublicApi` di package tersebut adalah jalur terpisah.
 - **Egress:** CGS → aplikasi memakai `X-CGS-Signature` dengan `whSecret` khusus aplikasi.
 - Callback disimpan di D1 outbox. Retry menggunakan exponential backoff dari 60 detik, dibatasi maksimum 6 jam dan 10 attempt; request redirect tidak diikuti dan timeout 8 detik.
 - Cron `* * * * *` memproses delivery jatuh tempo (maksimum 20 per jadwal). Request eligible juga dapat memicu maintenance sebagai fallback.
@@ -423,7 +425,7 @@ Jika digital asset links belum cocok dengan APK yang di-sign, TWA dapat membuka 
 | `400 amount_requires_rounding` | Nominal tidak sesuai unit Trakteer; gunakan amount yang valid atau minta `rounding: "up"` setelah menyetujui nominal akhir. |
 | `409 idempotency_conflict` | Idempotency key dipakai dengan payload berbeda; gunakan key baru untuk order/nominal baru. |
 | `400 unsupported_payment_method` | Metode berubah/tidak tersedia; refresh `GET /api/v1/payment-methods`. |
-| `502/503 trakteer_*` | Provider/client upstream tidak tersedia atau menolak request; jangan tandai order paid. Tampilkan pesan retry yang aman. |
+| `502/503/504 trakteer_*` | Kegagalan terjadi pada jalur CGS → Trakteer. `message` menyebut tahap yang gagal (misalnya daftar metode, profil/harga kreator, atau pembuatan sesi); kode membedakan timeout, respons tak sesuai format, HTTP upstream, dan blokir Cloudflare. Sertakan `request_id` saat melapor ke admin CGS; jangan tandai order paid. |
 | Webhook menerima `AMOUNT_MISMATCH` | Reference/payment ditemukan tetapi tidak ada field nominal yang sama persis. Cek payload resmi dan konfigurasi biaya Trakteer. |
 | Webhook berulang | Normal untuk sistem retry; proses `X-CGS-Event-Id` sekali saja dan balas 2xx setelah duplikasi aman. |
 

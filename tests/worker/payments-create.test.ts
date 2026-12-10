@@ -148,6 +148,7 @@ describe('payment creation and explicit rounding', () => {
         }),
       }),
       env,
+      'request-create-500',
     );
     const payload = await response.json() as Record<string, unknown> & {
       payment_instructions: Record<string, unknown>;
@@ -180,10 +181,12 @@ describe('payment creation and explicit rounding', () => {
     });
     expect(payload.checkout_url).toMatch(/^https:\/\/pay\.cgs\.my\.id\/checkout\//);
     expect(JSON.stringify(payload)).not.toContain('trakteer.id');
+    expect(trakteerMocks.getSupportedTrakteerMethod).toHaveBeenCalledWith('qris', 'request-create-500');
+    expect(trakteerMocks.getTrakteerUnitPrice).toHaveBeenCalledWith('creator-test-id', 'request-create-500');
     expect(trakteerMocks.createTrakteerSession).toHaveBeenCalledWith(expect.objectContaining({
       requestedAmount: 500,
       plan: { units: 1, amount: 1000, requested_amount: 500, unit_price: 1000 },
-    }));
+    }), 'request-create-500');
   });
 
   it('rounds Rp1,500 to Rp2,000 at the creator price of Rp1,000 per unit', async () => {
@@ -222,7 +225,7 @@ describe('payment creation and explicit rounding', () => {
     expect(trakteerMocks.createTrakteerSession).toHaveBeenCalledWith(expect.objectContaining({
       requestedAmount: 1500,
       plan: { units: 2, amount: 2000, requested_amount: 1500, unit_price: 1000 },
-    }));
+    }), undefined);
   });
 
   it('rejects a zero/free amount without persisting an order or payment', async () => {

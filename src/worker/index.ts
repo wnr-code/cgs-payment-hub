@@ -77,12 +77,12 @@ async function route(request: Request, env: Env, executionContext: ExecutionCont
 
   if (path === '/api/v1/payment-methods') {
     if (method !== 'GET') throw new HttpError(405, 'method_not_allowed', 'Gunakan GET.');
-    return jsonResponse({ data: await listTrakteerPaymentMethods() });
+    return jsonResponse({ data: await listTrakteerPaymentMethods(reqId) });
   }
 
   if (path === '/api/v1/payments/create' || path === '/api/v1/intents') {
     if (method !== 'POST') throw new HttpError(405, 'method_not_allowed', 'Gunakan POST.');
-    return createPayment(request, env);
+    return createPayment(request, env, reqId);
   }
   if (path === '/api/v1/payments') {
     if (method !== 'GET') throw new HttpError(405, 'method_not_allowed', 'Gunakan GET.');

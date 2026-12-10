@@ -160,7 +160,7 @@ function databaseFor(ciphertext: string, payment = makePayment()) {
                 amount: bindings[8],
                 currency: bindings[9],
                 provider_reference: bindings[10],
-                payload_summary_json: bindings[11],
+                payload_summary_json: accepted ? bindings[11] : bindings[12],
               });
             }
           } else if (sql.includes('UPDATE payments')) {
@@ -255,20 +255,21 @@ describe('Trakteer webhook authentication and settlement policy', () => {
 
   it('normalizes the native transaction ID, amount, and reference from Trakteer payload fields', () => {
     expect(parseTrakteerProviderEvent({
+      created_at: '2023-07-14T14:50:10+07:00',
       transaction_id: 9001,
+      type: 'tip',
       supporter_message: `Donasi [${referenceCode}]`,
       price: '15000',
       net_amount: '14250',
-      currency: 'idr',
-      status: 'success',
     }, 'shared-token')).toMatchObject({
       providerEventId: '9001',
-      eventType: 'trakteer.transaction',
+      eventType: 'tip',
       referenceCode,
       amount: 15_000,
       price: 15_000,
       netAmount: 14_250,
       currency: 'IDR',
+      paidAt: '2023-07-14T07:50:10.000Z',
       authMethod: 'shared-token',
       signatureVerified: false,
     });
@@ -278,6 +279,20 @@ describe('Trakteer webhook authentication and settlement policy', () => {
       amount: 15_000,
       currency: 'IDR',
     }, 'shared-token')).toMatchObject({ providerEventId: 'trx-without-status', referenceCode, amount: 15_000 });
+    expect(parseTrakteerProviderEvent({
+      transaction_id: 'trx-price-preferred',
+      supporter_message: `[${referenceCode}]`,
+      price: 15_000,
+      amount: 10_000,
+      currency: 'IDR',
+    }, 'shared-token')).toMatchObject({ amount: 15_000, price: 15_000 });
+    expect(() => parseTrakteerProviderEvent({
+      id: 'adapter-currency-required',
+      event: 'payment.verified',
+      reference_code: referenceCode,
+      amount: 15_000,
+      status: 'PAID',
+    }, 'hmac-sha256')).toThrow(/currency wajib/);
     expect(() => parseTrakteerProviderEvent({
       transaction_id: 'trx-without-reference',
       payment_id: 'pay_test_123',
@@ -300,13 +315,51 @@ describe('Trakteer webhook authentication and settlement policy', () => {
     }, 'shared-token')).toThrow(/Event belum menunjukkan pembayaran yang berhasil/);
   });
 
+  it('acknowledges Trakteer dashboard test events without treating them as payments', async () => {
+    const { database, state } = databaseFor('unused');
+    const env = { 'bin-pay': database, TRAKTEER_WEBHOOK_TOKEN: nativeToken } as unknown as Env;
+
+    const response = await handleTrakteerWebhook(
+      nativeTestRequest(nativeToken, {
+        transaction_id: 'test-xxxxxxxx-xxxx-xxxxxxx-xxxxxxxxx',
+        type: 'tip',
+        created_at: '2023-07-14T14:50:10+07:00',
+        supporter_message: 'Send Webhook Test',
+        currency: undefined,
+        status: undefined,
+      }),
+      env,
+      executionContext().context,
+      'req_trakteer_dashboard_test',
+    );
+
+    expect(response.status).toBe(200);
+    expect(await response.json()).toMatchObject({
+      received: true,
+      accepted: false,
+      verified: false,
+      disposition: 'EVENT_IGNORED',
+      reason_code: 'trakteer_test_event',
+      message: expect.stringContaining('event test tidak dapat menyelesaikan payment'),
+      request_id: 'req_trakteer_dashboard_test',
+    });
+    expect(state.payment.status).toBe('PENDING');
+    expect(state.events.size).toBe(0);
+  });
+
   it('settles a token-authenticated native event once and queues the per-app relay', async () => {
     const { database, state } = databaseFor('unused');
     const env = { 'bin-pay': database, TRAKTEER_WEBHOOK_TOKEN: nativeToken } as unknown as Env;
     const { context, pending } = executionContext();
 
     const response = await handleTrakteerWebhook(
-      nativeTestRequest(nativeToken, { net_amount: 14_250 }), env, context, 'req_native_paid',
+      nativeTestRequest(nativeToken, {
+        type: 'tip',
+        created_at: '2023-07-14T14:50:10+07:00',
+        currency: undefined,
+        status: undefined,
+        net_amount: 14_250,
+      }), env, context, 'req_native_paid',
     );
     await Promise.all(pending);
 
@@ -345,7 +398,7 @@ describe('Trakteer webhook authentication and settlement policy', () => {
     expect(state.auditActions).toContain('payment.paid_verified');
   });
 
-  it('matches net_amount exactly when the supporter pays the platform fee', async () => {
+  it('does not settle from net_amount when documented gross price differs from the CGS billed amount', async () => {
     const payment = makePayment({ amount: 10_000, requested_amount: 10_000, app_webhook_url: null });
     const { database, state } = databaseFor('unused', payment);
     const env = { 'bin-pay': database, TRAKTEER_WEBHOOK_TOKEN: nativeToken } as unknown as Env;
@@ -354,20 +407,24 @@ describe('Trakteer webhook authentication and settlement policy', () => {
       nativeTestRequest(nativeToken, { price: 10_500, net_amount: 10_000 }),
       env,
       executionContext().context,
-      'req_supporter_fee_paid',
+      'req_net_amount_not_billed',
     );
 
     expect(response.status).toBe(200);
-    expect(await response.json()).toMatchObject({ status: 'PAID', payment_id: payment.id });
-    expect(state.payment.status).toBe('PAID');
-    const acceptedEvent = [...state.events.values()][0];
-    expect(acceptedEvent).toMatchObject({ disposition: 'ACCEPTED', amount: 10_000 });
-    expect(JSON.parse(String(acceptedEvent?.payload_summary_json))).toMatchObject({
+    expect(await response.json()).toMatchObject({
+      received: true,
+      accepted: false,
+      disposition: 'AMOUNT_MISMATCH',
+      payment_id: payment.id,
+    });
+    expect(state.payment.status).toBe('PENDING');
+    const rejectedEvent = [...state.events.values()][0];
+    expect(rejectedEvent).toMatchObject({ disposition: 'AMOUNT_MISMATCH', amount: 10_500 });
+    expect(JSON.parse(String(rejectedEvent?.payload_summary_json))).toMatchObject({
       amount: 10_500,
       price: 10_500,
       net_amount: 10_000,
-      matched_amount: 10_000,
-      matched_amount_source: 'net_amount',
+      disposition: 'AMOUNT_MISMATCH',
     });
   });
 

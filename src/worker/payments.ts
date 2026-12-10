@@ -152,7 +152,7 @@ async function responseForPayment(
   return jsonResponse(response, statusCode);
 }
 
-export async function createPayment(request: Request, env: Env): Promise<Response> {
+export async function createPayment(request: Request, env: Env, requestId?: string): Promise<Response> {
   const auth = await authenticateApp(request, env);
   if (!env.CHECKOUT_TOKEN_SECRET || env.CHECKOUT_TOKEN_SECRET.length < 32) {
     throw new HttpError(503, 'checkout_token_not_configured', 'CHECKOUT_TOKEN_SECRET belum dikonfigurasi.');
@@ -224,8 +224,8 @@ export async function createPayment(request: Request, env: Env): Promise<Respons
   }
 
   const [method, unitPrice] = await Promise.all([
-    getSupportedTrakteerMethod(input.paymentMethod),
-    getTrakteerUnitPrice(provider.creator_user_id),
+    getSupportedTrakteerMethod(input.paymentMethod, requestId),
+    getTrakteerUnitPrice(provider.creator_user_id, requestId),
   ]);
   const plan = planTrakteerUnits(input.amount, unitPrice, input.rounding);
   validateTrakteerMethodAmount(method, plan.amount);
@@ -294,7 +294,7 @@ export async function createPayment(request: Request, env: Env): Promise<Respons
       requestedAmount: input.amount,
       plan,
       method,
-    });
+    }, requestId);
     if (!instructions.qr_string) {
       throw new HttpError(502, 'trakteer_inline_checkout_unavailable', 'Trakteer tidak menyediakan instruksi QR yang dapat ditampilkan di halaman CGS; pembayaran tidak dibuat sebagai checkout redirect.');
     }

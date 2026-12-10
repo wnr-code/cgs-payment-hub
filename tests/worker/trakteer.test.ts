@@ -77,6 +77,51 @@ describe('Trakteer SDK adapter', () => {
     await expect(getSupportedTrakteerMethod('old_method')).rejects.toMatchObject({ code: 'unsupported_payment_method' });
   });
 
+  it('explains an unreadable Trakteer response and logs only safe diagnostics', async () => {
+    const log = vi.spyOn(console, 'error').mockImplementation(() => {});
+    sdk.getPaymentMethods.mockRejectedValueOnce(
+      new Error('Unexpected non-JSON response from https://api.trakteer.id/v2/fe/payment-methods: private response body'),
+    );
+
+    try {
+      await expect(listTrakteerPaymentMethods('req-method-list-1')).rejects.toMatchObject({
+        status: 502,
+        code: 'trakteer_invalid_response',
+        message: expect.stringContaining('CGS menerima respons Trakteer yang tidak sesuai format saat mengambil daftar metode pembayaran'),
+      });
+      expect(log).toHaveBeenCalledWith('CGS Trakteer upstream request failed', expect.objectContaining({
+        request_id: 'req-method-list-1',
+        operation: 'list_payment_methods',
+        error_name: 'Error',
+      }));
+      expect(JSON.stringify(log.mock.calls)).not.toContain('private response body');
+    } finally {
+      log.mockRestore();
+    }
+  });
+
+  it('identifies Trakteer timeouts separately from malformed responses', async () => {
+    sdk.getPaymentMethods.mockRejectedValueOnce(
+      new Error('Trakteer request timed out after 15000 ms: https://api.trakteer.id/v2/fe/payment-methods'),
+    );
+
+    await expect(listTrakteerPaymentMethods()).rejects.toMatchObject({
+      status: 504,
+      code: 'trakteer_timeout',
+      message: expect.stringContaining('Waktu tunggu habis saat CGS mengambil daftar metode pembayaran'),
+    });
+  });
+
+  it('makes generic upstream errors clear that failure is on the CGS-to-Trakteer path', async () => {
+    sdk.getPaymentMethods.mockRejectedValueOnce(new TypeError('fetch failed'));
+
+    await expect(listTrakteerPaymentMethods()).rejects.toMatchObject({
+      status: 502,
+      code: 'trakteer_unavailable',
+      message: expect.stringContaining('Ini terjadi pada jalur CGS → Trakteer'),
+    });
+  });
+
   it('reads the current unit price and rejects non-integer IDR pricing', async () => {
     await expect(getTrakteerUnitPrice('creator-1')).resolves.toBe(5000);
     sdk.getUserDetails.mockResolvedValueOnce({ active_unit: { data: { id: 'unit-1', price: '5000.5' } } });
