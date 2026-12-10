@@ -1,6 +1,7 @@
 import { authenticateAdmin } from './auth';
 import { writeAudit } from './audit';
 import { encryptSecret, randomId, randomToken, sha256Hex } from './crypto';
+import { decryptTrakteerConnectorSecrets, encryptTrakteerConnectorSecrets } from './trakteer-secrets';
 import { HttpError } from './errors';
 import { jsonResponse, readJson } from './http';
 import { asRecord, normalizeSlug, optionalString, requiredString, validateWebhookUrl } from './validation';
@@ -168,8 +169,10 @@ export async function getTrakteerConnector(request: Request, env: Env): Promise<
       ...row,
       configured: Boolean(row.is_active),
       checkout_ready: Boolean(row.is_active && row.creator_user_id),
+      hmac_secret_configured: Boolean(row.is_active),
+      native_webhook_token_configured: Boolean(row.is_active),
       endpoint: '/api/v1/webhooks/trakteer',
-    } : { configured: false, checkout_ready: false, provider: 'trakteer', endpoint: '/api/v1/webhooks/trakteer' },
+    } : { configured: false, checkout_ready: false, hmac_secret_configured: false, native_webhook_token_configured: false, provider: 'trakteer', endpoint: '/api/v1/webhooks/trakteer' },
   });
 }
 
@@ -179,12 +182,22 @@ export async function configureTrakteerConnector(request: Request, env: Env, req
   const { value } = await readJson(request);
   const body = asRecord(value);
   const displayName = body.display_name === undefined ? 'Trakteer Primary' : requiredString(body.display_name, 'display_name', 100);
-  const secret = requiredString(body.webhook_secret, 'webhook_secret', 256);
-  if (secret.length < 32) throw new HttpError(400, 'weak_provider_secret', 'Webhook secret harus memiliki minimal 32 karakter.');
+  const submittedHmacSecret = optionalString(body.webhook_secret, 'webhook_secret', 256);
+  const submittedNativeToken = optionalString(body.native_webhook_token, 'native_webhook_token', 256);
 
   const current = await env['bin-pay'].prepare(
-    `SELECT creator_user_id FROM provider_accounts WHERE provider = 'trakteer' AND account_key = 'primary' LIMIT 1`,
-  ).first<{ creator_user_id: string | null }>();
+    `SELECT creator_user_id, secret_ciphertext FROM provider_accounts WHERE provider = 'trakteer' AND account_key = 'primary' LIMIT 1`,
+  ).first<{ creator_user_id: string | null; secret_ciphertext: string }>();
+  const existingSecrets = current
+    ? await decryptTrakteerConnectorSecrets(current.secret_ciphertext, env.CREDENTIALS_ENCRYPTION_KEY)
+    : null;
+  const hmacSecret = submittedHmacSecret ?? existingSecrets?.hmacSecret;
+  if (!hmacSecret) {
+    throw new HttpError(400, 'weak_provider_secret', 'Webhook HMAC secret wajib diisi saat pertama kali mengonfigurasi connector.');
+  }
+  if (hmacSecret.length < 32) throw new HttpError(400, 'weak_provider_secret', 'Webhook HMAC secret harus memiliki minimal 32 karakter.');
+  const nativeWebhookToken = submittedNativeToken ?? existingSecrets?.nativeWebhookToken ?? hmacSecret;
+
   const creatorUserId = body.creator_user_id === undefined
     ? current?.creator_user_id ?? null
     : optionalString(body.creator_user_id, 'creator_user_id', 100);
@@ -192,7 +205,10 @@ export async function configureTrakteerConnector(request: Request, env: Env, req
     throw new HttpError(400, 'invalid_creator_user_id', 'creator_user_id harus berupa ID Trakteer, bukan URL atau slug halaman.');
   }
 
-  const ciphertext = await encryptSecret(secret, env.CREDENTIALS_ENCRYPTION_KEY);
+  const ciphertext = await encryptTrakteerConnectorSecrets(
+    { hmacSecret, nativeWebhookToken },
+    env.CREDENTIALS_ENCRYPTION_KEY,
+  );
   const now = new Date().toISOString();
   const id = 'prov_trakteer_primary';
   await env['bin-pay'].prepare(
@@ -210,7 +226,12 @@ export async function configureTrakteerConnector(request: Request, env: Env, req
     action: 'provider.trakteer.configured',
     targetType: 'provider_account',
     targetId: id,
-    metadata: { display_name: displayName, creator_user_id_configured: Boolean(creatorUserId) },
+    metadata: {
+      display_name: displayName,
+      creator_user_id_configured: Boolean(creatorUserId),
+      hmac_secret_updated: Boolean(submittedHmacSecret),
+      native_webhook_token_updated: Boolean(submittedNativeToken),
+    },
     requestId,
   });
   return jsonResponse({
@@ -219,6 +240,8 @@ export async function configureTrakteerConnector(request: Request, env: Env, req
     provider: 'trakteer',
     creator_user_id: creatorUserId,
     display_name: displayName,
+    hmac_secret_configured: true,
+    native_webhook_token_configured: true,
     endpoint: '/api/v1/webhooks/trakteer',
   });
 }
@@ -268,7 +291,7 @@ export async function getAdminSettings(request: Request, env: Env): Promise<Resp
     admin_key_configured: Boolean(env.ADMIN_API_KEY && env.ADMIN_API_KEY.length >= 32),
     trakteer_configured: Boolean(provider?.is_active),
     trakteer_checkout_ready: Boolean(provider?.is_active && provider.creator_user_id),
-    webhook_policy: 'Only an accepted normalized raw-body HMAC event with exact reference, amount, and currency can mark PAID; native shared-token requests receive acknowledgment only.',
+    webhook_policy: 'Only an accepted normalized raw-body HMAC event with exact reference, amount, and currency can mark PAID; a separately configured native shared token can only receive acknowledgment.',
     updated_at: provider?.updated_at ?? null,
   });
 }

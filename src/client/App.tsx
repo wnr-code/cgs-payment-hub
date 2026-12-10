@@ -84,6 +84,8 @@ interface ConnectorData {
     creator_user_id?: string | null;
     display_name?: string;
     is_active?: number;
+    hmac_secret_configured?: boolean;
+    native_webhook_token_configured?: boolean;
     updated_at?: string;
     endpoint?: string;
   };
@@ -177,6 +179,7 @@ function App() {
   const [connectorName, setConnectorName] = useState('Trakteer Primary');
   const [creatorUserId, setCreatorUserId] = useState('');
   const [providerSecret, setProviderSecret] = useState('');
+  const [providerNativeToken, setProviderNativeToken] = useState('');
   const [savingConnector, setSavingConnector] = useState(false);
   const [replayingId, setReplayingId] = useState('');
   const [copied, setCopied] = useState('');
@@ -267,32 +270,47 @@ function App() {
       setError('Masukkan Trakteer Creator user ID (bukan slug halaman).');
       return;
     }
-    if (!providerSecret.trim()) {
-      setError('Masukkan secret connector yang sedang digunakan; jangan ganti token lama tanpa rencana rotasi.');
+    if (!connector?.configured && !providerSecret.trim()) {
+      setError('Masukkan HMAC signing secret saat pertama kali mengonfigurasi connector.');
+      return;
+    }
+    if (providerSecret.trim() && providerSecret.trim().length < 32) {
+      setError('HMAC signing secret harus memiliki minimal 32 karakter.');
       return;
     }
     setSavingConnector(true);
     setError('');
     setNotice('');
     try {
-      const result = await apiRequest<{ configured: boolean; checkout_ready: boolean; creator_user_id: string | null; display_name: string }>('/api/v1/admin/providers/trakteer', adminKey, {
+      const result = await apiRequest<{
+        configured: boolean;
+        checkout_ready: boolean;
+        creator_user_id: string | null;
+        display_name: string;
+        hmac_secret_configured: boolean;
+        native_webhook_token_configured: boolean;
+      }>('/api/v1/admin/providers/trakteer', adminKey, {
         method: 'PUT',
         body: JSON.stringify({
           display_name: connectorName.trim() || 'Trakteer Primary',
           creator_user_id: creatorUserId.trim(),
           webhook_secret: providerSecret,
+          native_webhook_token: providerNativeToken,
         }),
       });
       setProviderSecret('');
+      setProviderNativeToken('');
       setConnector({
         configured: result.configured,
         checkout_ready: result.checkout_ready,
         creator_user_id: result.creator_user_id,
         display_name: result.display_name,
+        hmac_secret_configured: result.hmac_secret_configured,
+        native_webhook_token_configured: result.native_webhook_token_configured,
         is_active: 1,
         endpoint: '/api/v1/webhooks/trakteer',
       });
-      setNotice('Creator ID tersimpan dan webhook secret dienkripsi. Secret tidak akan ditampilkan kembali.');
+      setNotice('Creator ID dan kredensial webhook tersimpan terenkripsi. Token tidak ditampilkan kembali.');
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Gagal menyimpan connector.');
     } finally {
@@ -374,21 +392,22 @@ function App() {
   const renderConnector = () => <div className="content-grid content-grid--connector">
     <section className="panel">
       <div className="panel-heading"><div><span className="eyebrow">PROVIDER INGRESS</span><h3>Trakteer Connector</h3></div><span className={statusClass(connector?.configured ? 'ACTIVE' : 'PENDING')}>{connector?.configured ? 'ACTIVE' : 'NOT CONFIGURED'}</span></div>
-      <p className="panel-intro">Creator user ID dipakai untuk membuat sesi pembayaran. Secret connector disimpan terenkripsi dan tidak dapat dibaca kembali melalui dashboard; shared token native saja tidak dapat melunasi pembayaran.</p>
+      <p className="panel-intro">Creator user ID dipakai untuk membuat sesi pembayaran. HMAC signing secret dan token native Trakteer disimpan terenkripsi secara terpisah; token native hanya untuk acknowledgment dan tidak dapat melunasi pembayaran.</p>
       {connector?.configured && <div className="connected-banner"><CheckCircle2 size={17} /><span>Webhook terpasang sebagai <strong>{connector.display_name}</strong><small>{connector.checkout_ready ? 'Checkout siap' : 'Isi Creator user ID untuk mengaktifkan pembuatan checkout'} · diperbarui {formatDate(connector.updated_at)}</small></span></div>}
       <form className="form-stack" onSubmit={saveConnector}>
         <label>Nama koneksi<input value={connectorName} onChange={(event) => setConnectorName(event.target.value)} maxLength={100} placeholder="Trakteer Primary" /></label>
         <label>Creator user ID<input value={creatorUserId} onChange={(event) => setCreatorUserId(event.target.value)} maxLength={100} placeholder="ID kreator Trakteer — bukan slug/URL" autoComplete="off" /></label>
-        <label>Webhook secret<input type="password" value={providerSecret} onChange={(event) => setProviderSecret(event.target.value)} minLength={32} maxLength={256} placeholder="Secret yang tersimpan, minimal 32 karakter" autoComplete="new-password" /></label>
-        <div className="form-hint"><LockKeyhole size={15} /><span>Creator ID dipakai server untuk membuat sesi pembayaran. Secret tetap dienkripsi AES-GCM di D1. Gunakan secret yang sama pada trusted adapter untuk HMAC atas raw body; jangan rotasi token yang sudah dipakai tanpa rencana.</span></div>
-        <button className="button button--primary" type="submit" disabled={!connected || savingConnector}>{savingConnector ? <RefreshCw className="spin" size={15} /> : <Save size={15} />}{savingConnector ? 'Menyimpan…' : connector?.configured ? 'Simpan secret baru' : 'Simpan connector'}</button>
+        <label>HMAC signing secret<input type="password" value={providerSecret} onChange={(event) => setProviderSecret(event.target.value)} minLength={32} maxLength={256} placeholder={connector?.hmac_secret_configured ? 'Kosongkan untuk mempertahankan secret saat ini' : 'Minimal 32 karakter'} autoComplete="new-password" /></label>
+        <label>Token native X-Webhook-Token<input type="password" value={providerNativeToken} onChange={(event) => setProviderNativeToken(event.target.value)} maxLength={256} placeholder={connector?.native_webhook_token_configured ? 'Kosongkan untuk mempertahankan token saat ini' : 'Masukkan token yang sudah ada di Trakteer'} autoComplete="new-password" /></label>
+        <div className="form-hint"><LockKeyhole size={15} /><span>Masukkan token yang sudah tersimpan di dashboard Trakteer; token tidak dirotasi di sana. Kosongkan field pada penyimpanan berikutnya untuk mempertahankan nilai. Kredensial dienkripsi AES-GCM di D1; HMAC secret dipakai trusted adapter untuk menandatangani raw body.</span></div>
+        <button className="button button--primary" type="submit" disabled={!connected || savingConnector}>{savingConnector ? <RefreshCw className="spin" size={15} /> : <Save size={15} />}{savingConnector ? 'Menyimpan…' : connector?.configured ? 'Simpan konfigurasi' : 'Simpan connector'}</button>
       </form>
     </section>
     <section className="panel panel--dark">
       <span className="eyebrow">INGRESS CONTRACT</span><h3>Verifikasi pembayaran</h3>
-      <p>Webhook native Trakteer dengan shared token hanya mendapat acknowledgment dan tidak dapat mengubah status pembayaran. Transisi PAID mensyaratkan event ternormalisasi dengan HMAC valid, referensi unik, nominal, dan currency yang cocok persis.</p>
+      <p>Webhook native Trakteer harus cocok dengan token yang disimpan terpisah dan hanya mendapat acknowledgment. Transisi PAID mensyaratkan event ternormalisasi dengan HMAC valid, referensi unik, nominal, dan currency yang cocok persis.</p>
       <div className="endpoint-card"><span>POST</span><code>https://pay.cgs.my.id/api/v1/webhooks/trakteer</code><button aria-label="Salin endpoint" onClick={() => void copy('endpoint', 'https://pay.cgs.my.id/api/v1/webhooks/trakteer')}>{copied === 'endpoint' ? <CheckCircle2 size={15} /> : <Copy size={15} />}</button></div>
-      <ul className="check-list"><li><CheckCircle2 size={15} /> Native <code>X-Webhook-Token</code> mendapat <code>202 SIGNATURE_REQUIRED</code>; nilainya tidak dipakai untuk settlement dan payment tetap pending.</li><li><CheckCircle2 size={15} /> Settlement hanya menerima HMAC-SHA256 atas raw JSON yang persis sama di header <code>X-Trakteer-Signature</code>.</li><li><CheckCircle2 size={15} /> Trusted adapter wajib memvalidasi transaksi Trakteer, lalu meneruskan event ternormalisasi dengan referensi CGS dan jumlah/currency yang cocok persis.</li><li><AlertTriangle size={15} /> Paket komunitas hanya membuat checkout; endpoint Trakteer tidak resmi dapat berubah. Event yang format atau arti nominalnya berbeda ditolak, bukan ditandai PAID.</li></ul>
+      <ul className="check-list"><li><CheckCircle2 size={15} /> Native <code>X-Webhook-Token</code> divalidasi dengan token terpisah; token yang cocok mendapat <code>202 SIGNATURE_REQUIRED</code> dan payment tetap pending.</li><li><CheckCircle2 size={15} /> Settlement hanya menerima HMAC-SHA256 atas raw JSON yang persis sama di header <code>X-Trakteer-Signature</code>.</li><li><CheckCircle2 size={15} /> Trusted adapter wajib memvalidasi transaksi Trakteer, lalu meneruskan event ternormalisasi dengan referensi CGS dan jumlah/currency yang cocok persis.</li><li><AlertTriangle size={15} /> Paket komunitas hanya membuat checkout; endpoint Trakteer tidak resmi dapat berubah. Event yang format atau arti nominalnya berbeda ditolak, bukan ditandai PAID.</li></ul>
     </section>
   </div>;
 
