@@ -163,14 +163,55 @@ jobs:
           fi
           echo "Cloudflare token is present; its value will not be printed."
 
-      - name: Guard the target D1 binding
+      - name: Verify and guard the target D1 identity
         shell: bash
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
         run: |
           set -euo pipefail
-          if ! grep -Fqx 'database_name = "paycgs-hub"' wrangler.toml; then
-            echo "::error::wrangler.toml does not point bin-pay at paycgs-hub; refusing to migrate."
-            exit 1
-          fi
+          npx wrangler d1 list --json > /tmp/d1-databases.json
+          node <<'NODE'
+          const fs = require('node:fs');
+          const expectedName = 'paycgs-hub';
+          const expectedId = '108694a7-008e-48ab-8b43-7c80e0a3b321';
+          const payload = JSON.parse(fs.readFileSync('/tmp/d1-databases.json', 'utf8'));
+          const databases = Array.isArray(payload) ? payload
+            : Array.isArray(payload?.result) ? payload.result
+              : Array.isArray(payload?.databases) ? payload.databases : null;
+          if (!databases) throw new Error('Cloudflare D1 inventory response is not a list.');
+          const matches = databases.filter((database) => database?.name === expectedName);
+          if (matches.length !== 1) {
+            throw new Error(`Expected exactly one ${expectedName} database in Cloudflare inventory; refusing to migrate.`);
+          }
+          const remoteId = matches[0].uuid ?? matches[0].database_id ?? matches[0].id;
+          if (typeof remoteId !== 'string' || remoteId.toLowerCase() !== expectedId) {
+            throw new Error(`Cloudflare ${expectedName} ID does not match the verified target; refusing to migrate.`);
+          }
+
+          const config = fs.readFileSync('wrangler.toml', 'utf8');
+          const d1Blocks = [];
+          let current = null;
+          for (const line of config.split(/\r?\n/)) {
+            const section = line.trim();
+            if (section.startsWith('[')) {
+              if (current) d1Blocks.push(current);
+              current = section === '[[d1_databases]]' ? {} : null;
+              continue;
+            }
+            if (!current) continue;
+            const entry = section.match(/^(binding|database_name|database_id)\s*=\s*"([^"]+)"\s*(?:#.*)?$/);
+            if (!entry) continue;
+            if (Object.hasOwn(current, entry[1])) throw new Error(`Duplicate ${entry[1]} in the Wrangler D1 binding.`);
+            current[entry[1]] = entry[2];
+          }
+          if (current) d1Blocks.push(current);
+          if (d1Blocks.length !== 1) throw new Error('Expected exactly one Wrangler D1 binding; refusing to migrate.');
+          const binding = d1Blocks[0];
+          if (binding.binding !== 'bin-pay' || binding.database_name !== expectedName || binding.database_id !== expectedId) {
+            throw new Error('wrangler.toml D1 binding name or ID does not match the verified target; refusing to migrate.');
+          }
+          console.log('Cloudflare inventory and wrangler.toml both match the verified paycgs-hub D1 target.');
+          NODE
 
       - name: Inspect remote D1 migration state
         shell: bash

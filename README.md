@@ -22,7 +22,7 @@ Cloudflare Workers + D1 payment orchestration for `pay.cgs.my.id`. The repositor
    npm install
    ```
 
-2. `wrangler.toml` binds `bin-pay` to a D1 database named `cgs-payment-hub`. The project brief names the intended database `paycgs-hub`; verify the database name and ID in the Cloudflare dashboard before applying any remote migration. Do not guess or change the D1 target based only on this repository note.
+2. `wrangler.toml` binds `bin-pay` to the verified D1 database `paycgs-hub`. The repository records its D1 ID, and the manual migration workflow checks that both the configured binding and Cloudflare's live inventory match that exact target before applying changes. Re-verify the name and ID if the target is ever changed.
 
 3. For isolated local development, apply the migrations to the local Wrangler database:
 
@@ -58,7 +58,7 @@ Cloudflare Workers + D1 payment orchestration for `pay.cgs.my.id`. The repositor
 - Set `PUBLIC_BASE_URL=https://pay.cgs.my.id` and `ENVIRONMENT=production` in Worker configuration.
 - Attach the Cloudflare custom domain `pay.cgs.my.id` to this Worker (or add the matching custom-domain route) and verify DNS/TLS before sharing checkout URLs.
 - This Cloudflare account has reached the Workers Free limit of five Cron Triggers, so `wrangler.toml` does not request a cron. Successful authenticated API/webhook requests and valid checkout reads opportunistically expire old payments and drain due outbox retries, at most once per active isolate per minute. During idle periods, maintenance waits for the next eligible request.
-- **Before a remote migration or deploy, verify the D1 name/ID mismatch** described above and get explicit owner approval. `npm run db:migrate:remote` applies schema changes; it is not run automatically by tests or builds.
+- **Before a remote migration or deploy, get explicit owner approval.** Use the manual `.github/workflows/migrate-cloudflare-d1.yml` workflow: it can inspect D1 read-only, while its apply path is limited to `main`, requires an explicit `confirm_apply=yes`, and verifies the configured `bin-pay` name/ID against Cloudflare's live `paycgs-hub` inventory before applying migrations. No remote migration is run automatically by tests or builds.
 - Upload Worker secrets with `wrangler secret put`, or use the manual workflow at `.github/workflows/sync-cloudflare-worker-secrets.yml`. The workflow only uploads/lists secret names; it does not deploy a Worker or apply D1 migrations. The target Worker must already exist.
 - Configure the Trakteer creator **user ID** (not the page slug) and, when needed, the existing native token as the encrypted D1 fallback in the admin dashboard. Prefer Worker secret `TRAKTEER_WEBHOOK_TOKEN`; it takes precedence over the D1 fallback. Do not rotate the provider token. Set the Trakteer webhook URL to `https://pay.cgs.my.id/api/v1/webhooks/trakteer`. After applying the prefix migration, assign a unique 2–5 character prefix and an HTTPS relay URL to any legacy active application before it can create new payments.
 - HMAC secret for a separate settlement adapter is optional. It is not the native Trakteer token and is not an app's `whSecret`.
