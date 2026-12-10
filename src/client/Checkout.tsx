@@ -4,6 +4,7 @@ import { AlertTriangle, ArrowUpRight, CheckCircle2, Clock3, GitFork, LockKeyhole
 
 interface PaymentInstructions {
   provider: 'trakteer';
+  gateway?: 'xendit' | 'midtrans' | null;
   payment_method: string;
   payment_method_label: string;
   units: number;
@@ -31,6 +32,12 @@ interface CheckoutInfo {
   provider: string;
   description: string | null;
   application_name: string;
+}
+
+function gatewayLabel(gateway: PaymentInstructions['gateway']) {
+  if (gateway === 'xendit') return 'Xendit';
+  if (gateway === 'midtrans') return 'Midtrans';
+  return null;
 }
 
 function formatCurrency(amount: number, currency: string) {
@@ -134,6 +141,7 @@ export default function Checkout() {
             </div>}
             {isPending && instructions && <div className="provider-instructions">
               <span>Metode pembayaran · {instructions.payment_method_label}</span>
+              {gatewayLabel(instructions.gateway) && <span>Gateway pembayaran · {gatewayLabel(instructions.gateway)}</span>}
               {instructions.qr_string
                 ? <div className="checkout-qr"><QRCodeSVG value={instructions.qr_string} size={220} level="M" includeMargin /><small>Scan QR menggunakan aplikasi pembayaran yang didukung.</small></div>
                 : <p className="provider-total-note">QR pembayaran belum dapat ditampilkan. Halaman provider eksternal tidak akan dibuka.</p>}
@@ -157,6 +165,6 @@ export default function Checkout() {
             {checkedAt && <div className="checkout-checked">Terakhir diperiksa {formatDate(checkedAt)}</div>}
           </> : null}
     </section>
-    <footer className="checkout-legal"><span>CGS Payment Hub</span><span>Pembayaran diproses melalui Trakteer</span><span>Order ID tidak membuktikan pembayaran</span></footer>
+    <footer className="checkout-legal"><span>CGS Payment Hub</span><span>Sesi pembayaran dibuat melalui Trakteer</span><span>Order ID tidak membuktikan pembayaran</span></footer>
   </main>;
 }

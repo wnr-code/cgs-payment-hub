@@ -10,11 +10,53 @@ import {
 import { HttpError } from './errors';
 
 const PAYMENT_METHODS = new Set(['xendit', 'midtrans']);
-const TRUSTED_HOSTS = new Set(['trakteer.id', 'api.trakteer.id', 'app.midtrans.com']);
+// The SDK calls these two Trakteer hosts directly. Redirects may reach only
+// the exact checkout hosts below; returned checkout URLs are validated separately.
+const TRUSTED_UPSTREAM_HOSTS = new Set(['trakteer.id', 'api.trakteer.id']);
+// Exact production checkout hosts from the SDK flow and partner documentation.
+const TRUSTED_CHECKOUT_HOSTS = new Set([
+  'trakteer.id',
+  'checkout.xendit.co',
+  'xen.to',
+  'app.midtrans.com',
+]);
+const REDIRECT_STATUSES = new Set([301, 302, 303, 307, 308]);
+const MAX_UPSTREAM_REDIRECTS = 3;
 const MAX_PAYMENT_AMOUNT = 10_000_000;
 
-function allowedHost(hostname: string): boolean {
-  return TRUSTED_HOSTS.has(hostname) || hostname.endsWith('.trakteer.id');
+type GuardedFetchFailure =
+  | 'untrusted_initial_host'
+  | 'invalid_redirect_url'
+  | 'untrusted_redirect_host'
+  | 'cross_origin_post_redirect'
+  | 'opaque_redirect'
+  | 'redirect_limit';
+
+class GuardedFetchError extends Error {
+  constructor(
+    readonly reason: GuardedFetchFailure,
+    readonly redirectStatus?: number,
+    readonly redirectHost?: string,
+  ) {
+    super('The upstream request was rejected by the guarded redirect policy.');
+    this.name = 'GuardedFetchError';
+  }
+}
+
+function isTrustedHttpsUrl(url: URL, hosts: Set<string>): boolean {
+  return url.protocol === 'https:' && hosts.has(url.hostname) && !url.username && !url.password && !url.port;
+}
+
+function isTrustedUpstreamUrl(url: URL): boolean {
+  return isTrustedHttpsUrl(url, TRUSTED_UPSTREAM_HOSTS);
+}
+
+function isTrustedCheckoutUrl(url: URL): boolean {
+  return isTrustedHttpsUrl(url, TRUSTED_CHECKOUT_HOSTS);
+}
+
+function isTrustedRedirectUrl(url: URL): boolean {
+  return isTrustedUpstreamUrl(url) || isTrustedCheckoutUrl(url);
 }
 
 function requestUrl(input: RequestInfo | URL): URL {
@@ -26,14 +68,92 @@ function requestUrl(input: RequestInfo | URL): URL {
   }
 }
 
-// The SDK reads the checkout page to extract QRIS data. Restrict every SDK fetch
-// so an unexpected upstream checkout URL cannot turn that scrape into SSRF.
-const guardedFetch: FetchLike = async (input, init) => {
-  const url = requestUrl(input);
-  if (url.protocol !== 'https:' || !allowedHost(url.hostname) || url.username || url.password) {
-    throw new Error('The Trakteer SDK attempted to contact an untrusted host.');
+function headersWithout(headers: HeadersInit | undefined, names: string[]): Headers {
+  const result = new Headers(headers);
+  for (const name of names) result.delete(name);
+  return result;
+}
+
+function headersForCrossOrigin(headers: HeadersInit | undefined): Headers {
+  const source = new Headers(headers);
+  const safeHeaders = new Headers();
+  for (const name of ['accept', 'accept-language', 'user-agent']) {
+    const value = source.get(name);
+    if (value !== null) safeHeaders.set(name, value);
   }
-  return fetch(input, { ...init, redirect: 'error' });
+  return safeHeaders;
+}
+
+function redirectMethod(status: number, method: string): string {
+  if (status === 303 && method !== 'HEAD') return 'GET';
+  if ((status === 301 || status === 302) && method === 'POST') return 'GET';
+  return method;
+}
+
+// Trakteer orchestrates the selected Xendit/Midtrans method. Follow only a
+// small number of HTTPS redirects to exact, verified upstream/checkout hosts.
+// Cross-origin redirects are GET/HEAD only and receive no request credentials.
+export const guardedTrakteerFetch: FetchLike = async (input, init) => {
+  let currentInput: RequestInfo | URL = input;
+  let currentInit: RequestInit | undefined = init ? { ...init } : undefined;
+  let redirectsFollowed = 0;
+  let isInitialRequest = true;
+
+  while (true) {
+    const url = requestUrl(currentInput);
+    if (isInitialRequest ? !isTrustedUpstreamUrl(url) : !isTrustedRedirectUrl(url)) {
+      throw new GuardedFetchError(isInitialRequest ? 'untrusted_initial_host' : 'untrusted_redirect_host', undefined, url.hostname);
+    }
+    isInitialRequest = false;
+
+    const response = await fetch(currentInput, { ...currentInit, redirect: 'manual' });
+    if (response.status === 0) {
+      throw new GuardedFetchError('opaque_redirect');
+    }
+    if (!REDIRECT_STATUSES.has(response.status)) return response;
+
+    const location = response.headers.get('location');
+    if (!location) return response;
+    if (redirectsFollowed >= MAX_UPSTREAM_REDIRECTS) {
+      throw new GuardedFetchError('redirect_limit', response.status);
+    }
+
+    let nextUrl: URL;
+    try {
+      nextUrl = new URL(location, url);
+    } catch {
+      throw new GuardedFetchError('invalid_redirect_url', response.status);
+    }
+    if (!isTrustedRedirectUrl(nextUrl)) {
+      throw new GuardedFetchError('untrusted_redirect_host', response.status, nextUrl.hostname);
+    }
+
+    const method = (currentInit?.method ?? (currentInput instanceof Request ? currentInput.method : 'GET')).toUpperCase();
+    const nextMethod = redirectMethod(response.status, method);
+    if (nextUrl.origin !== url.origin && nextMethod !== 'GET' && nextMethod !== 'HEAD') {
+      throw new GuardedFetchError('cross_origin_post_redirect', response.status, nextUrl.hostname);
+    }
+
+    const nextInit: RequestInit = { ...currentInit, method: nextMethod, redirect: 'manual' };
+    if (nextMethod !== method) {
+      nextInit.body = undefined;
+      nextInit.headers = headersWithout(nextInit.headers, [
+        'content-encoding', 'content-language', 'content-length', 'content-location', 'content-type',
+      ]);
+    }
+    if (nextUrl.origin !== url.origin) {
+      nextInit.headers = headersForCrossOrigin(nextInit.headers);
+    }
+
+    try {
+      await response.body?.cancel();
+    } catch {
+      // The next request can still proceed when the runtime has already closed the redirect body.
+    }
+    currentInput = nextUrl.href;
+    currentInit = nextInit;
+    redirectsFollowed += 1;
+  }
 };
 
 export interface PublicTrakteerPaymentMethod {
@@ -67,7 +187,9 @@ export interface CreateTrakteerSessionInput {
 }
 
 export interface TrakteerPaymentInstructions {
+  /** Trakteer orchestrates the session; the selected payment gateway is separate. */
   provider: 'trakteer';
+  gateway?: string | null;
   payment_method: string;
   payment_method_label: string;
   units: number;
@@ -93,11 +215,20 @@ const OPERATION_LABELS: Record<TrakteerOperation, string> = {
   create_payment_session: 'meminta Trakteer membuat sesi pembayaran',
 };
 
+function errorChain(error: unknown): Error[] {
+  const chain: Error[] = [];
+  let current = error;
+  while (current instanceof Error && chain.length < 6 && !chain.includes(current)) {
+    chain.push(current);
+    current = current.cause;
+  }
+  return chain;
+}
+
 function isTimeoutError(error: unknown): boolean {
-  if (!(error instanceof Error)) return false;
-  if (/timed out after \d+ ms/i.test(error.message) || error.name === 'TimeoutError') return true;
-  const cause = error.cause;
-  return cause instanceof Error && cause.name === 'TimeoutError';
+  return errorChain(error).some((candidate) =>
+    candidate.name === 'TimeoutError' || /timed out after \d+ ms/i.test(candidate.message),
+  );
 }
 
 function isInvalidResponseError(error: unknown): boolean {
@@ -105,60 +236,128 @@ function isInvalidResponseError(error: unknown): boolean {
   return /unexpected non-json response|(?:invalid|unexpected) .* response/i.test(error.message);
 }
 
-function logTrakteerFailure(error: unknown, operation: TrakteerOperation, requestId?: string): void {
+function gatewayLabel(gateway: PaymentMethod['gateway'] | undefined): string | null {
+  if (gateway === 'xendit') return 'Xendit';
+  if (gateway === 'midtrans') return 'Midtrans';
+  return null;
+}
+
+function paymentRoute(operation: TrakteerOperation, gateway?: PaymentMethod['gateway']): string {
+  if (operation === 'create_payment_session') {
+    const label = gatewayLabel(gateway);
+    return label ? `CGS → Trakteer → ${label}` : 'CGS → Trakteer → payment gateway';
+  }
+  return 'CGS → Trakteer';
+}
+
+function logTrakteerFailure(
+  error: unknown,
+  operation: TrakteerOperation,
+  requestId?: string,
+  gateway?: PaymentMethod['gateway'],
+): void {
   if (!requestId) return;
-  const cause = error instanceof Error ? error.cause : undefined;
+  const chain = errorChain(error);
+  const root = chain[0];
   const diagnostic: Record<string, string | number> = {
     request_id: requestId,
     operation,
-    error_name: error instanceof Error ? error.name : typeof error,
+    error_name: root?.name ?? typeof error,
   };
-  if (error instanceof TrakteerHttpError) diagnostic.upstream_status = error.status;
-  if (error instanceof TrakteerBlockedError && error.rayId) diagnostic.upstream_ray_id = error.rayId;
-  if (cause instanceof Error) diagnostic.cause_name = cause.name;
-  // Never log the upstream body or error message; they may contain sensitive data.
+  const label = gatewayLabel(gateway);
+  if (label) diagnostic.payment_gateway = gateway as string;
+
+  const upstreamError = chain.find((candidate) => candidate instanceof TrakteerHttpError);
+  if (upstreamError instanceof TrakteerHttpError) diagnostic.upstream_status = upstreamError.status;
+  if (upstreamError instanceof TrakteerBlockedError && upstreamError.rayId) {
+    diagnostic.upstream_ray_id = upstreamError.rayId;
+  }
+
+  const guardedFailure = chain.find((candidate) => candidate instanceof GuardedFetchError);
+  if (guardedFailure instanceof GuardedFetchError) {
+    const failureField = guardedFailure.reason === 'untrusted_initial_host' ? 'upstream_host_failure' : 'redirect_failure';
+    diagnostic[failureField] = guardedFailure.reason;
+    if (guardedFailure.redirectStatus !== undefined) diagnostic.redirect_status = guardedFailure.redirectStatus;
+    if (guardedFailure.redirectHost) diagnostic.redirect_host = guardedFailure.redirectHost;
+  }
+
+  const cause = chain[1];
+  if (cause) {
+    diagnostic.cause_name = cause.name;
+    const code = (cause as Error & { code?: unknown }).code;
+    if (typeof code === 'string' && /^[A-Za-z0-9._-]{1,64}$/.test(code)) diagnostic.cause_code = code;
+    if (!guardedFailure) {
+      const message = cause.message.toLowerCase();
+      if (/redirect/.test(message)) diagnostic.transport_failure = 'redirect';
+      else if (/timeout|timed out|abort/.test(message)) diagnostic.transport_failure = 'timeout';
+      else if (/dns|resolve|enotfound|eai_again|name not resolved/.test(message)) diagnostic.transport_failure = 'dns';
+      else if (/tls|ssl|certificate/.test(message)) diagnostic.transport_failure = 'tls';
+      else if (cause.name === 'TypeError') diagnostic.transport_failure = 'fetch_or_network';
+    }
+  }
+  // Never log the upstream body, raw URL, or error message; they may contain sensitive data.
   console.error('CGS Trakteer upstream request failed', diagnostic);
 }
 
-function toHttpError(error: unknown, operation: TrakteerOperation, requestId?: string): HttpError {
+function toHttpError(
+  error: unknown,
+  operation: TrakteerOperation,
+  requestId?: string,
+  gateway?: PaymentMethod['gateway'],
+): HttpError {
   if (error instanceof HttpError) return error;
-  logTrakteerFailure(error, operation, requestId);
+  logTrakteerFailure(error, operation, requestId, gateway);
 
-  const action = OPERATION_LABELS[operation];
+  const action = operation === 'create_payment_session' && gatewayLabel(gateway)
+    ? `meminta Trakteer membuat sesi melalui gateway ${gatewayLabel(gateway)}`
+    : OPERATION_LABELS[operation];
+  const route = paymentRoute(operation, gateway);
   const support = 'Jika masalah berlanjut, hubungi administrator CGS dan sertakan request_id dari respons ini.';
-  if (error instanceof TrakteerBlockedError) {
-    const ray = error.rayId ? ` Ray ID Trakteer: ${error.rayId}.` : '';
+  const guardedFailure = errorChain(error).find((candidate) => candidate instanceof GuardedFetchError);
+  if (guardedFailure instanceof GuardedFetchError) {
+    const initialHostRejected = guardedFailure.reason === 'untrusted_initial_host';
+    const redirectLimit = initialHostRejected ? '' : `, maksimal ${MAX_UPSTREAM_REDIRECTS} redirect`;
+    return new HttpError(
+      502,
+      initialHostRejected ? 'trakteer_upstream_host_rejected' : 'trakteer_redirect_rejected',
+      `CGS menolak ${initialHostRejected ? 'host request upstream' : 'redirect upstream'} pada jalur ${route}; hanya hostname HTTPS terverifikasi untuk Trakteer/Xendit/Midtrans yang diizinkan${redirectLimit}. ${support}`,
+    );
+  }
+  const upstreamError = errorChain(error).find((candidate) => candidate instanceof TrakteerHttpError);
+  if (upstreamError instanceof TrakteerBlockedError) {
+    const ray = upstreamError.rayId ? ` Ray ID upstream: ${upstreamError.rayId}.` : '';
     return new HttpError(
       503,
       'trakteer_blocked',
-      `CGS gagal ${action}: Cloudflare memblokir permintaan dari CGS ke Trakteer.${ray} Coba lagi nanti. ${support}`,
+      `CGS gagal ${action}: Cloudflare memblokir permintaan upstream pada jalur ${route}.${ray} Coba lagi nanti. ${support}`,
     );
   }
-  if (error instanceof TrakteerHttpError) {
+  if (upstreamError instanceof TrakteerHttpError) {
     return new HttpError(
       502,
       'trakteer_upstream_error',
-      `CGS gagal ${action}: Trakteer membalas HTTP ${error.status}. Coba lagi nanti. ${support}`,
+      `CGS gagal ${action}: upstream pada jalur ${route} membalas HTTP ${upstreamError.status}. Coba lagi nanti. ${support}`,
     );
   }
   if (isTimeoutError(error)) {
     return new HttpError(
       504,
       'trakteer_timeout',
-      `Waktu tunggu habis saat CGS ${action}. Koneksi ke Trakteer belum merespons. Coba lagi nanti. ${support}`,
+      `Waktu tunggu habis saat CGS ${action}. Jalur yang terlibat: ${route}. Coba lagi nanti. ${support}`,
     );
   }
   if (isInvalidResponseError(error)) {
+    const responseSource = operation === 'create_payment_session' ? `upstream pada jalur ${route}` : 'Trakteer';
     return new HttpError(
       502,
       'trakteer_invalid_response',
-      `CGS menerima respons Trakteer yang tidak sesuai format saat ${action}. Integrasi CGS–Trakteer perlu diperiksa. ${support}`,
+      `CGS menerima respons ${responseSource} yang tidak sesuai format saat ${action}. Integrasi gateway perlu diperiksa. ${support}`,
     );
   }
   return new HttpError(
     502,
     'trakteer_unavailable',
-    `CGS gagal ${action}: koneksi ke Trakteer gagal atau responsnya tidak dapat dibaca. Ini terjadi pada jalur CGS → Trakteer, bukan pada aplikasi pemanggil. Coba lagi nanti. ${support}`,
+    `CGS gagal ${action}: request upstream pada jalur ${route} gagal sebelum respons dapat dibaca. Ini terjadi pada jalur ${route}, bukan pada aplikasi pemanggil. Coba lagi nanti. ${support}`,
   );
 }
 
@@ -171,7 +370,7 @@ async function paymentMethods(
   requestId?: string,
 ): Promise<Record<string, PaymentMethod>> {
   try {
-    return await TrakteerPayment.getPaymentMethods({ fetch: guardedFetch });
+    return await TrakteerPayment.getPaymentMethods({ fetch: guardedTrakteerFetch });
   } catch (error) {
     throw toHttpError(error, operation, requestId);
   }
@@ -224,7 +423,7 @@ export function validateTrakteerMethodAmount(method: PaymentMethod, amount: numb
 export async function getTrakteerUnitPrice(creatorUserId: string, requestId?: string): Promise<number> {
   let creator;
   try {
-    creator = await TrakteerUser.getUserDetails(creatorUserId, { fetch: guardedFetch });
+    creator = await TrakteerUser.getUserDetails(creatorUserId, { fetch: guardedTrakteerFetch });
   } catch (error) {
     throw toHttpError(error, 'read_creator_unit', requestId);
   }
@@ -268,7 +467,7 @@ export function validateTrakteerCheckoutUrl(value: URL | string): string {
   } catch {
     throw new HttpError(502, 'trakteer_checkout_url_invalid', 'Trakteer mengembalikan URL checkout yang tidak valid.');
   }
-  if (url.protocol !== 'https:' || !allowedHost(url.hostname) || url.username || url.password) {
+  if (!isTrustedCheckoutUrl(url)) {
     throw new HttpError(502, 'trakteer_checkout_url_rejected', 'Trakteer mengembalikan host checkout yang tidak diizinkan.');
   }
   return url.toString();
@@ -295,7 +494,7 @@ export async function createTrakteerSession(
       input.paymentMethod,
       input.plan.units,
       config,
-      { fetch: guardedFetch },
+      { fetch: guardedTrakteerFetch },
     );
     // Validate upstream origin before accepting the SDK's inline QR payload.
     // The hosted checkout URL is deliberately never returned to the browser.
@@ -306,7 +505,7 @@ export async function createTrakteerSession(
         input.paymentMethod,
         input.plan.amount,
         true,
-        { fetch: guardedFetch },
+        { fetch: guardedTrakteerFetch },
       );
       if (Number.isSafeInteger(total.total_price) && total.total_price >= input.plan.amount) {
         totalPrice = total.total_price;
@@ -318,6 +517,7 @@ export async function createTrakteerSession(
 
     return {
       provider: 'trakteer',
+      gateway: input.method.gateway,
       payment_method: input.paymentMethod,
       payment_method_label: input.method.label,
       units: input.plan.units,
@@ -329,6 +529,6 @@ export async function createTrakteerSession(
       qr_string: typeof qrString === 'string' && qrString.length <= 2000 && /^[\x20-\x7E]+$/.test(qrString) ? qrString : null,
     };
   } catch (error) {
-    throw toHttpError(error, 'create_payment_session', requestId);
+    throw toHttpError(error, 'create_payment_session', requestId, input.method.gateway);
   }
 }

@@ -111,6 +111,7 @@ function parseTrakteerInstructions(value: string | null): TrakteerPaymentInstruc
       : null;
     return {
       ...parsed,
+      gateway: parsed.gateway === 'xendit' || parsed.gateway === 'midtrans' ? parsed.gateway : null,
       checkout_url: null,
       qr_string: qrString,
     } as TrakteerPaymentInstructions;
