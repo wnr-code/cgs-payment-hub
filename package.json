@@ -13,7 +13,9 @@
     "deploy": "npm run build && wrangler deploy"
   },
   "dependencies": {
+    "@fomnn/trakteer": "file:vendor/fomnn-trakteer",
     "lucide-react": "^1.89.0",
+    "qrcode.react": "^4.2.0",
     "react": "^19.2.0",
     "react-dom": "^19.2.0"
   },

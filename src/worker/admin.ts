@@ -38,9 +38,9 @@ export async function getAdminOverview(request: Request, env: Env): Promise<Resp
        FROM webhook_deliveries`,
     ).first<Record<string, number>>(),
     env['bin-pay'].prepare(
-      `SELECT display_name, is_active, updated_at FROM provider_accounts
+      `SELECT display_name, creator_user_id, is_active, updated_at FROM provider_accounts
        WHERE provider = 'trakteer' AND account_key = 'primary' LIMIT 1`,
-    ).first<{ display_name: string; is_active: number; updated_at: string }>(),
+    ).first<{ display_name: string; creator_user_id: string | null; is_active: number; updated_at: string }>(),
   ]);
   const recent = await env['bin-pay'].prepare(
     `SELECT d.id, d.status, d.last_http_status, d.attempt_count, d.created_at, d.updated_at,
@@ -60,9 +60,15 @@ export async function getAdminOverview(request: Request, env: Env): Promise<Resp
       deliveries_pending: deliveries?.pending ?? 0,
       deliveries_dead: deliveries?.dead ?? 0,
     },
-    trakteer: provider ? { configured: Boolean(provider.is_active), display_name: provider.display_name, updated_at: provider.updated_at } : { configured: false },
+    trakteer: provider ? {
+      configured: Boolean(provider.is_active),
+      checkout_ready: Boolean(provider.is_active && provider.creator_user_id),
+      creator_user_id: provider.creator_user_id,
+      display_name: provider.display_name,
+      updated_at: provider.updated_at,
+    } : { configured: false, checkout_ready: false },
     recent_deliveries: recent.results ?? [],
-    payment_transition_policy: 'PAID hanya melalui event provider bertanda tangan yang lolos verifikasi nominal dan referensi.',
+    payment_transition_policy: 'PAID hanya melalui event provider terautentikasi dengan referensi dan nominal yang cocok persis.'
   });
 }
 
@@ -154,10 +160,17 @@ export async function updateApplication(request: Request, env: Env, appId: strin
 export async function getTrakteerConnector(request: Request, env: Env): Promise<Response> {
   await admin(request, env);
   const row = await env['bin-pay'].prepare(
-    `SELECT id, display_name, is_active, created_at, updated_at FROM provider_accounts
+    `SELECT id, display_name, creator_user_id, is_active, created_at, updated_at FROM provider_accounts
      WHERE provider = 'trakteer' AND account_key = 'primary' LIMIT 1`,
-  ).first<Record<string, unknown>>();
-  return jsonResponse({ connector: row ? { ...row, configured: true } : { configured: false, provider: 'trakteer', endpoint: '/api/v1/webhooks/trakteer' } });
+  ).first<{ id: string; display_name: string; creator_user_id: string | null; is_active: number; created_at: string; updated_at: string }>();
+  return jsonResponse({
+    connector: row ? {
+      ...row,
+      configured: Boolean(row.is_active),
+      checkout_ready: Boolean(row.is_active && row.creator_user_id),
+      endpoint: '/api/v1/webhooks/trakteer',
+    } : { configured: false, checkout_ready: false, provider: 'trakteer', endpoint: '/api/v1/webhooks/trakteer' },
+  });
 }
 
 export async function configureTrakteerConnector(request: Request, env: Env, requestId: string): Promise<Response> {
@@ -168,27 +181,46 @@ export async function configureTrakteerConnector(request: Request, env: Env, req
   const displayName = body.display_name === undefined ? 'Trakteer Primary' : requiredString(body.display_name, 'display_name', 100);
   const secret = requiredString(body.webhook_secret, 'webhook_secret', 256);
   if (secret.length < 32) throw new HttpError(400, 'weak_provider_secret', 'Webhook secret harus memiliki minimal 32 karakter.');
+
+  const current = await env['bin-pay'].prepare(
+    `SELECT creator_user_id FROM provider_accounts WHERE provider = 'trakteer' AND account_key = 'primary' LIMIT 1`,
+  ).first<{ creator_user_id: string | null }>();
+  const creatorUserId = body.creator_user_id === undefined
+    ? current?.creator_user_id ?? null
+    : optionalString(body.creator_user_id, 'creator_user_id', 100);
+  if (creatorUserId && !/^[A-Za-z0-9_-]{1,100}$/.test(creatorUserId)) {
+    throw new HttpError(400, 'invalid_creator_user_id', 'creator_user_id harus berupa ID Trakteer, bukan URL atau slug halaman.');
+  }
+
   const ciphertext = await encryptSecret(secret, env.CREDENTIALS_ENCRYPTION_KEY);
   const now = new Date().toISOString();
   const id = 'prov_trakteer_primary';
   await env['bin-pay'].prepare(
-    `INSERT INTO provider_accounts (id, provider, account_key, display_name, secret_ciphertext, is_active, created_at, updated_at)
-     VALUES (?, 'trakteer', 'primary', ?, ?, 1, ?, ?)
+    `INSERT INTO provider_accounts (id, provider, account_key, display_name, creator_user_id, secret_ciphertext, is_active, created_at, updated_at)
+     VALUES (?, 'trakteer', 'primary', ?, ?, ?, 1, ?, ?)
      ON CONFLICT(provider, account_key) DO UPDATE SET
        display_name = excluded.display_name,
+       creator_user_id = excluded.creator_user_id,
        secret_ciphertext = excluded.secret_ciphertext,
        is_active = 1,
        updated_at = excluded.updated_at`,
-  ).bind(id, displayName, ciphertext, now, now).run();
+  ).bind(id, displayName, creatorUserId, ciphertext, now, now).run();
   await writeAudit(env, {
     actor,
     action: 'provider.trakteer.configured',
     targetType: 'provider_account',
     targetId: id,
-    metadata: { display_name: displayName },
+    metadata: { display_name: displayName, creator_user_id_configured: Boolean(creatorUserId) },
     requestId,
   });
-  return jsonResponse({ configured: true, provider: 'trakteer', display_name: displayName, endpoint: '/api/v1/webhooks/trakteer' });
+  return jsonResponse({
+    configured: true,
+    checkout_ready: Boolean(creatorUserId),
+    provider: 'trakteer',
+    creator_user_id: creatorUserId,
+    display_name: displayName,
+    endpoint: '/api/v1/webhooks/trakteer',
+  });
 }
 
 export async function listWebhookDeliveries(request: Request, env: Env): Promise<Response> {
@@ -223,9 +255,9 @@ export async function listAuditLogs(request: Request, env: Env): Promise<Respons
 export async function getAdminSettings(request: Request, env: Env): Promise<Response> {
   await admin(request, env);
   const provider = await env['bin-pay'].prepare(
-    `SELECT is_active, updated_at FROM provider_accounts
+    `SELECT is_active, creator_user_id, updated_at FROM provider_accounts
      WHERE provider = 'trakteer' AND account_key = 'primary' LIMIT 1`,
-  ).first<{ is_active: number; updated_at: string }>();
+  ).first<{ is_active: number; creator_user_id: string | null; updated_at: string }>();
   return jsonResponse({
     environment: env.ENVIRONMENT || 'unknown',
     public_base_url: configuredBaseUrl(request, env),
@@ -235,7 +267,8 @@ export async function getAdminSettings(request: Request, env: Env): Promise<Resp
     checkout_token_secret_configured: Boolean(env.CHECKOUT_TOKEN_SECRET && env.CHECKOUT_TOKEN_SECRET.length >= 32),
     admin_key_configured: Boolean(env.ADMIN_API_KEY && env.ADMIN_API_KEY.length >= 32),
     trakteer_configured: Boolean(provider?.is_active),
-    webhook_policy: 'HMAC-SHA256 signature on raw request body; exact amount/reference match required before PAID transition.',
+    trakteer_checkout_ready: Boolean(provider?.is_active && provider.creator_user_id),
+    webhook_policy: 'Only an accepted normalized raw-body HMAC event with exact reference, amount, and currency can mark PAID; shared tokens only acknowledge receipt.',
     updated_at: provider?.updated_at ?? null,
   });
 }
@@ -244,7 +277,8 @@ export async function listPaymentEvents(request: Request, env: Env): Promise<Res
   await admin(request, env);
   const rows = await env['bin-pay'].prepare(
     `SELECT e.id, e.provider_event_id, e.event_type, e.payment_id, e.amount, e.currency,
-            e.provider_reference, e.disposition, e.signature_verified, e.received_at, e.processed_at
+            e.provider_reference, e.disposition, e.signature_verified, e.auth_verified, e.auth_method,
+            e.received_at, e.processed_at
      FROM payment_events e ORDER BY e.received_at DESC LIMIT ?`,
   ).bind(queryLimit(request)).all<Record<string, unknown>>();
   return jsonResponse({ payment_events: rows.results ?? [] });

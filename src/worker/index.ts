@@ -5,6 +5,7 @@ import { errorResponse, jsonResponse, requestId as getRequestId, withSecurityHea
 import { createPayment, getCheckoutInfo, getOrderStatus, getPayment, listAppPayments } from './payments';
 import { expirePendingPayments, processPendingDeliveries } from './outbox';
 import { handleTrakteerWebhook, replayWebhookDelivery } from './webhooks';
+import { listTrakteerPaymentMethods } from './trakteer';
 import type { Env } from './types';
 
 async function serveAsset(request: Request, env: Env, pathname?: string): Promise<Response> {
@@ -35,6 +36,11 @@ async function route(request: Request, env: Env, executionContext: ExecutionCont
 
   if (!env['bin-pay'] && (path.startsWith('/api/') || path.startsWith('/checkout/'))) {
     throw new HttpError(503, 'preview_database_unavailable', 'D1 sengaja tidak diikat ke Worker Preview agar data produksi tetap terisolasi.');
+  }
+
+  if (path === '/api/v1/payment-methods') {
+    if (method !== 'GET') throw new HttpError(405, 'method_not_allowed', 'Gunakan GET.');
+    return jsonResponse({ data: await listTrakteerPaymentMethods() });
   }
 
   if (path === '/api/v1/payments/create' || path === '/api/v1/intents') {

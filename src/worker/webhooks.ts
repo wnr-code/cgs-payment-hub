@@ -1,4 +1,4 @@
-import { decryptSecret, constantTimeHexEqual, hmacHex, randomId, sha256Hex } from './crypto';
+import { decryptSecret, constantTimeEqual, constantTimeHexEqual, hmacHex, randomId, sha256Hex } from './crypto';
 import { writeAudit } from './audit';
 import { HttpError } from './errors';
 import { jsonResponse, readJson } from './http';
@@ -21,6 +21,8 @@ interface VerifiedEventInput {
   amount: number;
   currency: string;
   paidAt: string;
+  authMethod: 'hmac-sha256';
+  signatureVerified: true;
 }
 
 function parseProviderEvent(value: unknown): VerifiedEventInput {
@@ -57,7 +59,31 @@ function parseProviderEvent(value: unknown): VerifiedEventInput {
     amount,
     currency,
     paidAt: paidAt.toISOString(),
+    authMethod: 'hmac-sha256',
+    signatureVerified: true,
   };
+}
+
+export async function verifyTrakteerWebhookAuthentication(
+  headers: Headers,
+  rawBody: string,
+  secret: string,
+): Promise<'hmac-sha256' | 'shared-token'> {
+  const signatureHeader = headers.get('x-trakteer-signature') || '';
+  const tokenHeader = headers.get('x-webhook-token') || '';
+  if (Boolean(signatureHeader) === Boolean(tokenHeader)) {
+    throw new HttpError(401, 'provider_auth_required', 'Kirim tepat satu header X-Webhook-Token (acknowledgment saja) atau X-Trakteer-Signature (HMAC untuk settlement).');
+  }
+  if (tokenHeader) {
+    if (!constantTimeEqual(tokenHeader, secret)) throw new HttpError(401, 'invalid_provider_token', 'Token webhook Trakteer tidak valid.');
+    return 'shared-token';
+  }
+  const suppliedSignature = signatureHeader.startsWith('sha256=') ? signatureHeader.slice(7) : signatureHeader;
+  const expectedSignature = await hmacHex(secret, rawBody);
+  if (!constantTimeHexEqual(suppliedSignature, expectedSignature)) {
+    throw new HttpError(401, 'invalid_provider_signature', 'Signature Trakteer tidak valid.');
+  }
+  return 'hmac-sha256';
 }
 
 async function getPaymentByReference(env: Env, event: VerifiedEventInput): Promise<PaymentRow | null> {
@@ -96,6 +122,7 @@ async function recordRejectedEvent(
   const eventId = randomId('pevt');
   const summary = {
     event: event.eventType,
+    auth_method: event.authMethod,
     amount: event.amount,
     currency: event.currency,
     provider_reference: event.providerReference,
@@ -103,18 +130,20 @@ async function recordRejectedEvent(
   };
   await env['bin-pay'].prepare(
     `INSERT INTO payment_events
-       (id, provider_account_id, provider_event_id, event_type, payment_id, body_hash, signature_verified,
-        amount, currency, provider_reference, disposition, payload_summary_json, received_at, processed_at)
-     VALUES (?, ?, ?, ?, ?, ?, 1, ?, ?, ?, ?, ?, ?, ?)
+       (id, provider_account_id, provider_event_id, event_type, payment_id, body_hash,
+        signature_verified, auth_verified, auth_method, amount, currency, provider_reference,
+        disposition, payload_summary_json, received_at, processed_at)
+     VALUES (?, ?, ?, ?, ?, ?, ?, 1, ?, ?, ?, ?, ?, ?, ?, ?)
      ON CONFLICT(provider_account_id, provider_event_id) DO NOTHING`,
   ).bind(eventId, providerAccountId, event.providerEventId, event.eventType, payment?.id ?? null, bodyHash,
-    event.amount, event.currency, event.providerReference, disposition, JSON.stringify(summary), now, now).run();
+    event.signatureVerified ? 1 : 0, event.authMethod, event.amount, event.currency, event.providerReference,
+    disposition, JSON.stringify(summary), now, now).run();
   await writeAudit(env, {
     actorType: 'PROVIDER',
     action: `payment.provider_event.${disposition.toLowerCase()}`,
     targetType: 'payment',
     targetId: payment?.id ?? null,
-    metadata: { provider_event_id: event.providerEventId, amount: event.amount, currency: event.currency },
+    metadata: { provider_event_id: event.providerEventId, auth_method: event.authMethod, amount: event.amount, currency: event.currency },
     requestId,
   });
 }
@@ -126,8 +155,6 @@ export async function handleTrakteerWebhook(
   requestId: string,
 ): Promise<Response> {
   if (request.method !== 'POST') throw new HttpError(405, 'method_not_allowed', 'Gunakan POST.');
-  const signatureHeader = request.headers.get('x-trakteer-signature') || '';
-  const suppliedSignature = signatureHeader.startsWith('sha256=') ? signatureHeader.slice(7) : signatureHeader;
   const { value, raw } = await readJson(request, 64 * 1024);
   const provider = await env['bin-pay'].prepare(
     `SELECT id, secret_ciphertext, is_active FROM provider_accounts
@@ -136,11 +163,15 @@ export async function handleTrakteerWebhook(
   if (!provider) throw new HttpError(503, 'provider_not_configured', 'Trakteer Connector belum dikonfigurasi.');
   if (!env.CREDENTIALS_ENCRYPTION_KEY) throw new HttpError(503, 'encryption_not_configured', 'Secret enkripsi belum dikonfigurasi.');
   const secret = await decryptSecret(provider.secret_ciphertext, env.CREDENTIALS_ENCRYPTION_KEY);
-  const expectedSignature = await hmacHex(secret, raw);
-  if (!constantTimeHexEqual(suppliedSignature, expectedSignature)) {
-    throw new HttpError(401, 'invalid_provider_signature', 'Signature Trakteer tidak valid.');
+  const authMethod = await verifyTrakteerWebhookAuthentication(request.headers, raw, secret);
+  if (authMethod !== 'hmac-sha256') {
+    return jsonResponse({
+      received: true,
+      accepted: false,
+      verified: false,
+      disposition: 'SIGNATURE_REQUIRED',
+    }, 202);
   }
-
   const event = parseProviderEvent(value);
   const bodyHash = await sha256Hex(raw);
   const existing = await env['bin-pay'].prepare(
@@ -194,6 +225,7 @@ export async function handleTrakteerWebhook(
   const payloadJson = JSON.stringify(webhookPayload);
   const summary = {
     event: event.eventType,
+    auth_method: event.authMethod,
     amount: event.amount,
     currency: event.currency,
     provider_reference: event.providerReference,
@@ -203,12 +235,14 @@ export async function handleTrakteerWebhook(
   await env['bin-pay'].batch([
     env['bin-pay'].prepare(
       `INSERT INTO payment_events
-         (id, provider_account_id, provider_event_id, event_type, payment_id, body_hash, signature_verified,
-          amount, currency, provider_reference, disposition, payload_summary_json, received_at, processed_at)
-       VALUES (?, ?, ?, ?, ?, ?, 1, ?, ?, ?, 'ACCEPTED', ?, ?, ?)
+         (id, provider_account_id, provider_event_id, event_type, payment_id, body_hash,
+          signature_verified, auth_verified, auth_method, amount, currency, provider_reference,
+          disposition, payload_summary_json, received_at, processed_at)
+       VALUES (?, ?, ?, ?, ?, ?, ?, 1, ?, ?, ?, ?, 'ACCEPTED', ?, ?, ?)
        ON CONFLICT(provider_account_id, provider_event_id) DO NOTHING`,
     ).bind(eventRowId, provider.id, event.providerEventId, event.eventType, payment.id, bodyHash,
-      event.amount, event.currency, event.providerReference, JSON.stringify(summary), now, now),
+      event.signatureVerified ? 1 : 0, event.authMethod, event.amount, event.currency, event.providerReference,
+      JSON.stringify(summary), now, now),
     env['bin-pay'].prepare(
       `UPDATE payments
        SET status = 'PAID', provider_account_id = ?, provider_reference = ?, provider_event_id = ?,
@@ -217,7 +251,8 @@ export async function handleTrakteerWebhook(
          AND EXISTS (
            SELECT 1 FROM payment_events e
            WHERE e.id = ? AND e.provider_account_id = ? AND e.provider_event_id = ?
-             AND e.body_hash = ? AND e.signature_verified = 1
+             AND e.body_hash = ? AND e.signature_verified = 1 AND e.auth_verified = 1
+             AND e.auth_method = 'hmac-sha256'
          )`,
     ).bind(provider.id, event.providerReference, event.providerEventId, eventRowId, event.paidAt, now,
       payment.id, event.amount, event.currency, now, eventRowId, provider.id, event.providerEventId, bodyHash),
@@ -241,7 +276,7 @@ export async function handleTrakteerWebhook(
          (id, actor_admin_id, actor_type, action, target_type, target_id, metadata_json, request_id, created_at)
        SELECT ?, NULL, 'PROVIDER', 'payment.paid_verified', 'payment', ?, ?, ?, ?
        WHERE EXISTS (SELECT 1 FROM payments p WHERE p.id = ? AND p.status = 'PAID' AND p.paid_event_id = ?)`,
-    ).bind(randomId('aud'), payment.id, JSON.stringify({ provider_event_id: event.providerEventId, amount: event.amount, currency: event.currency }), requestId, now, payment.id, eventRowId),
+    ).bind(randomId('aud'), payment.id, JSON.stringify({ provider_event_id: event.providerEventId, auth_method: event.authMethod, amount: event.amount, currency: event.currency }), requestId, now, payment.id, eventRowId),
   ]);
 
   const after = await env['bin-pay'].prepare('SELECT status, paid_event_id FROM payments WHERE id = ? LIMIT 1')
@@ -260,6 +295,7 @@ export async function handleTrakteerWebhook(
   return jsonResponse({
     received: true,
     verified: true,
+    auth_method: event.authMethod,
     payment_id: payment.id,
     order_id: payment.order_id,
     status: 'PAID',

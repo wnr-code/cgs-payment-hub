@@ -1,8 +1,8 @@
 # CGS Payment Hub
 
-Cloudflare Workers + D1 payment orchestration scaffold for `pay.cgs.my.id`. The repository contains the CGS-branded admin PWA, a tokenized `/checkout/{checkout_token}` surface, payment/order APIs, a signed Trakteer-style ingress contract, HMAC-signed outbound webhooks, and an auditable retry outbox.
+Cloudflare Workers + D1 payment orchestration for `pay.cgs.my.id`. The repository contains the CGS admin PWA, tokenized `/checkout/{checkout_token}` pages, app payment APIs, Trakteer checkout creation through the community `@fomnn/trakteer@0.0.3` client, provider-authenticated settlement ingress, HMAC-signed outbound webhooks, and an auditable retry outbox.
 
-> **Integration boundary:** no payment-gateway credentials or official Trakteer signing specification were provided. Payment intents are created as `PENDING`; this repository does not invent QRIS data, redirect to Trakteer, or simulate a live payment. To collect funds, connect an authorized payment provider adapter and map its documented webhook into the signed event contract below. Until then, checkout is honest about the missing payment instructions.
+> **Important:** `@fomnn/trakteer` is an unofficial community client and uses undocumented Trakteer web endpoints for checkout creation. It can change or be blocked without notice. It creates a pending provider session; it does not verify settlement. CGS marks a payment `PAID` only after an accepted, HMAC-signature-verified event has the expected reference and exact amount/currency. Trakteer's native shared-token header is not a signature and can only be acknowledged; it never settles a payment. Unknown or mismatched payloads are rejected, never treated as payment.
 
 ## Stack and structure
 
@@ -10,7 +10,8 @@ Cloudflare Workers + D1 payment orchestration scaffold for `pay.cgs.my.id`. The 
 - `src/client/` — React admin UI and customer checkout view.
 - `cgs_payment_hub.html` — named dashboard entry page; `/` opens the same dashboard.
 - `checkout.html` — page shell used for `/checkout/{checkout_token}`.
-- `migrations/0001_initial_schema.sql` — D1 schema for applications, credentials, orders, payments, provider accounts, events, deliveries, idempotency, admins, and audit logs.
+- `migrations/0001_initial_schema.sql` and `migrations/0002_trakteer_checkout_and_auth.sql` — D1 schema and upgrades for applications, credentials, Trakteer sessions, authenticated provider events, deliveries, idempotency, admins, and audit logs.
+- `vendor/fomnn-trakteer/` — MIT-licensed source snapshot of `@fomnn/trakteer@0.0.3`; see `UPSTREAM.md` for the pinned upstream commit and the small local cache adaptation.
 
 ## Local setup
 
@@ -53,8 +54,9 @@ Cloudflare Workers + D1 payment orchestration scaffold for `pay.cgs.my.id`. The 
 
 - Set `PUBLIC_BASE_URL=https://pay.cgs.my.id` and `ENVIRONMENT=production` in the Worker configuration.
 - Attach the Cloudflare custom domain `pay.cgs.my.id` to this Worker (or add the matching custom-domain route) and verify DNS/TLS before sharing checkout URLs.
-- Confirm the `bin-pay` binding in `wrangler.toml` targets the intended D1 database, then run `npm run db:migrate:remote` to apply the schema.
+- Confirm the `bin-pay` binding in `wrangler.toml` targets the intended D1 database, then run `npm run db:migrate:remote` to apply the schema. Alternatively, use the manual **Migrate Cloudflare D1** GitHub Actions workflow with `confirm_apply=yes` and the `CLOUDFLARE_API_TOKEN` Actions secret. That workflow only inspects/applies D1 migrations; it does not deploy or delete a Worker. It must be present on the repository's default branch before GitHub allows manual dispatch.
 - Upload secrets with `wrangler secret put`, or use the manual GitHub Actions workflow at `.github/workflows/sync-cloudflare-worker-secrets.yml`. For the workflow, add `CLOUDFLARE_API_TOKEN`, `ADMIN_API_KEY`, `CHECKOUT_TOKEN_SECRET`, and `CREDENTIALS_ENCRYPTION_KEY` as repository Actions secrets, and `CLOUDFLARE_ACCOUNT_ID` as an Actions variable. The target Worker must already exist. This workflow only uploads and lists secret names; it does not deploy the Worker or migrate D1.
+- After the D1 migration, open **Trakteer Connector** in the admin dashboard and configure the creator **user ID** (not the page slug) and connector secret. Keep any existing token unchanged unless you have a rotation plan. Set Trakteer's webhook URL to `https://pay.cgs.my.id/api/v1/webhooks/trakteer`; a native `X-Webhook-Token` can authenticate/acknowledge delivery only. Settlement requires a trusted adapter to validate the transaction and sign normalized raw JSON with `X-Trakteer-Signature` using the configured secret.
 - Build and deploy with `npm run deploy`.
 - Put the admin UI and `/api/v1/admin/*` behind Cloudflare Access or an equivalent trusted access policy. The admin key is held only in page memory by the dashboard, but same-origin XSS prevention and network access restrictions remain important.
 - Keep `CREDENTIALS_ENCRYPTION_KEY` stable and backed up. Rotating it requires re-encrypting stored provider and application webhook secrets before the old key is discarded.
@@ -65,21 +67,32 @@ Cloudflare PR previews use `ENVIRONMENT=preview` and `https://preview.invalid` a
 
 ## Payment lifecycle
 
-1. An application backend authenticates with its `cgs_live_…` API key and calls `POST /api/v1/payments/create` with an `Idempotency-Key`.
-2. The Worker validates IDR amount, app ownership, metadata size, and idempotency. It creates a `PENDING` order/payment and returns a CGS checkout URL. Checkout tokens are HMAC-derived; only their SHA-256 hashes are stored in D1.
-3. `/checkout/{checkout_token}` reads status from D1 and stays on the CGS domain. The customer browser has no endpoint to mark a payment paid.
-4. A provider must send the signed, verified payment event described below. The Worker checks signature, event id, payment/reference, exact amount, currency, expiry, and current state before the only `PENDING → PAID` transition in the codebase. D1 triggers independently reject direct `PAID` writes without a linked accepted provider event, and prevent reversing a paid state.
+1. An application backend authenticates with its `cgs_live_…` API key and calls `POST /api/v1/payments/create` with an `Idempotency-Key` and an IDR amount. `payment_method` defaults to `qris`; amounts must be a multiple of the active Trakteer unit price unless the app explicitly requests `rounding: "up"`.
+2. The Worker validates the app, idempotency, method, creator unit price, and requested amount. It reserves a local `PENDING` order and creates a Trakteer session using `@fomnn/trakteer@0.0.3`. The response includes a CGS checkout URL and provider instructions. QRIS is shown in the CGS checkout when the package can extract its payload; an approved hosted provider URL is also available. Checkout tokens are HMAC-derived; only their SHA-256 hashes are stored in D1.
+3. `/checkout/{checkout_token}` reads status from D1, shows the payment instructions, and polls status. The customer browser has no endpoint to mark a payment paid.
+4. Trakteer's native shared-token webhook is acknowledged but cannot settle. A trusted adapter must validate the provider transaction and send a normalized event signed over the exact raw JSON body with HMAC-SHA256. CGS then checks the signature, reference, exact amount/currency, expiry, and current state. D1 triggers independently require a linked accepted, signature-verified event and prevent reversing a paid state. There is no manual `PAID` action.
 5. After the transaction commits, a D1-backed outbox signs the app callback with HMAC and retries with capped exponential backoff. Scheduled Workers drain retries; delivery is at-least-once, so client applications should deduplicate by event id. Payment events and audit logs are append-only in D1.
 
-### Signed provider event contract
+### Trakteer checkout and inbound settlement
 
-`POST /api/v1/webhooks/trakteer` (alias: `/api/v1/trakteer/webhook-ingress`) expects an HMAC-SHA256 signature of the **exact raw JSON request body**:
+`@fomnn/trakteer@0.0.3` provides creator unit details, payment methods, hosted payment creation, and (when available) a QRIS payload. The payment amount passed to `TrakteerPayment.createPayment` is a **unit count**, not rupiah; CGS converts the app's IDR amount using the creator's current active unit price. Available public methods are returned by `GET /api/v1/payment-methods`. OVO/LinkAja require a phone number starting with `08`; Jenius requires a cashtag.
+
+The package does not verify settlement. Trakteer's native webhook may send the configured shared token:
+
+```text
+POST /api/v1/webhooks/trakteer
+X-Webhook-Token: <existing configured token>
+```
+
+A valid shared token authenticates receipt only. The endpoint responds with HTTP `202` and `SIGNATURE_REQUIRED`; it does not parse the transaction for settlement, write an accepted payment event, or change payment/order status. Keep the previous token unchanged if it is already in use.
+
+Settlement requires a trusted adapter to validate the Trakteer transaction, normalize it to the event shape below, and sign the **exact raw JSON body** with HMAC-SHA256 using the configured connector secret:
 
 ```text
 X-Trakteer-Signature: sha256=<64 lowercase hex chars>
 ```
 
-The connector secret is configured in the dashboard's **Trakteer Connector** module. The accepted normalized event shape is:
+The normalized event shape is:
 
 ```json
 {
@@ -97,7 +110,7 @@ The connector secret is configured in the dashboard's **Trakteer Connector** mod
 }
 ```
 
-Provide either `payment_id` or `reference_code` (both may be present). Supported event types are `payment.verified`, `tip.verified`, and `donation.settled`; `data.status` must be `PAID`, `SUCCESS`, `SETTLED`, or `VERIFIED`. Invalid signatures, mismatched amount/currency, replayed IDs with changed bodies, expired orders, and already-processed payments never create a new PAID transition. If the official Trakteer webhook payload/signing format differs, build a provider-specific verifier/normalizer; do not disable signature verification or trust a client-supplied status field.
+Provide either `payment_id` or `reference_code` (both may be present). Supported normalized event types are `payment.verified`, `tip.verified`, and `donation.settled`; `data.status` must be `PAID`, `SUCCESS`, `SETTLED`, or `VERIFIED`. The configured secret is encrypted at rest. The event ledger records signature verification, authentication method, provider event id, and body hash. Invalid tokens/signatures, shared-token-only events, mismatched reference/amount/currency, replayed IDs with changed bodies, expired orders, and already-processed payments never create a new PAID transition.
 
 ### Outbound app webhook
 
@@ -113,7 +126,8 @@ Only HTTPS public webhook URLs are accepted; redirects are not followed. The rec
 
 ### Application backend (application API key)
 
-- `POST /api/v1/payments/create` (also `POST /api/v1/intents`) — create pending order/payment; requires `Idempotency-Key`.
+- `GET /api/v1/payment-methods` — list Trakteer methods currently available for hosted checkout.
+- `POST /api/v1/payments/create` (also `POST /api/v1/intents`) — create Trakteer session, pending order/payment, and CGS checkout URL; requires `Idempotency-Key`.
 - `GET /api/v1/payments` — list the authenticated app's payments; optional `limit` and `status` filters.
 - `GET /api/v1/payments/{payment_id}` — retrieve one app-owned payment.
 - `GET /api/v1/orders/{order_id}/status` — retrieve app-owned order status.

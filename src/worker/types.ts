@@ -25,6 +25,7 @@ export interface PaymentRow {
   app_id: string;
   reference_code: string;
   amount: number;
+  requested_amount?: number | null;
   currency: string;
   status: string;
   checkout_token_hash: string;

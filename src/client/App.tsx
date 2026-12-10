@@ -43,7 +43,7 @@ interface OverviewData {
   environment: string;
   public_base_url: string | null;
   summary: Summary;
-  trakteer: { configured: boolean; display_name?: string; updated_at?: string };
+  trakteer: { configured: boolean; checkout_ready?: boolean; creator_user_id?: string | null; display_name?: string; updated_at?: string };
   recent_deliveries: Delivery[];
   payment_transition_policy: string;
 }
@@ -78,7 +78,15 @@ interface AuditLog {
 }
 
 interface ConnectorData {
-  connector: { configured: boolean; display_name?: string; is_active?: number; updated_at?: string; endpoint?: string };
+  connector: {
+    configured: boolean;
+    checkout_ready?: boolean;
+    creator_user_id?: string | null;
+    display_name?: string;
+    is_active?: number;
+    updated_at?: string;
+    endpoint?: string;
+  };
 }
 
 interface SettingsData {
@@ -90,6 +98,7 @@ interface SettingsData {
   checkout_token_secret_configured: boolean;
   admin_key_configured: boolean;
   trakteer_configured: boolean;
+  trakteer_checkout_ready: boolean;
   webhook_policy: string;
   updated_at: string | null;
 }
@@ -166,6 +175,7 @@ function App() {
   const [settings, setSettings] = useState<SettingsData | null>(null);
   const [deliveryFilter, setDeliveryFilter] = useState('');
   const [connectorName, setConnectorName] = useState('Trakteer Primary');
+  const [creatorUserId, setCreatorUserId] = useState('');
   const [providerSecret, setProviderSecret] = useState('');
   const [savingConnector, setSavingConnector] = useState(false);
   const [replayingId, setReplayingId] = useState('');
@@ -189,6 +199,7 @@ function App() {
         const result = await apiRequest<ConnectorData>('/api/v1/admin/providers/trakteer', adminKey);
         setConnector(result.connector);
         if (result.connector.display_name) setConnectorName(result.connector.display_name);
+        setCreatorUserId(result.connector.creator_user_id ?? '');
       } else if (activeModule === 'webhooks') {
         const suffix = deliveryFilter ? `&status=${encodeURIComponent(deliveryFilter)}` : '';
         const result = await apiRequest<{ deliveries: Delivery[] }>(`/api/v1/admin/webhook-deliveries?limit=100${suffix}`, adminKey);
@@ -252,21 +263,36 @@ function App() {
 
   const saveConnector = async (event: React.FormEvent<HTMLFormElement>) => {
     event.preventDefault();
+    if (!creatorUserId.trim()) {
+      setError('Masukkan Trakteer Creator user ID (bukan slug halaman).');
+      return;
+    }
     if (!providerSecret.trim()) {
-      setError('Masukkan webhook secret provider terlebih dahulu.');
+      setError('Masukkan secret connector yang sedang digunakan; jangan ganti token lama tanpa rencana rotasi.');
       return;
     }
     setSavingConnector(true);
     setError('');
     setNotice('');
     try {
-      const result = await apiRequest<{ configured: boolean; display_name: string }>('/api/v1/admin/providers/trakteer', adminKey, {
+      const result = await apiRequest<{ configured: boolean; checkout_ready: boolean; creator_user_id: string | null; display_name: string }>('/api/v1/admin/providers/trakteer', adminKey, {
         method: 'PUT',
-        body: JSON.stringify({ display_name: connectorName.trim() || 'Trakteer Primary', webhook_secret: providerSecret }),
+        body: JSON.stringify({
+          display_name: connectorName.trim() || 'Trakteer Primary',
+          creator_user_id: creatorUserId.trim(),
+          webhook_secret: providerSecret,
+        }),
       });
       setProviderSecret('');
-      setConnector({ configured: result.configured, display_name: result.display_name, is_active: 1, endpoint: '/api/v1/webhooks/trakteer' });
-      setNotice('Secret connector tersimpan terenkripsi. Nilai secret tidak akan ditampilkan kembali.');
+      setConnector({
+        configured: result.configured,
+        checkout_ready: result.checkout_ready,
+        creator_user_id: result.creator_user_id,
+        display_name: result.display_name,
+        is_active: 1,
+        endpoint: '/api/v1/webhooks/trakteer',
+      });
+      setNotice('Creator ID tersimpan dan webhook secret dienkripsi. Secret tidak akan ditampilkan kembali.');
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Gagal menyimpan connector.');
     } finally {
@@ -336,32 +362,33 @@ function App() {
         </section>
         <section className="panel panel--side">
           <div className="panel-heading"><div><span className="eyebrow">PROVIDER STATUS</span><h3>Trakteer Connector</h3></div><Link2 size={18} className="icon-dim" /></div>
-          <div className="connector-status"><span className={`status-light ${overview?.trakteer.configured ? 'status-light--on' : ''}`} /><div><strong>{overview?.trakteer.configured ? 'Configured' : 'Belum terhubung'}</strong><small>{overview?.trakteer.display_name ?? 'Atur secret HMAC provider'}</small></div></div>
+          <div className="connector-status"><span className={`status-light ${overview?.trakteer.checkout_ready ? 'status-light--on' : ''}`} /><div><strong>{overview?.trakteer.checkout_ready ? 'Checkout siap' : 'Belum lengkap'}</strong><small>{overview?.trakteer.display_name ?? 'Atur Creator ID dan webhook secret'}</small></div></div>
           <div className="mini-facts"><div><span>Ingress endpoint</span><code>/api/v1/webhooks/trakteer</code></div><div><span>Database</span><code>D1 · bin-pay</code></div></div>
           <button className="button button--secondary button--full" onClick={() => openModule('connector')}>Konfigurasi connector <ArrowUpRight size={14} /></button>
         </section>
       </div>
-      <div className="policy-note"><ShieldCheck size={17} /><span><strong>Aturan status:</strong> `PAID` hanya ditetapkan setelah signature provider valid, referensi cocok, dan nominal/currency sama persis. Tidak ada aksi manual untuk menandai lunas.</span></div>
+      <div className="policy-note"><ShieldCheck size={17} /><span><strong>Aturan status:</strong> `PAID` hanya ditetapkan setelah event webhook memiliki signature HMAC valid, referensi cocok, serta nominal dan currency sama persis. Shared token hanya mengautentikasi penerimaan, bukan pelunasan.</span></div>
     </>;
   };
 
   const renderConnector = () => <div className="content-grid content-grid--connector">
     <section className="panel">
       <div className="panel-heading"><div><span className="eyebrow">PROVIDER INGRESS</span><h3>Trakteer Connector</h3></div><span className={statusClass(connector?.configured ? 'ACTIVE' : 'PENDING')}>{connector?.configured ? 'ACTIVE' : 'NOT CONFIGURED'}</span></div>
-      <p className="panel-intro">Simpan secret ingress terenkripsi. Nilai secret tidak dapat dibaca kembali melalui dashboard; rotasi dengan memasukkan secret baru.</p>
-      {connector?.configured && <div className="connected-banner"><CheckCircle2 size={17} /><span>Secret terpasang sebagai <strong>{connector.display_name}</strong><small>Terakhir diperbarui {formatDate(connector.updated_at)}</small></span></div>}
+      <p className="panel-intro">Creator user ID dipakai untuk membuat sesi pembayaran. Secret connector disimpan terenkripsi dan tidak dapat dibaca kembali melalui dashboard; shared token native saja tidak dapat melunasi pembayaran.</p>
+      {connector?.configured && <div className="connected-banner"><CheckCircle2 size={17} /><span>Webhook terpasang sebagai <strong>{connector.display_name}</strong><small>{connector.checkout_ready ? 'Checkout siap' : 'Isi Creator user ID untuk mengaktifkan pembuatan checkout'} · diperbarui {formatDate(connector.updated_at)}</small></span></div>}
       <form className="form-stack" onSubmit={saveConnector}>
         <label>Nama koneksi<input value={connectorName} onChange={(event) => setConnectorName(event.target.value)} maxLength={100} placeholder="Trakteer Primary" /></label>
-        <label>Webhook HMAC secret<input type="password" value={providerSecret} onChange={(event) => setProviderSecret(event.target.value)} minLength={32} maxLength={256} placeholder="Minimal 32 karakter — tidak disimpan di browser" autoComplete="new-password" /></label>
-        <div className="form-hint"><LockKeyhole size={15} /><span>Secret dienkripsi dengan AES-GCM sebelum disimpan di D1. Kirim secret hanya melalui koneksi admin tepercaya dan jangan commit ke repository.</span></div>
+        <label>Creator user ID<input value={creatorUserId} onChange={(event) => setCreatorUserId(event.target.value)} maxLength={100} placeholder="ID kreator Trakteer — bukan slug/URL" autoComplete="off" /></label>
+        <label>Webhook secret<input type="password" value={providerSecret} onChange={(event) => setProviderSecret(event.target.value)} minLength={32} maxLength={256} placeholder="Secret yang tersimpan, minimal 32 karakter" autoComplete="new-password" /></label>
+        <div className="form-hint"><LockKeyhole size={15} /><span>Creator ID dipakai server untuk membuat sesi pembayaran. Secret tetap dienkripsi AES-GCM di D1. Gunakan secret yang sama pada trusted adapter untuk HMAC atas raw body; jangan rotasi token yang sudah dipakai tanpa rencana.</span></div>
         <button className="button button--primary" type="submit" disabled={!connected || savingConnector}>{savingConnector ? <RefreshCw className="spin" size={15} /> : <Save size={15} />}{savingConnector ? 'Menyimpan…' : connector?.configured ? 'Simpan secret baru' : 'Simpan connector'}</button>
       </form>
     </section>
     <section className="panel panel--dark">
-      <span className="eyebrow">INGRESS CONTRACT</span><h3>Event bertanda tangan</h3>
-      <p>Endpoint menerima JSON dengan HMAC-SHA256 atas <code>raw request body</code>. Nilai status saja tidak cukup untuk mengubah order menjadi PAID.</p>
+      <span className="eyebrow">INGRESS CONTRACT</span><h3>Verifikasi pembayaran</h3>
+      <p>Webhook native Trakteer dengan shared token hanya mendapat acknowledgment dan tidak dapat mengubah status pembayaran. Transisi PAID mensyaratkan event ternormalisasi dengan HMAC valid, referensi unik, nominal, dan currency yang cocok persis.</p>
       <div className="endpoint-card"><span>POST</span><code>https://pay.cgs.my.id/api/v1/webhooks/trakteer</code><button aria-label="Salin endpoint" onClick={() => void copy('endpoint', 'https://pay.cgs.my.id/api/v1/webhooks/trakteer')}>{copied === 'endpoint' ? <CheckCircle2 size={15} /> : <Copy size={15} />}</button></div>
-      <ul className="check-list"><li><CheckCircle2 size={15} /> Header <code>X-Trakteer-Signature: sha256=&lt;hex&gt;</code> wajib valid.</li><li><CheckCircle2 size={15} /> Event yang diterima: <code>payment.verified</code>, <code>tip.verified</code>, <code>donation.settled</code>.</li><li><CheckCircle2 size={15} /> <code>payment_id</code> atau <code>reference_code</code>, nominal, mata uang, status, dan provider reference harus cocok.</li><li><AlertTriangle size={15} /> Adapter format/signature Trakteer aktual perlu disesuaikan bila kontrak webhook resmi berbeda.</li></ul>
+      <ul className="check-list"><li><CheckCircle2 size={15} /> Native <code>X-Webhook-Token</code> hanya mengautentikasi penerimaan; responsnya <code>202 SIGNATURE_REQUIRED</code> dan payment tetap pending.</li><li><CheckCircle2 size={15} /> Settlement hanya menerima HMAC-SHA256 atas raw JSON yang persis sama di header <code>X-Trakteer-Signature</code>.</li><li><CheckCircle2 size={15} /> Trusted adapter wajib memvalidasi transaksi Trakteer, lalu meneruskan event ternormalisasi dengan referensi CGS dan jumlah/currency yang cocok persis.</li><li><AlertTriangle size={15} /> Paket komunitas hanya membuat checkout; endpoint Trakteer tidak resmi dapat berubah. Event yang format atau arti nominalnya berbeda ditolak, bukan ditandai PAID.</li></ul>
     </section>
   </div>;
 
@@ -381,11 +408,12 @@ function App() {
     <section className="panel docs-main">
       <div className="panel-heading"><div><span className="eyebrow">SERVER-TO-SERVER</span><h3>REST API v1</h3></div><span className="badge badge--blue">Cloudflare Workers</span></div>
       <p className="panel-intro">API key aplikasi hanya boleh digunakan pada backend aplikasi. Jangan letakkan secret di frontend browser, aplikasi mobile, atau repository publik.</p>
-      <DocBlock method="POST" path="/api/v1/payments/create" note="Buat order dan checkout token. Wajib Idempotency-Key." code={`curl -X POST https://pay.cgs.my.id/api/v1/payments/create \\
+      <DocBlock method="GET" path="/api/v1/payment-methods" note="Metode Trakteer yang saat ini tersedia." code={`curl https://pay.cgs.my.id/api/v1/payment-methods`} onCopy={copy} copied={copied} />
+      <DocBlock method="POST" path="/api/v1/payments/create" note="Buat sesi Trakteer dan checkout CGS. amount dalam IDR; harus kelipatan harga unit kecuali rounding:up. Wajib Idempotency-Key." code={`curl -X POST https://pay.cgs.my.id/api/v1/payments/create \\
   -H 'Authorization: Bearer cgs_live_<server-secret>' \\
   -H 'Idempotency-Key: order-2026-001' \\
   -H 'Content-Type: application/json' \\
-  -d '{"app_id":"app_<id>","amount":15000,"currency":"IDR","external_reference":"ORDER-001"}'`} onCopy={copy} copied={copied} />
+  -d '{"app_id":"app_<id>","amount":15000,"currency":"IDR","payment_method":"qris","external_reference":"ORDER-001"}'`} onCopy={copy} copied={copied} />
       <DocBlock method="GET" path="/api/v1/payments/{payment_id}" note="Ambil status pembayaran milik aplikasi yang sama." code={`curl https://pay.cgs.my.id/api/v1/payments/pay_<id> \\
   -H 'Authorization: Bearer cgs_live_<server-secret>'`} onCopy={copy} copied={copied} />
       <DocBlock method="GET" path="/api/v1/orders/{order_id}/status" note="Polling status order. `PAID` hanya setelah provider webhook lolos verifikasi." code={`curl https://pay.cgs.my.id/api/v1/orders/ord_<id>/status \\
@@ -411,7 +439,8 @@ const sig = request.headers.get('x-cgs-signature');
         <SettingRow title="Database binding" value={settings.d1_binding} ok={settings.d1_ready} />
         <SettingRow title="Credential encryption" value={settings.encryption_key_configured ? 'Configured · AES-GCM' : 'Missing'} ok={settings.encryption_key_configured} />
         <SettingRow title="Checkout token secret" value={settings.checkout_token_secret_configured ? 'Configured' : 'Missing'} ok={settings.checkout_token_secret_configured} />
-        <SettingRow title="Trakteer Connector" value={settings.trakteer_configured ? 'Active' : 'Not configured'} ok={settings.trakteer_configured} />
+        <SettingRow title="Trakteer webhook" value={settings.trakteer_configured ? 'Active' : 'Not configured'} ok={settings.trakteer_configured} />
+        <SettingRow title="Trakteer checkout" value={settings.trakteer_checkout_ready ? 'Ready · @fomnn/trakteer 0.0.3' : 'Creator user ID missing'} ok={settings.trakteer_checkout_ready} />
         <SettingRow title="Admin key" value={settings.admin_key_configured ? 'Configured · memory-only in UI' : 'Missing'} ok={settings.admin_key_configured} />
       </div>}
     </section>
