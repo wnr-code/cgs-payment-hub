@@ -6,11 +6,11 @@
 
 ## Rekonsiliasi dengan implementasi dan keputusan yang sudah ada
 
-- Ingress native Trakteer yang diautentikasi dengan `X-Webhook-Token` dapat mengubah payment menjadi `PAID` setelah referensi, nominal IDR, status, dan masa berlaku lolos pemeriksaan. Tidak perlu menunggu settlement HMAC eksternal.
+- Ingress native Trakteer yang diautentikasi dengan `X-Webhook-Token` dapat mengubah payment menjadi `PAID` setelah referensi, gross nominal IDR, dan masa berlaku lolos pemeriksaan. Payload resmi boleh tidak menyertakan `status`/`currency`; status yang ada harus menunjukkan sukses, sedangkan mata uang native diasumsikan IDR.
 - Cron Trigger `* * * * *` sudah dikonfigurasi dan terdaftar pada Worker production. Pernyataan sumber bahwa Cron belum dikonfigurasi adalah status lama.
 - Harga unit Trakteer mengikuti harga unit kreator aktif—bukan asumsi universal Rp1.000 atau kelipatan tetap. Nominal permintaan dan nominal tagihan disimpan terpisah; pembulatan naik harus eksplisit.
 - Aturan sesi admin yang berlaku: sesi admin menggunakan cookie `HttpOnly`, `Secure`, `SameSite=Strict`; jangan menyimpan admin key atau sesi autentikasi di `localStorage`. `localStorage` hanya untuk preferensi UI non-sensitif.
-- Perubahan pada branch kerja saat acuan ini dibuat mendukung pencocokan tepat pada `amount`, `price`, atau `net_amount`; nilai provider dan sumber nominal yang cocok dicatat dalam ringkasan event. Perubahan itu belum berarti sudah dirilis ke production. Pencocokan `net_amount` tetap bergantung pada payload Trakteer production yang benar-benar mengirim field tersebut.
+- Settlement native kini mengikuti [kontrak webhook Trakteer yang dipublikasikan](https://help.trakteer.id/help-center/articles/70/panduan-webhook): `price` adalah total harga unit, sedangkan `net_amount` adalah hasil setelah potongan. Hanya gross `price`/`amount` yang dicocokkan ke nominal CGS; `net_amount` dicatat untuk audit dan tidak dapat membuat payment `PAID`. Contoh resmi tidak mencantumkan currency atau status, sehingga webhook native mengasumsikan IDR dan status boleh tidak ada (bila ada harus sukses).
 - Endpoint Digital Asset Links sudah tersedia dan mengembalikan daftar kosong yang valid sampai package name Android serta fingerprint sertifikat resmi diberikan.
 
 ## 1. Ingress Webhook Trakteer & transisi status `PAID`
@@ -20,7 +20,7 @@
 1. Trakteer mengirim `POST /api/v1/webhooks/trakteer` dengan header `X-Webhook-Token` dan payload transaksi, termasuk `transaction_id`, nominal, serta `supporter_message`.
 2. Worker memverifikasi token dari secret Worker atau fallback terenkripsi di D1. Token tidak valid harus ditolak; jangan mencatat nilainya.
 3. `transaction_id` menjadi kunci idempotensi. Event identik yang diterima ulang tidak boleh memproses transaksi kedua kali.
-4. Worker mencocokkan referensi pesanan seperti `[QRN-…]`, `[SEC-…]`, `[BTM-…]`, mata uang `IDR`, nominal, status `PENDING`, dan masa berlaku. Untuk nominal, hanya kecocokan tepat yang diterima: gross `amount`/`price`, atau `net_amount` bila nilainya sama persis dengan nominal tagihan. Tidak ada toleransi overpayment.
+4. Worker mencocokkan referensi pesanan seperti `[QRN-…]`, `[SEC-…]`, `[BTM-…]`, gross nominal IDR, status lokal `PENDING`, dan masa berlaku. Untuk webhook native, currency yang tidak dikirim dianggap `IDR`; bila provider mengirim status, nilainya harus sukses. Gross `price` (atau alias `amount`) harus sama persis dengan nominal tagihan. `net_amount` hanya untuk audit dan tidak diterima sebagai nominal settlement; tidak ada toleransi overpayment.
 5. Setelah validasi, payment/order menjadi `PAID`, audit dicatat, dan relay aplikasi dimasukkan ke outbox.
 6. Request yang sudah diautentikasi dan diproses atau ditolak secara deterministik dijawab `200` agar provider tidak mengulang callback yang tidak akan berhasil; kegagalan autentikasi tetap ditolak.
 

@@ -39,13 +39,33 @@ API key memilih aplikasi secara otomatis; `app_id` tidak perlu dikirim. Jika cre
 
 ## 3. Cek metode pembayaran
 
-Endpoint ini tidak memerlukan API key. Ambil daftar terbaru sebelum menampilkan metode di QuranKu; jangan menganggap semua metode selalu tersedia.
+Endpoint ini tidak memerlukan API key. Ambil daftar terbaru saat menyiapkan pilihan di QuranKu (atau gunakan cache server berumur pendek); metode dapat berubah mengikuti ketersediaan provider. Tampilkan `label`/`description` kepada pengguna dan kirim **`id` yang dipilih** sebagai `payment_method`—jangan mengunci UI ke QRIS atau mengarang ID metode.
 
 ```bash
 curl --fail-with-body https://pay.cgs.my.id/api/v1/payment-methods
 ```
 
-Respons memiliki array `data`. Simpan/pilih nilai `id` dari respons (contoh `qris`) sebagai `payment_method` saat membuat payment.
+Respons memiliki array `data`, dengan item publik seperti:
+
+```json
+{
+  "data": [
+    {
+      "id": "<ID_METODE>",
+      "label": "<NAMA_METODE>",
+      "description": "<KETERANGAN>",
+      "group_label": "<KELOMPOK>",
+      "gateway": "<GATEWAY>",
+      "min_price": 1000,
+      "max_price": null,
+      "fee": null,
+      "fee_percent": null
+    }
+  ]
+}
+```
+
+Nilai di atas hanya menunjukkan bentuk respons, bukan daftar metode atau harga yang dijamin. Jika `data` kosong atau request gagal, jangan membuat payment dengan ID tebak-tebakan; tampilkan keadaan metode sedang tidak tersedia. CGS memvalidasi ulang pilihan saat membuat payment. Checkout CGS saat ini hanya menerima instruksi QR inline; metode yang tidak menghasilkan QR yang bisa ditampilkan dapat ditolak dengan `trakteer_inline_checkout_unavailable`. Jangan mengalihkan pengguna langsung ke URL provider untuk melewati checkout CGS.
 
 ## 4. Buat payment dari backend QuranKu
 
@@ -61,7 +81,7 @@ curl --fail-with-body -X POST https://pay.cgs.my.id/api/v1/payments/create \
   -d '{
     "amount": 15000,
     "currency": "IDR",
-    "payment_method": "qris",
+    "payment_method": "<ID_METODE_DARI_GET_PAYMENT_METHODS>",
     "external_reference": "QK-<ID_ATTEMPT_UNIK>",
     "description": "Donasi QuranKu order <ID_ORDER>",
     "return_url": "https://quranku.example.id/payment/return"
@@ -73,7 +93,9 @@ Ketentuan penting:
 - `Idempotency-Key` wajib, 8–128 karakter ASCII tanpa spasi. Retry untuk attempt yang sama harus memakai key **dan payload yang sama**. Untuk attempt pembayaran baru, buat ID attempt, key, dan `external_reference` baru.
 - `external_reference` maksimal 128 karakter dan unik per aplikasi.
 - `amount` berasal dari order QuranKu di database server, bukan nominal bebas dari browser. Mata uang saat ini `IDR`.
-- `payment_method` harus berasal dari `GET /api/v1/payment-methods`. Jika kosong, metode default API adalah `qris`.
+- `payment_method` sebaiknya selalu dikirim secara eksplisit dan harus sama dengan `id` yang baru dibaca dari `GET /api/v1/payment-methods`. API masih memakai `qris` sebagai default kompatibilitas untuk pemanggil lama; QuranKu jangan mengandalkan fallback itu atau menjadikan QRIS satu-satunya pilihan.
+- Gunakan `min_price`/`max_price` dari pilihan metode sebagai panduan UI, tetapi server CGS tetap otoritatif dan dapat menolak metode atau nominal yang sudah berubah. Jika mendapat `unsupported_payment_method`, ambil ulang daftar lalu minta pengguna memilih lagi.
+- Metode tertentu dapat memerlukan `phone` (misalnya OVO/LinkAja) atau `cashtag` (Jenius). Kirim hanya field yang diminta metode terpilih; perlakukan sebagai data sensitif, jangan log atau simpan bila tidak diperlukan. Retry satu attempt harus memakai metode dan payload yang sama.
 - Pembulatan harga Trakteer mengikuti harga unit kreator aktif, bukan kelipatan universal. Kirim `"rounding": "up"` hanya jika pelanggan sudah menyetujui nominal akhir. Simpan dan tampilkan `requested_amount` serta `amount` dari respons.
 - `return_url` opsional; jika dikirim, harus HTTPS dengan hostname publik.
 
@@ -103,11 +125,20 @@ export async function createQurankuCheckout(order, attempt) {
     throw new Error('Nominal order QuranKu harus integer IDR positif');
   }
 
+  // attempt.paymentMethod berasal dari pilihan id pada daftar metode terbaru.
+  // Jangan memakai qris sebagai fallback tersembunyi untuk pengguna QuranKu.
+  const paymentMethod = String(attempt?.paymentMethod || '').trim().toLowerCase();
+  if (!/^[a-z0-9_-]{1,32}$/.test(paymentMethod)) {
+    throw new Error('Pilih metode pembayaran yang tersedia dari CGS terlebih dahulu');
+  }
+
   const { idempotencyKey, externalReference } = cgsAttemptIdentifiers(attempt.id);
   const payload = {
     amount: order.totalIdr, // hitung/ambil dari database server QuranKu
     currency: 'IDR',
-    payment_method: attempt.paymentMethod || 'qris', // validasi dari GET /api/v1/payment-methods
+    payment_method: paymentMethod,
+    ...(attempt.phone ? { phone: attempt.phone } : {}), // hanya untuk metode yang memerlukannya
+    ...(attempt.cashtag ? { cashtag: attempt.cashtag } : {}), // hanya untuk metode yang memerlukannya
     external_reference: externalReference,
     description: `QuranKu order ${order.id}`,
     return_url: CGS_RETURN_URL,
@@ -291,7 +322,7 @@ app.use(express.json()); // middleware JSON umum dipasang setelah route webhook 
 - [ ] Status `PAID` dikonfirmasi dari webhook terverifikasi atau status API, bukan dari redirect.
 - [ ] Uji transaksi kecil yang disetujui sebelum diandalkan untuk produksi.
 
-> Catatan provider: integrasi Trakteer memakai client komunitas dan payload field biaya belum dikonfirmasi dari kontrak resmi. Sebelum mengandalkan settlement untuk transaksi live, lakukan uji terkontrol dan verifikasi makna `amount`, `price`, serta `net_amount`.
+> Catatan provider: ingress native mengikuti [Panduan Webhook resmi Trakteer](https://help.trakteer.id/help-center/articles/70/panduan-webhook), yang mencantumkan `transaction_id`, `type`, `created_at`, `supporter_message`, `price` (total harga unit), dan `net_amount` (nilai setelah potongan). Contoh resminya tidak memuat `currency` atau `status`; CGS menganggap webhook native IDR, memakai `created_at` bila `paid_at` tidak ada, dan hanya mencocokkan gross `price`/`amount` dengan nominal tagihan. `net_amount` dicatat untuk audit, bukan sebagai bukti nominal tagihan. Tombol **Send Webhook Test** mengirim event sintetis (contoh resmi memakai `transaction_id` berawalan `test-`). CGS membalas HTTP 200 dengan `accepted:false`, `disposition: EVENT_IGNORED`, dan `reason_code: trakteer_test_event` bila event tidak memiliki referensi CGS; itu hanya menguji pengiriman webhook, bukan settlement. Untuk lookup metode dan pembuatan sesi, CGS memakai [`@fomnn/trakteer@0.0.3`](https://jsr.io/@fomnn/trakteer/0.0.3), client komunitas yang menyebut endpoint payment-nya unofficial dan dapat berubah. Uji transaksi kecil yang disetujui sebelum mengandalkan settlement live.
 
 ## 8. Jika QuranKu tidak memakai Node.js
 

@@ -94,6 +94,13 @@ export function parseTrakteerProviderEvent(value: unknown, authMethod: ProviderA
     'transaction_id',
     160,
   );
+  if (authMethod === 'shared-token' && /^test[-_]/i.test(providerEventId)) {
+    throw new HttpError(
+      202,
+      'trakteer_test_event',
+      'Event simulasi Trakteer diterima, tetapi event test tidak dapat menyelesaikan payment.',
+    );
+  }
   const paymentId = optionalString(data.payment_id ?? root.payment_id, 'payment_id', 100);
   const directReference = optionalString(data.reference_code ?? root.reference_code, 'reference_code', 100);
   const message = optionalString(
@@ -109,8 +116,10 @@ export function parseTrakteerProviderEvent(value: unknown, authMethod: ProviderA
     throw new HttpError(400, 'payment_reference_required', 'transaction harus memuat kode referensi yang dibuat CGS pada pesan dukungan atau reference_code.');
   }
 
-  const transactionAmount = data.amount ?? data.price ?? data.paid_amount ?? data.support_amount ??
-    root.amount ?? root.price ?? root.paid_amount ?? root.support_amount;
+  // Trakteer's documented native payload calls the tip's gross unit total `price`;
+  // prefer it over aliases such as `amount` if a payload contains both.
+  const transactionAmount = data.price ?? data.amount ?? data.paid_amount ?? data.support_amount ??
+    root.price ?? root.amount ?? root.paid_amount ?? root.support_amount;
   const amount = parseProviderAmount(transactionAmount);
   const priceValue = data.price ?? root.price;
   const price = priceValue === undefined || priceValue === null ? null : parseProviderAmount(priceValue);
@@ -118,13 +127,20 @@ export function parseTrakteerProviderEvent(value: unknown, authMethod: ProviderA
   const netAmount = netAmountValue === undefined || netAmountValue === null
     ? null
     : parseProviderAmount(netAmountValue);
-  const currency = requiredString(data.currency ?? root.currency, 'currency', 8).toUpperCase();
+  // The official Trakteer webhook example omits currency; native Trakteer tips are IDR.
+  // The separately authenticated settlement adapter must always state its currency.
+  const currencyValue = data.currency ?? root.currency ?? (authMethod === 'shared-token' ? 'IDR' : undefined);
+  const currency = requiredString(currencyValue, 'currency', 8).toUpperCase();
   const providerReference = optionalString(
     data.provider_reference ?? data.order_id ?? root.provider_reference ?? root.order_id,
     'provider_reference',
     180,
   ) ?? providerEventId;
-  const paidAtValue = optionalString(data.paid_at ?? root.paid_at, 'paid_at', 64);
+  const paidAtValue = optionalString(
+    data.paid_at ?? data.created_at ?? root.paid_at ?? root.created_at,
+    'paid_at',
+    64,
+  );
   const now = new Date();
   const paidAt = paidAtValue ? new Date(paidAtValue) : now;
   if (Number.isNaN(paidAt.getTime()) || paidAt.getTime() > now.getTime() + 60_000) {
@@ -292,7 +308,7 @@ async function recordRejectedEvent(
   });
 }
 
-function ignoredEventResponse(error: unknown): Response | null {
+function ignoredEventResponse(error: unknown, requestId: string): Response | null {
   if (!(error instanceof HttpError) || (error.status !== 202 && error.status !== 400)) return null;
   return jsonResponse({
     received: true,
@@ -300,6 +316,8 @@ function ignoredEventResponse(error: unknown): Response | null {
     verified: false,
     disposition: error.status === 202 ? 'EVENT_IGNORED' : 'EVENT_INVALID',
     reason_code: error.code,
+    message: error.message,
+    request_id: requestId,
   });
 }
 
@@ -350,7 +368,7 @@ export async function handleTrakteerWebhook(
   try {
     event = parseTrakteerProviderEvent(value, authMethod);
   } catch (error) {
-    const rejectedPayload = ignoredEventResponse(error);
+    const rejectedPayload = ignoredEventResponse(error, requestId);
     if (rejectedPayload) {
       if (error instanceof HttpError) {
         await writeAudit(env, {
@@ -392,7 +410,11 @@ export async function handleTrakteerWebhook(
     await recordRejectedEvent(env, provider.id, event, bodyHash, payment, 'CURRENCY_MISMATCH', requestId);
     return rejectedEventResponse(event, 'CURRENCY_MISMATCH', payment.id);
   }
-  if (event.amount !== payment.amount && event.price !== payment.amount && event.netAmount !== payment.amount) {
+  // Trakteer documents `price` as the total unit price and `net_amount` as the
+  // creator's post-fee proceeds. Only the gross tip amount (price/amount) can
+  // match the CGS billed amount; net_amount is retained for audit, never settlement.
+  const billedAmount = event.price ?? event.amount;
+  if (billedAmount !== payment.amount) {
     await recordRejectedEvent(env, provider.id, event, bodyHash, payment, 'AMOUNT_MISMATCH', requestId);
     return rejectedEventResponse(event, 'AMOUNT_MISMATCH', payment.id);
   }
@@ -422,11 +444,7 @@ export async function handleTrakteerWebhook(
     },
   };
   const payloadJson = JSON.stringify(webhookPayload);
-  const matchedAmountSource = event.price === payment.amount
-    ? 'price'
-    : event.amount === payment.amount
-      ? 'amount'
-      : 'net_amount';
+  const matchedAmountSource = event.price !== null ? 'price' : 'amount';
   const summary = {
     event: event.eventType,
     auth_method: event.authMethod,

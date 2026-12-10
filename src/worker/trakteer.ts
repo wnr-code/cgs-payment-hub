@@ -80,32 +80,105 @@ export interface TrakteerPaymentInstructions {
   qr_string: string | null;
 }
 
-function toHttpError(error: unknown): HttpError {
+type TrakteerOperation =
+  | 'list_payment_methods'
+  | 'resolve_payment_method'
+  | 'read_creator_unit'
+  | 'create_payment_session';
+
+const OPERATION_LABELS: Record<TrakteerOperation, string> = {
+  list_payment_methods: 'mengambil daftar metode pembayaran dari Trakteer',
+  resolve_payment_method: 'memeriksa ketersediaan metode pembayaran melalui Trakteer',
+  read_creator_unit: 'membaca profil kreator dan harga unit dari Trakteer',
+  create_payment_session: 'meminta Trakteer membuat sesi pembayaran',
+};
+
+function isTimeoutError(error: unknown): boolean {
+  if (!(error instanceof Error)) return false;
+  if (/timed out after \d+ ms/i.test(error.message) || error.name === 'TimeoutError') return true;
+  const cause = error.cause;
+  return cause instanceof Error && cause.name === 'TimeoutError';
+}
+
+function isInvalidResponseError(error: unknown): boolean {
+  if (!(error instanceof Error)) return false;
+  return /unexpected non-json response|(?:invalid|unexpected) .* response/i.test(error.message);
+}
+
+function logTrakteerFailure(error: unknown, operation: TrakteerOperation, requestId?: string): void {
+  if (!requestId) return;
+  const cause = error instanceof Error ? error.cause : undefined;
+  const diagnostic: Record<string, string | number> = {
+    request_id: requestId,
+    operation,
+    error_name: error instanceof Error ? error.name : typeof error,
+  };
+  if (error instanceof TrakteerHttpError) diagnostic.upstream_status = error.status;
+  if (error instanceof TrakteerBlockedError && error.rayId) diagnostic.upstream_ray_id = error.rayId;
+  if (cause instanceof Error) diagnostic.cause_name = cause.name;
+  // Never log the upstream body or error message; they may contain sensitive data.
+  console.error('CGS Trakteer upstream request failed', diagnostic);
+}
+
+function toHttpError(error: unknown, operation: TrakteerOperation, requestId?: string): HttpError {
   if (error instanceof HttpError) return error;
+  logTrakteerFailure(error, operation, requestId);
+
+  const action = OPERATION_LABELS[operation];
+  const support = 'Jika masalah berlanjut, hubungi administrator CGS dan sertakan request_id dari respons ini.';
   if (error instanceof TrakteerBlockedError) {
-    const ray = error.rayId ? ` Ray ID: ${error.rayId}.` : '';
-    return new HttpError(503, 'trakteer_blocked', `Cloudflare menolak koneksi ke Trakteer; coba lagi nanti atau hubungi administrator.${ray}`);
+    const ray = error.rayId ? ` Ray ID Trakteer: ${error.rayId}.` : '';
+    return new HttpError(
+      503,
+      'trakteer_blocked',
+      `CGS gagal ${action}: Cloudflare memblokir permintaan dari CGS ke Trakteer.${ray} Coba lagi nanti. ${support}`,
+    );
   }
   if (error instanceof TrakteerHttpError) {
-    return new HttpError(502, 'trakteer_upstream_error', `Trakteer menolak permintaan (HTTP ${error.status}).`);
+    return new HttpError(
+      502,
+      'trakteer_upstream_error',
+      `CGS gagal ${action}: Trakteer membalas HTTP ${error.status}. Coba lagi nanti. ${support}`,
+    );
   }
-  return new HttpError(502, 'trakteer_unavailable', 'Layanan Trakteer tidak dapat dijangkau atau mengembalikan respons yang tidak valid.');
+  if (isTimeoutError(error)) {
+    return new HttpError(
+      504,
+      'trakteer_timeout',
+      `Waktu tunggu habis saat CGS ${action}. Koneksi ke Trakteer belum merespons. Coba lagi nanti. ${support}`,
+    );
+  }
+  if (isInvalidResponseError(error)) {
+    return new HttpError(
+      502,
+      'trakteer_invalid_response',
+      `CGS menerima respons Trakteer yang tidak sesuai format saat ${action}. Integrasi CGS–Trakteer perlu diperiksa. ${support}`,
+    );
+  }
+  return new HttpError(
+    502,
+    'trakteer_unavailable',
+    `CGS gagal ${action}: koneksi ke Trakteer gagal atau responsnya tidak dapat dibaca. Ini terjadi pada jalur CGS → Trakteer, bukan pada aplikasi pemanggil. Coba lagi nanti. ${support}`,
+  );
 }
 
 function isSupportedMethod(method: PaymentMethod): boolean {
   return method.status === 'available' && !method.login_required && Boolean(method.gateway && PAYMENT_METHODS.has(method.gateway));
 }
 
-async function paymentMethods(): Promise<Record<string, PaymentMethod>> {
+async function paymentMethods(
+  operation: TrakteerOperation,
+  requestId?: string,
+): Promise<Record<string, PaymentMethod>> {
   try {
     return await TrakteerPayment.getPaymentMethods({ fetch: guardedFetch });
   } catch (error) {
-    throw toHttpError(error);
+    throw toHttpError(error, operation, requestId);
   }
 }
 
-export async function listTrakteerPaymentMethods(): Promise<PublicTrakteerPaymentMethod[]> {
-  const methods = await paymentMethods();
+export async function listTrakteerPaymentMethods(requestId?: string): Promise<PublicTrakteerPaymentMethod[]> {
+  const methods = await paymentMethods('list_payment_methods', requestId);
   return Object.entries(methods)
     .filter(([, method]) => isSupportedMethod(method))
     .map(([id, method]) => ({
@@ -121,8 +194,8 @@ export async function listTrakteerPaymentMethods(): Promise<PublicTrakteerPaymen
     }));
 }
 
-export async function getSupportedTrakteerMethod(methodId: string): Promise<PaymentMethod> {
-  const methods = await paymentMethods();
+export async function getSupportedTrakteerMethod(methodId: string, requestId?: string): Promise<PaymentMethod> {
+  const methods = await paymentMethods('resolve_payment_method', requestId);
   const method = methods[methodId];
   if (!method || !isSupportedMethod(method)) {
     throw new HttpError(400, 'unsupported_payment_method', 'Metode pembayaran tidak tersedia melalui Trakteer.');
@@ -148,12 +221,12 @@ export function validateTrakteerMethodAmount(method: PaymentMethod, amount: numb
   }
 }
 
-export async function getTrakteerUnitPrice(creatorUserId: string): Promise<number> {
+export async function getTrakteerUnitPrice(creatorUserId: string, requestId?: string): Promise<number> {
   let creator;
   try {
     creator = await TrakteerUser.getUserDetails(creatorUserId, { fetch: guardedFetch });
   } catch (error) {
-    throw toHttpError(error);
+    throw toHttpError(error, 'read_creator_unit', requestId);
   }
   const price = Number(creator.active_unit?.data?.price);
   if (!Number.isSafeInteger(price) || price <= 0) {
@@ -201,7 +274,10 @@ export function validateTrakteerCheckoutUrl(value: URL | string): string {
   return url.toString();
 }
 
-export async function createTrakteerSession(input: CreateTrakteerSessionInput): Promise<TrakteerPaymentInstructions> {
+export async function createTrakteerSession(
+  input: CreateTrakteerSessionInput,
+  requestId?: string,
+): Promise<TrakteerPaymentInstructions> {
   const config: CreatePaymentConfig = {
     display_name: 'CGS Payment',
     is_anonym: true,
@@ -253,6 +329,6 @@ export async function createTrakteerSession(input: CreateTrakteerSessionInput): 
       qr_string: typeof qrString === 'string' && qrString.length <= 2000 && /^[\x20-\x7E]+$/.test(qrString) ? qrString : null,
     };
   } catch (error) {
-    throw toHttpError(error);
+    throw toHttpError(error, 'create_payment_session', requestId);
   }
 }
