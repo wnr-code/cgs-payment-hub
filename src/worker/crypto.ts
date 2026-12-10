@@ -23,8 +23,8 @@ export async function sha256Hex(value: string | Uint8Array): Promise<string> {
   return bytesToHex(new Uint8Array(await crypto.subtle.digest('SHA-256', bytes)));
 }
 
-export async function hmacHex(secret: string, value: string): Promise<string> {
-  if (secret.length < 32) throw new Error('HMAC secret must be at least 32 characters.');
+export async function hmacHex(secret: string, value: string, minimumSecretLength = 32): Promise<string> {
+  if (secret.length < minimumSecretLength) throw new Error(`HMAC secret must be at least ${minimumSecretLength} characters.`);
   const key = await crypto.subtle.importKey(
     'raw',
     encoder.encode(secret),

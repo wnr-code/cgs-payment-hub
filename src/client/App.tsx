@@ -274,8 +274,8 @@ function App() {
       setError('Masukkan HMAC signing secret saat pertama kali mengonfigurasi connector.');
       return;
     }
-    if (providerSecret.trim() && providerSecret.trim().length < 32) {
-      setError('HMAC signing secret harus memiliki minimal 32 karakter.');
+    if (providerSecret.trim() && providerSecret.trim().length < 31) {
+      setError('HMAC signing secret Trakteer harus memiliki minimal 31 karakter.');
       return;
     }
     setSavingConnector(true);
@@ -397,7 +397,7 @@ function App() {
       <form className="form-stack" onSubmit={saveConnector}>
         <label>Nama koneksi<input value={connectorName} onChange={(event) => setConnectorName(event.target.value)} maxLength={100} placeholder="Trakteer Primary" /></label>
         <label>Creator user ID<input value={creatorUserId} onChange={(event) => setCreatorUserId(event.target.value)} maxLength={100} placeholder="ID kreator Trakteer — bukan slug/URL" autoComplete="off" /></label>
-        <label>HMAC signing secret<input type="password" value={providerSecret} onChange={(event) => setProviderSecret(event.target.value)} minLength={32} maxLength={256} placeholder={connector?.hmac_secret_configured ? 'Kosongkan untuk mempertahankan secret saat ini' : 'Minimal 32 karakter'} autoComplete="new-password" /></label>
+        <label>HMAC signing secret<input type="password" value={providerSecret} onChange={(event) => setProviderSecret(event.target.value)} minLength={31} maxLength={256} placeholder={connector?.hmac_secret_configured ? 'Kosongkan untuk mempertahankan secret saat ini' : 'Minimal 31 karakter'} autoComplete="new-password" /></label>
         <label>Token native X-Webhook-Token<input type="password" value={providerNativeToken} onChange={(event) => setProviderNativeToken(event.target.value)} maxLength={256} placeholder={connector?.native_webhook_token_configured ? 'Kosongkan untuk mempertahankan token saat ini' : 'Masukkan token yang sudah ada di Trakteer'} autoComplete="new-password" /></label>
         <div className="form-hint"><LockKeyhole size={15} /><span>Masukkan token yang sudah tersimpan di dashboard Trakteer; token tidak dirotasi di sana. Kosongkan field pada penyimpanan berikutnya untuk mempertahankan nilai. Kredensial dienkripsi AES-GCM di D1; HMAC secret dipakai trusted adapter untuk menandatangani raw body.</span></div>
         <button className="button button--primary" type="submit" disabled={!connected || savingConnector}>{savingConnector ? <RefreshCw className="spin" size={15} /> : <Save size={15} />}{savingConnector ? 'Menyimpan…' : connector?.configured ? 'Simpan konfigurasi' : 'Simpan connector'}</button>

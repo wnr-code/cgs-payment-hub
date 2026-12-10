@@ -195,7 +195,7 @@ export async function configureTrakteerConnector(request: Request, env: Env, req
   if (!hmacSecret) {
     throw new HttpError(400, 'weak_provider_secret', 'Webhook HMAC secret wajib diisi saat pertama kali mengonfigurasi connector.');
   }
-  if (hmacSecret.length < 32) throw new HttpError(400, 'weak_provider_secret', 'Webhook HMAC secret harus memiliki minimal 32 karakter.');
+  if (hmacSecret.length < 31) throw new HttpError(400, 'weak_provider_secret', 'Webhook HMAC secret Trakteer harus memiliki minimal 31 karakter.');
   const nativeWebhookToken = submittedNativeToken ?? existingSecrets?.nativeWebhookToken ?? hmacSecret;
 
   const creatorUserId = body.creator_user_id === undefined

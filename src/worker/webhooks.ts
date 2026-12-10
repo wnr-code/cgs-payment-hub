@@ -76,7 +76,7 @@ export async function verifyTrakteerWebhookSignature(
     throw new HttpError(401, 'provider_signature_required', 'Settlement memerlukan X-Trakteer-Signature HMAC; X-Webhook-Token hanya menerima acknowledgment.');
   }
   const suppliedSignature = signatureHeader.startsWith('sha256=') ? signatureHeader.slice(7) : signatureHeader;
-  const expectedSignature = await hmacHex(hmacSecret, rawBody);
+  const expectedSignature = await hmacHex(hmacSecret, rawBody, 31);
   if (!constantTimeHexEqual(suppliedSignature, expectedSignature)) {
     throw new HttpError(401, 'invalid_provider_signature', 'Signature Trakteer tidak valid.');
   }
