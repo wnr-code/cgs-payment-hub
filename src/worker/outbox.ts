@@ -49,7 +49,9 @@ async function processOne(env: Env, deliveryId: string): Promise<void> {
   if (!delivery) return;
 
   let statusCode: number | null = null;
+  let latencyMs: number | null = null;
   let errorMessage: string | null = null;
+  const attemptStartedAt = Date.now();
   try {
     if (!env.CREDENTIALS_ENCRYPTION_KEY) throw new Error('Webhook secret encryption is not configured.');
     const secret = await decryptSecret(delivery.webhook_secret_ciphertext, env.CREDENTIALS_ENCRYPTION_KEY);
@@ -82,15 +84,16 @@ async function processOne(env: Env, deliveryId: string): Promise<void> {
   } catch {
     errorMessage = 'Webhook request failed or timed out.';
   }
+  latencyMs = Math.max(0, Date.now() - attemptStartedAt);
 
   const completedAt = new Date().toISOString();
   if (statusCode !== null && statusCode >= 200 && statusCode < 300) {
     await env['bin-pay'].prepare(
       `UPDATE webhook_deliveries
-       SET status = 'DELIVERED', last_http_status = ?, last_error = NULL, lease_token = NULL,
+       SET status = 'DELIVERED', last_http_status = ?, latency_ms = ?, last_error = NULL, lease_token = NULL,
            lease_until = NULL, delivered_at = ?, updated_at = ?
        WHERE id = ? AND lease_token = ?`,
-    ).bind(statusCode, completedAt, completedAt, delivery.id, leaseToken).run();
+    ).bind(statusCode, latencyMs, completedAt, completedAt, delivery.id, leaseToken).run();
     await env['bin-pay'].prepare(
       `INSERT INTO audit_logs (id, actor_admin_id, actor_type, action, target_type, target_id, metadata_json, request_id, created_at)
        VALUES (?, NULL, 'SYSTEM', 'webhook.delivery_succeeded', 'webhook_delivery', ?, ?, NULL, ?)`,
@@ -102,10 +105,10 @@ async function processOne(env: Env, deliveryId: string): Promise<void> {
   const nextAttempt = nextAttemptIso(delivery.attempt_count);
   await env['bin-pay'].prepare(
     `UPDATE webhook_deliveries
-     SET status = ?, last_http_status = ?, last_error = ?, next_attempt_at = ?,
+     SET status = ?, last_http_status = ?, latency_ms = ?, last_error = ?, next_attempt_at = ?,
          lease_token = NULL, lease_until = NULL, updated_at = ?
      WHERE id = ? AND lease_token = ?`,
-  ).bind(dead ? 'DEAD' : 'PENDING', statusCode, errorMessage ?? `Webhook returned HTTP ${statusCode}.`,
+  ).bind(dead ? 'DEAD' : 'PENDING', statusCode, latencyMs, errorMessage ?? `Webhook returned HTTP ${statusCode}.`,
     nextAttempt, completedAt, delivery.id, leaseToken).run();
   await env['bin-pay'].prepare(
     `INSERT INTO audit_logs (id, actor_admin_id, actor_type, action, target_type, target_id, metadata_json, request_id, created_at)

@@ -11,7 +11,7 @@ interface PaymentInstructions {
   requested_amount: number;
   amount: number;
   total_price: number | null;
-  checkout_url: string;
+  checkout_url: string | null;
   qr_string: string | null;
 }
 
@@ -25,6 +25,7 @@ interface CheckoutInfo {
   status: 'PENDING' | 'PAID' | 'EXPIRED' | 'CANCELLED' | 'FAILED' | string;
   expires_at: string;
   paid_at: string | null;
+  return_url: string | null;
   payment_instructions: PaymentInstructions | null;
   provider_checkout_ready: boolean;
   provider: string;
@@ -83,31 +84,78 @@ export default function Checkout() {
   const isPending = info?.status === 'PENDING';
   const instructions = info?.payment_instructions;
   const displayedAmount = instructions?.total_price ?? info?.amount ?? 0;
+
   return <main className="checkout-page">
-    <header className="checkout-header"><a className="checkout-brand" href="/cgs_payment_hub.html" aria-label="CGS Payment Hub"><span className="brand-mark"><GitFork size={20} /></span><span><strong>CGS<span>PAY</span></strong><small>PAYMENT HUB</small></span></a><span className="checkout-secure"><LockKeyhole size={14} /> SECURE CHECKOUT</span></header>
+    <header className="checkout-header">
+      <a className="checkout-brand" href="/cgs_payment_hub.html" aria-label="CGS Payment Hub">
+        <span className="brand-mark"><GitFork size={20} /></span>
+        <span><strong>CGS<span>PAY</span></strong><small>PAYMENT HUB</small></span>
+      </a>
+      <span className="checkout-secure"><LockKeyhole size={14} /> SECURE CHECKOUT</span>
+    </header>
     <section className="checkout-card">
-      <div className="checkout-topline"><span>PAY.CGS.MY.ID</span><span className="no-redirect"><ShieldCheck size={13} /> PROVIDER SESSION</span></div>
-      {loading && !info ? <div className="checkout-loading"><RefreshCw size={19} className="spin" /><span>Memuat detail checkout…</span></div> : error && !info ? <div className="checkout-error"><AlertTriangle size={20} /><strong>Checkout tidak tersedia</strong><span>{error}</span></div> : info ? <>
-        <div className="checkout-merchant"><div className="merchant-logo">CGS</div><div><span>PEMBAYARAN UNTUK</span><strong>{info.application_name}</strong></div></div>
-        <div className="checkout-amount"><span>{instructions?.total_price ? 'Perkiraan total transfer' : 'Nominal dukungan'}</span><strong>{formatCurrency(displayedAmount, info.currency)}</strong><small>{instructions
-          ? `${instructions.payment_method_label} · ${instructions.units} unit × ${formatCurrency(instructions.unit_price, info.currency)}${info.requested_amount !== info.amount ? ` · dibulatkan dari ${formatCurrency(info.requested_amount, info.currency)}` : ''}`
-          : info.description || 'Pembayaran melalui CGS Payment Hub'}</small></div>
-        <div className={`checkout-status ${isPaid ? 'checkout-status--paid' : isPending ? 'checkout-status--pending' : 'checkout-status--closed'}`}>
-          {isPaid ? <CheckCircle2 size={20} /> : isPending ? <Clock3 size={20} /> : <AlertTriangle size={20} />}
-          <div><strong>{isPaid ? 'Pembayaran terverifikasi' : isPending ? 'Menunggu verifikasi provider' : `Checkout ${info.status.toLowerCase()}`}</strong><span>{isPaid ? `PAID diverifikasi ${formatDate(info.paid_at)}.` : isPending ? 'Status diperbarui setelah webhook Trakteer terautentikasi dan referensi serta nominal cocok.' : 'Order ini tidak lagi menerima pembayaran.'}</span></div>
-        </div>
-        {isPending && <div className="provider-notice"><div className="notice-icon"><LockKeyhole size={17} /></div><div><strong>{info.provider_checkout_ready ? 'Instruksi pembayaran tersedia' : 'Sesi pembayaran belum tersedia'}</strong><p>{info.provider_checkout_ready ? 'Bayar melalui QR atau buka halaman provider. Jangan tutup checkout CGS; status akan diperbarui setelah server memverifikasi webhook.' : 'Segarkan halaman dalam beberapa saat. Jika sesi tetap tidak tersedia, hubungi aplikasi penerima.'}</p></div></div>}
-        {isPending && instructions && <div className="provider-instructions">
-          <span>Metode pembayaran · {instructions.payment_method_label}</span>
-          {instructions.qr_string && <div className="checkout-qr"><QRCodeSVG value={instructions.qr_string} size={220} level="M" includeMargin /><small>Scan QR menggunakan aplikasi pembayaran yang didukung.</small></div>}
-          <a className="button button--primary provider-pay-link" href={instructions.checkout_url} target="_blank" rel="noopener noreferrer"><ArrowUpRight size={15} /> Buka checkout provider</a>
-          {instructions.total_price && <small className="provider-total-note">Perkiraan total sudah termasuk biaya yang dilaporkan Trakteer; nominal akhir ditampilkan pada halaman provider.</small>}
-        </div>}
-        <div className="checkout-details"><div><span>Kode referensi</span><code>{info.reference_code}</code></div><div><span>Order</span><code>{info.order_id}</code></div><div><span>Kedaluwarsa</span><span>{formatDate(info.expires_at)}</span></div></div>
-        {error && <p className="checkout-inline-error"><AlertTriangle size={14} /> {error}</p>}
-        <div className="checkout-footer"><span><ShieldCheck size={14} /> Status hanya berubah melalui webhook provider terautentikasi.</span><button className="button button--secondary" onClick={() => { setLoading(true); void refresh(); }} disabled={loading}><RefreshCw size={14} className={loading ? 'spin' : ''} /> Perbarui status</button></div>
-        {checkedAt && <div className="checkout-checked">Terakhir diperiksa {formatDate(checkedAt)}</div>}
-      </> : null}
+      <div className="checkout-topline">
+        <span>PAY.CGS.MY.ID</span>
+        <span className="no-redirect"><ShieldCheck size={13} /> CGS CHECKOUT</span>
+      </div>
+      {loading && !info ? <div className="checkout-loading"><RefreshCw size={19} className="spin" /><span>Memuat detail checkout…</span></div>
+        : error && !info ? <div className="checkout-error"><AlertTriangle size={20} /><strong>Checkout tidak tersedia</strong><span>{error}</span></div>
+          : info ? <>
+            <div className="checkout-merchant">
+              <div className="merchant-logo">CGS</div>
+              <div><span>PEMBAYARAN UNTUK</span><strong>{info.application_name}</strong></div>
+            </div>
+            <div className="checkout-amount">
+              <span>{instructions?.total_price ? 'Perkiraan total transfer' : 'Nominal pembayaran'}</span>
+              <strong>{formatCurrency(displayedAmount, info.currency)}</strong>
+              <small>{instructions
+                ? `${instructions.payment_method_label} · ${instructions.units} unit × ${formatCurrency(instructions.unit_price, info.currency)}${info.requested_amount !== info.amount ? ` · nominal diminta ${formatCurrency(info.requested_amount, info.currency)}` : ''}`
+                : info.description || 'Pembayaran melalui CGS Payment Hub'}</small>
+            </div>
+            <div className={`checkout-status ${isPaid ? 'checkout-status--paid' : isPending ? 'checkout-status--pending' : 'checkout-status--closed'}`}>
+              {isPaid ? <CheckCircle2 size={20} /> : isPending ? <Clock3 size={20} /> : <AlertTriangle size={20} />}
+              <div>
+                <strong>{isPaid ? 'Pembayaran terverifikasi' : isPending ? 'Menunggu verifikasi provider' : `Checkout ${info.status.toLowerCase()}`}</strong>
+                <span>{isPaid
+                  ? `PAID diverifikasi ${formatDate(info.paid_at)}.`
+                  : isPending
+                    ? 'Status diperbarui setelah webhook Trakteer terautentikasi dan referensi, nominal, serta currency cocok.'
+                    : 'Order ini tidak lagi menerima pembayaran.'}</span>
+              </div>
+            </div>
+            {isPending && <div className="provider-notice">
+              <div className="notice-icon"><LockKeyhole size={17} /></div>
+              <div>
+                <strong>{info.provider_checkout_ready ? 'Instruksi pembayaran tersedia' : 'Instruksi pembayaran belum tersedia'}</strong>
+                <p>{info.provider_checkout_ready
+                  ? 'Scan QR dari aplikasi pembayaran yang didukung. Anda tetap berada di halaman CGS; status diperbarui setelah server memverifikasi webhook.'
+                  : 'Sesi pembayaran belum siap ditampilkan di checkout CGS. Segarkan halaman atau hubungi aplikasi penerima.'}</p>
+              </div>
+            </div>}
+            {isPending && instructions && <div className="provider-instructions">
+              <span>Metode pembayaran · {instructions.payment_method_label}</span>
+              {instructions.qr_string
+                ? <div className="checkout-qr"><QRCodeSVG value={instructions.qr_string} size={220} level="M" includeMargin /><small>Scan QR menggunakan aplikasi pembayaran yang didukung.</small></div>
+                : <p className="provider-total-note">QR pembayaran belum dapat ditampilkan. Halaman provider eksternal tidak akan dibuka.</p>}
+              {instructions.total_price && <small className="provider-total-note">Perkiraan total termasuk biaya yang dilaporkan Trakteer; nominal akhir terlihat pada instruksi pembayaran.</small>}
+            </div>}
+            {isPaid && info.return_url && <div className="checkout-return">
+              <a className="button button--primary" href={info.return_url} rel="noreferrer"><ArrowUpRight size={15} /> Kembali ke aplikasi</a>
+            </div>}
+            <div className="checkout-details">
+              <div><span>Kode referensi</span><code>{info.reference_code}</code></div>
+              <div><span>Order</span><code>{info.order_id}</code></div>
+              <div><span>Kedaluwarsa</span><span>{formatDate(info.expires_at)}</span></div>
+            </div>
+            {error && <p className="checkout-inline-error"><AlertTriangle size={14} /> {error}</p>}
+            <div className="checkout-footer">
+              <span><ShieldCheck size={14} /> Status hanya berubah melalui webhook provider terautentikasi.</span>
+              <button className="button button--secondary" onClick={() => { setLoading(true); void refresh(); }} disabled={loading}>
+                <RefreshCw size={14} className={loading ? 'spin' : ''} /> Perbarui status
+              </button>
+            </div>
+            {checkedAt && <div className="checkout-checked">Terakhir diperiksa {formatDate(checkedAt)}</div>}
+          </> : null}
     </section>
     <footer className="checkout-legal"><span>CGS Payment Hub</span><span>Pembayaran diproses melalui Trakteer</span><span>Order ID tidak membuktikan pembayaran</span></footer>
   </main>;

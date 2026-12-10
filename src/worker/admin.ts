@@ -1,7 +1,7 @@
 import { authenticateAdmin } from './auth';
 import { writeAudit } from './audit';
 import { encryptSecret, randomId, randomToken, sha256Hex } from './crypto';
-import { decryptTrakteerConnectorSecrets, encryptTrakteerConnectorSecrets } from './trakteer-secrets';
+import { decryptTrakteerConnectorSecrets, encryptTrakteerConnectorSecrets, type TrakteerConnectorSecrets } from './trakteer-secrets';
 import { HttpError } from './errors';
 import { jsonResponse, readJson } from './http';
 import { asRecord, normalizeSlug, optionalString, requiredString, validateWebhookUrl } from './validation';
@@ -16,6 +16,14 @@ function queryLimit(request: Request, fallback = 50): number {
   const parsed = raw ? Number(raw) : fallback;
   if (!Number.isInteger(parsed)) return fallback;
   return Math.min(100, Math.max(1, parsed));
+}
+
+function validateApplicationPrefix(value: unknown): string {
+  const prefix = requiredString(value, 'prefix', 5).toUpperCase();
+  if (!/^[A-Z0-9]{2,5}$/.test(prefix)) {
+    throw new HttpError(400, 'invalid_prefix', 'prefix harus terdiri dari 2–5 huruf atau angka.');
+  }
+  return prefix;
 }
 
 async function admin(request: Request, env: Env): Promise<AdminAuth> {
@@ -44,7 +52,7 @@ export async function getAdminOverview(request: Request, env: Env): Promise<Resp
     ).first<{ display_name: string; creator_user_id: string | null; is_active: number; updated_at: string }>(),
   ]);
   const recent = await env['bin-pay'].prepare(
-    `SELECT d.id, d.status, d.last_http_status, d.attempt_count, d.created_at, d.updated_at,
+    `SELECT d.id, d.status, d.last_http_status, d.latency_ms, d.attempt_count, d.created_at, d.updated_at,
             d.payment_id, a.name AS app_name
      FROM webhook_deliveries d JOIN applications a ON a.id = d.app_id
      ORDER BY d.created_at DESC LIMIT 6`,
@@ -69,14 +77,14 @@ export async function getAdminOverview(request: Request, env: Env): Promise<Resp
       updated_at: provider.updated_at,
     } : { configured: false, checkout_ready: false },
     recent_deliveries: recent.results ?? [],
-    payment_transition_policy: 'PAID hanya melalui event provider terautentikasi dengan referensi dan nominal yang cocok persis.'
+    payment_transition_policy: 'PAID hanya setelah event Trakteer terautentikasi, idempotensi transaction_id, dan kecocokan referensi, nominal, serta currency; relay keluar memakai HMAC per aplikasi.'
   });
 }
 
 export async function listApplications(request: Request, env: Env): Promise<Response> {
   await admin(request, env);
   const rows = await env['bin-pay'].prepare(
-    `SELECT a.id, a.slug, a.name, a.description, a.webhook_url, a.status, a.created_at, a.updated_at,
+    `SELECT a.id, a.slug, a.prefix, a.name, a.description, a.webhook_url, a.status, a.created_at, a.updated_at,
             (SELECT COUNT(*) FROM application_credentials c WHERE c.app_id = a.id AND c.revoked_at IS NULL) AS active_credentials,
             (SELECT COUNT(*) FROM payments p WHERE p.app_id = a.id) AS payment_count
      FROM applications a ORDER BY a.created_at DESC LIMIT ?`,
@@ -106,7 +114,7 @@ export async function listAdminPayments(request: Request, env: Env): Promise<Res
   const where = filters.length ? `WHERE ${filters.join(' AND ')}` : '';
   const rows = await env['bin-pay'].prepare(
     `SELECT p.id, p.app_id, a.name AS app_name, a.slug AS app_slug,
-            o.external_reference, p.reference_code, p.amount, p.currency, p.status,
+            o.external_reference, p.reference_code, p.amount, p.requested_amount, p.currency, p.status,
             p.provider_reference, p.expires_at, p.created_at, p.updated_at, p.paid_at
      FROM payments p
      JOIN applications a ON a.id = p.app_id
@@ -125,10 +133,15 @@ export async function createApplication(request: Request, env: Env, requestId: s
   const name = requiredString(body.name, 'name', 120);
   const description = optionalString(body.description, 'description', 255);
   const slug = normalizeSlug(typeof body.slug === 'string' && body.slug.trim() ? body.slug : name);
+  const prefix = validateApplicationPrefix(body.prefix);
   const webhookUrl = validateWebhookUrl(body.webhook_url);
+  if (!webhookUrl) throw new HttpError(400, 'webhook_url_required', 'Setiap aplikasi aktif memerlukan URL webhook HTTPS publik untuk menerima relay PAID.');
   const duplicate = await env['bin-pay'].prepare('SELECT id FROM applications WHERE slug = ? LIMIT 1')
     .bind(slug).first<{ id: string }>();
   if (duplicate) throw new HttpError(409, 'slug_conflict', 'Slug aplikasi sudah digunakan.');
+  const duplicatePrefix = await env['bin-pay'].prepare('SELECT id FROM applications WHERE prefix = ? COLLATE NOCASE LIMIT 1')
+    .bind(prefix).first<{ id: string }>();
+  if (duplicatePrefix) throw new HttpError(409, 'prefix_conflict', 'Prefix aplikasi sudah digunakan.');
 
   const appId = randomId('app');
   const credentialId = randomId('cred');
@@ -138,9 +151,9 @@ export async function createApplication(request: Request, env: Env, requestId: s
   const webhookSecretCiphertext = await encryptSecret(webhookSecret, env.CREDENTIALS_ENCRYPTION_KEY);
   await env['bin-pay'].batch([
     env['bin-pay'].prepare(
-      `INSERT INTO applications (id, slug, name, description, webhook_url, webhook_secret_ciphertext, status, created_at, updated_at)
-       VALUES (?, ?, ?, ?, ?, ?, 'ACTIVE', ?, ?)`,
-    ).bind(appId, slug, name, description, webhookUrl, webhookSecretCiphertext, now, now),
+      `INSERT INTO applications (id, slug, prefix, name, description, webhook_url, webhook_secret_ciphertext, status, created_at, updated_at)
+       VALUES (?, ?, ?, ?, ?, ?, ?, 'ACTIVE', ?, ?)`,
+    ).bind(appId, slug, prefix, name, description, webhookUrl, webhookSecretCiphertext, now, now),
     env['bin-pay'].prepare(
       `INSERT INTO application_credentials (id, app_id, key_prefix, secret_hash, created_at)
        VALUES (?, ?, ?, ?, ?)`,
@@ -151,11 +164,11 @@ export async function createApplication(request: Request, env: Env, requestId: s
     action: 'application.created',
     targetType: 'application',
     targetId: appId,
-    metadata: { slug, webhook_configured: Boolean(webhookUrl) },
+    metadata: { slug, prefix, webhook_configured: Boolean(webhookUrl) },
     requestId,
   });
   return jsonResponse({
-    application: { id: appId, slug, name, description, webhook_url: webhookUrl, status: 'ACTIVE' },
+    application: { id: appId, slug, prefix, name, description, webhook_url: webhookUrl, status: 'ACTIVE' },
     credentials: {
       api_key: apiKey,
       webhook_secret: webhookSecret,
@@ -166,45 +179,74 @@ export async function createApplication(request: Request, env: Env, requestId: s
 
 export async function updateApplication(request: Request, env: Env, appId: string, requestId: string): Promise<Response> {
   const actor = await admin(request, env);
-  const existing = await env['bin-pay'].prepare('SELECT id, name, description, webhook_url, status FROM applications WHERE id = ? LIMIT 1')
-    .bind(appId).first<{ id: string; name: string; description: string | null; webhook_url: string | null; status: string }>();
+  const existing = await env['bin-pay'].prepare('SELECT id, prefix, name, description, webhook_url, status FROM applications WHERE id = ? LIMIT 1')
+    .bind(appId).first<{ id: string; prefix: string | null; name: string; description: string | null; webhook_url: string | null; status: string }>();
   if (!existing) throw new HttpError(404, 'application_not_found', 'Aplikasi tidak ditemukan.');
   const { value } = await readJson(request);
   const body = asRecord(value);
   const name = body.name === undefined ? existing.name : requiredString(body.name, 'name', 120);
   const description = body.description === undefined ? existing.description : optionalString(body.description, 'description', 255);
-  const webhookUrl = body.webhook_url === undefined ? existing.webhook_url : validateWebhookUrl(body.webhook_url);
   const statusValue = body.status === undefined ? existing.status : String(body.status).toUpperCase();
   if (!['ACTIVE', 'SUSPENDED'].includes(statusValue)) throw new HttpError(400, 'invalid_status', 'status harus ACTIVE atau SUSPENDED.');
+  const prefix = body.prefix === undefined ? existing.prefix : validateApplicationPrefix(body.prefix);
+  if (statusValue === 'ACTIVE' && !prefix) {
+    throw new HttpError(400, 'prefix_required', 'Aplikasi aktif memerlukan prefix korelasi 2–5 karakter.');
+  }
+  if (prefix && prefix !== existing.prefix) {
+    const duplicatePrefix = await env['bin-pay'].prepare('SELECT id FROM applications WHERE prefix = ? COLLATE NOCASE AND id != ? LIMIT 1')
+      .bind(prefix, appId).first<{ id: string }>();
+    if (duplicatePrefix) throw new HttpError(409, 'prefix_conflict', 'Prefix aplikasi sudah digunakan.');
+  }
+  const webhookUrl = body.webhook_url === undefined ? existing.webhook_url : validateWebhookUrl(body.webhook_url);
+  if (statusValue === 'ACTIVE' && !webhookUrl) {
+    throw new HttpError(400, 'webhook_url_required', 'Aplikasi aktif memerlukan URL webhook HTTPS publik untuk menerima relay PAID.');
+  }
   const now = new Date().toISOString();
   await env['bin-pay'].prepare(
-    'UPDATE applications SET name = ?, description = ?, webhook_url = ?, status = ?, updated_at = ? WHERE id = ?',
-  ).bind(name, description, webhookUrl, statusValue, now, appId).run();
+    'UPDATE applications SET prefix = ?, name = ?, description = ?, webhook_url = ?, status = ?, updated_at = ? WHERE id = ?',
+  ).bind(prefix, name, description, webhookUrl, statusValue, now, appId).run();
   await writeAudit(env, {
     actor,
     action: 'application.updated',
     targetType: 'application',
     targetId: appId,
-    metadata: { status: statusValue, webhook_configured: Boolean(webhookUrl) },
+    metadata: { prefix, status: statusValue, webhook_configured: Boolean(webhookUrl) },
     requestId,
   });
-  return jsonResponse({ application: { id: appId, name, description, webhook_url: webhookUrl, status: statusValue } });
+  return jsonResponse({ application: { id: appId, prefix, name, description, webhook_url: webhookUrl, status: statusValue } });
 }
 
 export async function getTrakteerConnector(request: Request, env: Env): Promise<Response> {
   await admin(request, env);
   const row = await env['bin-pay'].prepare(
-    `SELECT id, display_name, creator_user_id, is_active, created_at, updated_at FROM provider_accounts
+    `SELECT id, display_name, creator_user_id, secret_ciphertext, is_active, created_at, updated_at FROM provider_accounts
      WHERE provider = 'trakteer' AND account_key = 'primary' LIMIT 1`,
-  ).first<{ id: string; display_name: string; creator_user_id: string | null; is_active: number; created_at: string; updated_at: string }>();
+  ).first<{ id: string; display_name: string; creator_user_id: string | null; secret_ciphertext: string; is_active: number; created_at: string; updated_at: string }>();
+  let secrets: TrakteerConnectorSecrets | null = null;
+  if (row && env.CREDENTIALS_ENCRYPTION_KEY) {
+    try {
+      secrets = await decryptTrakteerConnectorSecrets(row.secret_ciphertext, env.CREDENTIALS_ENCRYPTION_KEY);
+    } catch {
+      secrets = null;
+    }
+  }
+  const nativeTokenConfigured = Boolean(env.TRAKTEER_WEBHOOK_TOKEN || (row?.is_active && secrets?.nativeWebhookToken));
+  const nativeTokenSource = env.TRAKTEER_WEBHOOK_TOKEN
+    ? 'worker_secret'
+    : row?.is_active && secrets?.nativeWebhookToken ? 'encrypted_connector' : 'unconfigured';
   return jsonResponse({
     connector: row ? {
-      ...row,
+      id: row.id,
+      display_name: row.display_name,
+      creator_user_id: row.creator_user_id,
+      is_active: row.is_active,
+      created_at: row.created_at,
+      updated_at: row.updated_at,
       configured: Boolean(row.is_active),
       checkout_ready: Boolean(row.is_active && row.creator_user_id),
-      hmac_secret_configured: Boolean(row.is_active),
-      native_webhook_token_configured: Boolean(env.TRAKTEER_WEBHOOK_TOKEN || row.is_active),
-      native_token_source: env.TRAKTEER_WEBHOOK_TOKEN ? 'worker_secret' : row.is_active ? 'encrypted_connector' : 'unconfigured',
+      hmac_secret_configured: Boolean(row.is_active && secrets?.hmacSecret),
+      native_webhook_token_configured: nativeTokenConfigured,
+      native_token_source: nativeTokenSource,
       endpoint: '/api/v1/webhooks/trakteer',
     } : {
       configured: false,
@@ -224,7 +266,10 @@ export async function configureTrakteerConnector(request: Request, env: Env, req
   const { value } = await readJson(request);
   const body = asRecord(value);
   const displayName = body.display_name === undefined ? 'Trakteer Primary' : requiredString(body.display_name, 'display_name', 100);
-  const submittedHmacSecret = optionalString(body.webhook_secret, 'webhook_secret', 256);
+  if (body.adapter_hmac_secret !== undefined && body.webhook_secret !== undefined && body.adapter_hmac_secret !== body.webhook_secret) {
+    throw new HttpError(400, 'adapter_secret_conflict', 'Gunakan satu nilai untuk adapter_hmac_secret.');
+  }
+  const submittedHmacSecret = optionalString(body.adapter_hmac_secret ?? body.webhook_secret, 'adapter_hmac_secret', 256);
   const submittedNativeToken = optionalString(body.native_webhook_token, 'native_webhook_token', 256);
 
   const current = await env['bin-pay'].prepare(
@@ -233,12 +278,14 @@ export async function configureTrakteerConnector(request: Request, env: Env, req
   const existingSecrets = current
     ? await decryptTrakteerConnectorSecrets(current.secret_ciphertext, env.CREDENTIALS_ENCRYPTION_KEY)
     : null;
-  const hmacSecret = submittedHmacSecret ?? existingSecrets?.hmacSecret;
-  if (!hmacSecret) {
-    throw new HttpError(400, 'weak_provider_secret', 'Webhook HMAC secret wajib diisi saat pertama kali mengonfigurasi connector.');
+  const hmacSecret = submittedHmacSecret ?? existingSecrets?.hmacSecret ?? null;
+  if (submittedHmacSecret && submittedHmacSecret.length < 31) {
+    throw new HttpError(400, 'weak_provider_secret', 'Secret HMAC adapter harus memiliki minimal 31 karakter.');
   }
-  if (hmacSecret.length < 31) throw new HttpError(400, 'weak_provider_secret', 'Webhook HMAC secret Trakteer harus memiliki minimal 31 karakter.');
-  const nativeWebhookToken = submittedNativeToken ?? existingSecrets?.nativeWebhookToken ?? hmacSecret;
+  const nativeWebhookToken = submittedNativeToken ?? existingSecrets?.nativeWebhookToken ?? env.TRAKTEER_WEBHOOK_TOKEN ?? null;
+  if (!nativeWebhookToken || !nativeWebhookToken.trim() || nativeWebhookToken.length > 256) {
+    throw new HttpError(400, 'native_webhook_token_required', 'Token Trakteer X-Webhook-Token wajib tersedia dari Worker secret atau token yang disimpan di connector.');
+  }
 
   const creatorUserId = body.creator_user_id === undefined
     ? current?.creator_user_id ?? null
@@ -282,7 +329,7 @@ export async function configureTrakteerConnector(request: Request, env: Env, req
     provider: 'trakteer',
     creator_user_id: creatorUserId,
     display_name: displayName,
-    hmac_secret_configured: true,
+    hmac_secret_configured: Boolean(hmacSecret),
     native_webhook_token_configured: true,
     native_token_source: env.TRAKTEER_WEBHOOK_TOKEN ? 'worker_secret' : 'encrypted_connector',
     endpoint: '/api/v1/webhooks/trakteer',
@@ -298,7 +345,7 @@ export async function listWebhookDeliveries(request: Request, env: Env): Promise
   }
   const rows = await env['bin-pay'].prepare(
     `SELECT d.id, d.app_id, a.name AS app_name, d.payment_id, d.target_url, d.status,
-            d.attempt_count, d.max_attempts, d.next_attempt_at, d.last_http_status, d.last_error,
+            d.attempt_count, d.max_attempts, d.next_attempt_at, d.last_http_status, d.latency_ms, d.last_error,
             d.created_at, d.updated_at, d.delivered_at
      FROM webhook_deliveries d JOIN applications a ON a.id = d.app_id
      WHERE (? IS NULL OR d.status = ?)
@@ -321,9 +368,20 @@ export async function listAuditLogs(request: Request, env: Env): Promise<Respons
 export async function getAdminSettings(request: Request, env: Env): Promise<Response> {
   await admin(request, env);
   const provider = await env['bin-pay'].prepare(
-    `SELECT is_active, creator_user_id, updated_at FROM provider_accounts
+    `SELECT is_active, creator_user_id, secret_ciphertext, updated_at FROM provider_accounts
      WHERE provider = 'trakteer' AND account_key = 'primary' LIMIT 1`,
-  ).first<{ is_active: number; creator_user_id: string | null; updated_at: string }>();
+  ).first<{ is_active: number; creator_user_id: string | null; secret_ciphertext: string; updated_at: string }>();
+  let encryptedFallbackConfigured = false;
+  if (provider?.is_active && env.CREDENTIALS_ENCRYPTION_KEY) {
+    try {
+      const secrets = await decryptTrakteerConnectorSecrets(provider.secret_ciphertext, env.CREDENTIALS_ENCRYPTION_KEY);
+      encryptedFallbackConfigured = Boolean(secrets.nativeWebhookToken);
+    } catch {
+      encryptedFallbackConfigured = false;
+    }
+  }
+  const workerTokenConfigured = Boolean(env.TRAKTEER_WEBHOOK_TOKEN);
+  const webhookTokenConfigured = workerTokenConfigured || encryptedFallbackConfigured;
   return jsonResponse({
     environment: env.ENVIRONMENT || 'unknown',
     public_base_url: configuredBaseUrl(request, env),
@@ -334,11 +392,11 @@ export async function getAdminSettings(request: Request, env: Env): Promise<Resp
     admin_key_configured: Boolean(env.ADMIN_API_KEY && env.ADMIN_API_KEY.length >= 32),
     trakteer_configured: Boolean(provider?.is_active),
     trakteer_checkout_ready: Boolean(provider?.is_active && provider.creator_user_id),
-    trakteer_webhook_token_configured: Boolean(env.TRAKTEER_WEBHOOK_TOKEN || provider?.is_active),
-    trakteer_webhook_token_source: env.TRAKTEER_WEBHOOK_TOKEN
+    trakteer_webhook_token_configured: webhookTokenConfigured,
+    trakteer_webhook_token_source: workerTokenConfigured
       ? 'Worker secret TRAKTEER_WEBHOOK_TOKEN'
-      : provider?.is_active ? 'Encrypted connector fallback' : 'Not configured',
-    webhook_policy: 'Trakteer ingress authenticates X-Webhook-Token; outgoing application relays use per-app X-CGS-Signature. PAID still requires an accepted normalized HMAC event with exact reference, amount, and currency.',
+      : encryptedFallbackConfigured ? 'Encrypted connector fallback' : 'Not configured',
+    webhook_policy: 'Trakteer native X-Webhook-Token events can settle after transaction idempotency and exact reference, amount, and currency checks. Outgoing application relays use a separate per-app X-CGS-Signature HMAC.',
     updated_at: provider?.updated_at ?? null,
   });
 }

@@ -41,6 +41,7 @@ export interface PaymentRow {
   app_name: string;
   app_webhook_url?: string | null;
   app_webhook_secret_ciphertext?: string;
+  return_url?: string | null;
 }
 
 export interface WebhookEventPayload {
@@ -55,6 +56,7 @@ export interface WebhookEventPayload {
     provider?: string;
     provider_reference: string;
     amount: number;
+    requested_amount?: number;
     currency: string;
     status: string;
     paid_at?: string;

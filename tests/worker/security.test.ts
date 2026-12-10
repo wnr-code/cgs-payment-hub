@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { constantTimeEqual, constantTimeHexEqual, deriveCheckoutToken, encryptSecret, decryptSecret, hmacHex, sha256Hex } from '../../src/worker/crypto';
-import { validateWebhookUrl } from '../../src/worker/validation';
+import { validateReturnUrl, validateWebhookUrl } from '../../src/worker/validation';
 
 const encryptionKey = btoa(String.fromCharCode(...new Uint8Array(32).fill(7)));
 
@@ -25,11 +25,20 @@ describe('cryptographic helpers', () => {
   });
 });
 
-describe('webhook URL validation', () => {
-  it('accepts HTTPS public endpoints only', () => {
+describe('webhook and return URL validation', () => {
+  it('accepts HTTPS public webhook endpoints only', () => {
     expect(validateWebhookUrl('https://quran.cgs.my.id/api/payment')).toBe('https://quran.cgs.my.id/api/payment');
     expect(() => validateWebhookUrl('http://quran.cgs.my.id/hook')).toThrow();
     expect(() => validateWebhookUrl('https://127.0.0.1/hook')).toThrow();
+    expect(() => validateWebhookUrl('https://localhost./hook')).toThrow();
     expect(() => validateWebhookUrl('https://example.com@evil.test/hook')).toThrow();
+  });
+
+  it('allows an HTTPS app return URL but blocks local and private destinations', () => {
+    expect(validateReturnUrl('https://quran.cgs.my.id/payment-return?order=123')).toBe('https://quran.cgs.my.id/payment-return?order=123');
+    expect(() => validateReturnUrl('http://quran.cgs.my.id/return')).toThrow();
+    expect(() => validateReturnUrl('https://localhost./return')).toThrow();
+    expect(() => validateReturnUrl('https://192.168.1.5/return')).toThrow();
+    expect(() => validateReturnUrl('https://user:password@example.com/return')).toThrow();
   });
 });

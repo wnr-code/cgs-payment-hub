@@ -75,7 +75,8 @@ export interface TrakteerPaymentInstructions {
   requested_amount: number;
   amount: number;
   total_price: number | null;
-  checkout_url: string;
+  /** Only a non-Trakteer hosted gateway URL may be shown as an external option. */
+  checkout_url: string | null;
   qr_string: string | null;
 }
 
@@ -212,7 +213,9 @@ export async function createTrakteerSession(input: CreateTrakteerSessionInput): 
       config,
       { fetch: guardedFetch },
     );
-    const checkoutUrl = validateTrakteerCheckoutUrl(url);
+    // Validate upstream origin before accepting the SDK's inline QR payload.
+    // The hosted checkout URL is deliberately never returned to the browser.
+    validateTrakteerCheckoutUrl(url);
     let totalPrice: number | null = null;
     try {
       const total = await TrakteerPayment.getTotalAmount(
@@ -238,7 +241,7 @@ export async function createTrakteerSession(input: CreateTrakteerSessionInput): 
       requested_amount: input.requestedAmount,
       amount: input.plan.amount,
       total_price: totalPrice,
-      checkout_url: checkoutUrl,
+      checkout_url: null,
       qr_string: typeof qrString === 'string' && qrString.length <= 2000 && /^[\x20-\x7E]+$/.test(qrString) ? qrString : null,
     };
   } catch (error) {

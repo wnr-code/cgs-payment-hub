@@ -9,6 +9,7 @@ export default defineConfig({
     allowedHosts: ['.e2b.app'],
   },
   build: {
+    manifest: 'asset-manifest.json',
     rollupOptions: {
       input: {
         index: resolve(import.meta.dirname, 'index.html'),

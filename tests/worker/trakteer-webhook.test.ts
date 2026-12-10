@@ -1,120 +1,424 @@
 import { describe, expect, it } from 'vitest';
 import type { Env } from '../../src/worker/types';
 import { encryptSecret, hmacHex } from '../../src/worker/crypto';
-import { decryptTrakteerConnectorSecrets, encryptTrakteerConnectorSecrets, type TrakteerConnectorSecrets } from '../../src/worker/trakteer-secrets';
-import { handleTrakteerWebhook, verifyTrakteerWebhookAuthentication, verifyTrakteerWebhookSignature } from '../../src/worker/webhooks';
+import {
+  decryptTrakteerConnectorSecrets,
+  encryptTrakteerConnectorSecrets,
+  type TrakteerConnectorSecrets,
+} from '../../src/worker/trakteer-secrets';
+import {
+  handleTrakteerWebhook,
+  parseTrakteerProviderEvent,
+  verifyTrakteerWebhookAuthentication,
+  verifyTrakteerWebhookSignature,
+} from '../../src/worker/webhooks';
 
 const encryptionKey = btoa(String.fromCharCode(...new Uint8Array(32).fill(7)));
+const nativeToken = 'native-token-test-value-that-is-long-enough';
+const referenceCode = 'QRN-ABC123DEFG';
 
-function databaseFor(ciphertext: string) {
-  const queries: string[] = [];
-  const database = {
-    prepare(query: string) {
-      queries.push(query);
-      return {
-        async first() {
-          return { id: 'prov_trakteer_primary', secret_ciphertext: ciphertext, is_active: 1 };
-        },
-      };
-    },
-  } as unknown as D1Database;
-  return { database, queries };
+interface FakePayment {
+  id: string;
+  provider_account_id: string;
+  order_id: string;
+  app_id: string;
+  reference_code: string;
+  amount: number;
+  requested_amount: number;
+  currency: string;
+  status: string;
+  checkout_token_hash: string;
+  expires_at: string;
+  created_at: string;
+  updated_at: string;
+  paid_at: string | null;
+  provider_reference: string | null;
+  instructions_json: string | null;
+  order_description: string | null;
+  external_reference: string | null;
+  app_name: string;
+  app_webhook_url: string | null;
+  app_webhook_secret_ciphertext: string;
+  paid_event_id: string | null;
+  provider_event_id: string | null;
 }
 
-function nativeTestRequest(token: string) {
+function makePayment(overrides: Partial<FakePayment> = {}): FakePayment {
+  return {
+    id: 'pay_test_123',
+    provider_account_id: 'prov_trakteer_primary',
+    order_id: 'ord_test_123',
+    app_id: 'app_test_123',
+    reference_code: referenceCode,
+    amount: 15_000,
+    requested_amount: 15_000,
+    currency: 'IDR',
+    status: 'PENDING',
+    checkout_token_hash: 'hash',
+    expires_at: new Date(Date.now() + 60 * 60 * 1000).toISOString(),
+    created_at: new Date().toISOString(),
+    updated_at: new Date().toISOString(),
+    paid_at: null,
+    provider_reference: null,
+    instructions_json: null,
+    order_description: 'Test payment',
+    external_reference: 'ORDER-TEST-1',
+    app_name: 'Quran Digital',
+    app_webhook_url: 'https://quran.cgs.my.id/api/payment-webhook',
+    app_webhook_secret_ciphertext: 'encrypted-app-secret',
+    paid_event_id: null,
+    provider_event_id: null,
+    ...overrides,
+  };
+}
+
+function nativeTestRequest(token: string, overrides: Record<string, unknown> = {}) {
   return new Request('https://pay.cgs.my.id/api/v1/webhooks/trakteer', {
     method: 'POST',
     headers: { 'content-type': 'application/json', 'X-Webhook-Token': token },
     body: JSON.stringify({
       transaction_id: 'trx-9001',
-      supporter_message: 'Pembayaran [CGSABC123DEFG]',
+      supporter_message: `Pembayaran [${referenceCode}]`,
       price: 15_000,
       currency: 'IDR',
       status: 'SUCCESS',
+      ...overrides,
     }),
   });
 }
 
+function databaseFor(ciphertext: string, payment = makePayment()) {
+  const queries: Array<{ sql: string; bindings: unknown[] }> = [];
+  const events = new Map<string, Record<string, unknown>>();
+  const deliveries: Array<Record<string, unknown>> = [];
+  const auditActions: string[] = [];
+  const state = { payment, orderStatus: 'PENDING', events, deliveries, auditActions };
+
+  const database = {
+    prepare(sql: string) {
+      let bindings: unknown[] = [];
+      const statement = {
+        bind(...values: unknown[]) {
+          bindings = values;
+          return statement;
+        },
+        async first<T>() {
+          queries.push({ sql, bindings });
+          if (sql.includes('FROM provider_accounts')) {
+            return { id: 'prov_trakteer_primary', secret_ciphertext: ciphertext, is_active: 1 } as T;
+          }
+          if (sql.includes('FROM payment_events')) {
+            const event = events.get(`${String(bindings[0])}:${String(bindings[1])}`);
+            return (event ?? null) as T | null;
+          }
+          if (sql.includes('SELECT status, paid_event_id FROM payments')) {
+            return { status: state.payment.status, paid_event_id: state.payment.paid_event_id } as T;
+          }
+          if (sql.includes('FROM payments p')) {
+            const matchesProvider = bindings[0] === state.payment.provider_account_id;
+            const hasPaymentId = sql.includes('p.id = ? AND p.reference_code = ?');
+            const matchesPaymentId = !hasPaymentId || bindings[1] === state.payment.id;
+            const referenceBinding = hasPaymentId ? bindings[2] : bindings[1];
+            const matchesReference = referenceBinding === state.payment.reference_code;
+            return (matchesProvider && matchesPaymentId && matchesReference ? state.payment : null) as T | null;
+          }
+          return null;
+        },
+        async all<T>() {
+          queries.push({ sql, bindings });
+          return { results: [] as T[], success: true };
+        },
+        async run() {
+          queries.push({ sql, bindings });
+          if (sql.includes('INSERT INTO payment_events')) {
+            const providerId = String(bindings[1]);
+            const providerEventId = String(bindings[2]);
+            const eventKey = `${providerId}:${providerEventId}`;
+            if (!events.has(eventKey)) {
+              const disposition = sql.includes("'ACCEPTED'") ? 'ACCEPTED' : String(bindings[11]);
+              events.set(eventKey, {
+                id: bindings[0],
+                provider_account_id: providerId,
+                provider_event_id: providerEventId,
+                body_hash: bindings[5],
+                payment_id: bindings[4],
+                disposition,
+                signature_verified: bindings[6],
+                auth_method: bindings[7],
+                auth_verified: 1,
+                amount: bindings[8],
+                currency: bindings[9],
+                provider_reference: bindings[10],
+              });
+            }
+          } else if (sql.includes('UPDATE payments')) {
+            const eventRowId = String(bindings[3]);
+            const event = [...events.values()].find((candidate) => candidate.id === eventRowId);
+            if (event && state.payment.status === 'PENDING' &&
+                bindings[6] === state.payment.id && bindings[7] === state.payment.amount &&
+                bindings[8] === state.payment.currency) {
+              state.payment.status = 'PAID';
+              state.payment.provider_reference = String(bindings[1]);
+              state.payment.provider_event_id = String(bindings[2]);
+              state.payment.paid_event_id = eventRowId;
+              state.payment.paid_at = String(bindings[4]);
+            }
+          } else if (sql.includes('UPDATE orders')) {
+            if (bindings[2] === state.payment.order_id && state.payment.status === 'PAID') state.orderStatus = 'PAID';
+          } else if (sql.includes('INSERT INTO webhook_deliveries')) {
+            deliveries.push({ id: bindings[0], payment_id: bindings[2], payment_event_id: bindings[3] });
+          } else if (sql.includes('INSERT INTO audit_logs')) {
+            auditActions.push(sql.includes("'payment.paid_verified'") ? 'payment.paid_verified' : String(bindings[3]));
+          }
+          return { success: true, meta: { changes: 1 } };
+        },
+      };
+      return statement;
+    },
+    async batch(statements: Array<{ run: () => Promise<unknown> }>) {
+      for (const statement of statements) await statement.run();
+      return [];
+    },
+  } as unknown as D1Database;
+
+  return { database, queries, state };
+}
+
+function executionContext() {
+  const pending: Promise<unknown>[] = [];
+  const context = {
+    waitUntil(promise: Promise<unknown>) {
+      pending.push(promise);
+    },
+  } as unknown as ExecutionContext;
+  return { context, pending };
+}
+
 describe('Trakteer webhook authentication and settlement policy', () => {
-  it('verifies HMAC with the signing secret and keeps it separate from the native token', async () => {
+  it('verifies optional adapter HMAC separately from the native shared token', async () => {
+    const hmacSecret = 's'.repeat(31);
     const secrets: TrakteerConnectorSecrets = {
-      hmacSecret: 's'.repeat(31),
-      nativeWebhookToken: 'n'.repeat(31),
+      hmacSecret,
+      nativeWebhookToken: nativeToken,
     };
     const rawBody = '{"id":"evt"}';
-    const signature = await hmacHex(secrets.hmacSecret, rawBody, 31);
+    const signature = await hmacHex(hmacSecret, rawBody, 31);
 
-    await expect(hmacHex(secrets.hmacSecret, rawBody)).rejects.toThrow('at least 32 characters');
+    await expect(hmacHex(hmacSecret, rawBody)).rejects.toThrow('at least 32 characters');
     await expect(verifyTrakteerWebhookAuthentication(
       new Headers({ 'X-Trakteer-Signature': `sha256=${signature}` }), rawBody, secrets,
     )).resolves.toBe('hmac-sha256');
     await expect(verifyTrakteerWebhookSignature(
-      new Headers({ 'X-Trakteer-Signature': `sha256=${signature}` }), rawBody, secrets.hmacSecret,
+      new Headers({ 'X-Trakteer-Signature': `sha256=${signature}` }), rawBody, hmacSecret,
     )).resolves.toBeUndefined();
     await expect(verifyTrakteerWebhookAuthentication(
       new Headers({ 'X-Trakteer-Signature': '0'.repeat(64) }), rawBody, secrets,
     )).rejects.toMatchObject({ code: 'invalid_provider_signature' });
     await expect(verifyTrakteerWebhookAuthentication(
-      new Headers({ 'X-Trakteer-Signature': signature, 'X-Webhook-Token': secrets.nativeWebhookToken }), rawBody, secrets,
+      new Headers({ 'X-Trakteer-Signature': signature, 'X-Webhook-Token': nativeToken }), rawBody, secrets,
     )).rejects.toMatchObject({ code: 'provider_auth_required' });
+    await expect(verifyTrakteerWebhookAuthentication(
+      new Headers({ 'X-Trakteer-Signature': `sha256=${signature}` }), rawBody,
+      { hmacSecret: null, nativeWebhookToken: nativeToken },
+    )).rejects.toMatchObject({ code: 'provider_hmac_not_configured' });
   });
 
-  it('prefers the Worker TRAKTEER_WEBHOOK_TOKEN for native ingress and does not need a D1 lookup', async () => {
-    const token = 'n'.repeat(31);
-    const database = {
-      prepare() {
-        throw new Error('Worker-secret ingress should not read D1.');
-      },
-    } as unknown as D1Database;
-    const env = { 'bin-pay': database, TRAKTEER_WEBHOOK_TOKEN: token } as unknown as Env;
+  it('normalizes the native transaction ID, amount, and reference from Trakteer payload fields', () => {
+    expect(parseTrakteerProviderEvent({
+      transaction_id: 9001,
+      supporter_message: `Donasi [${referenceCode}]`,
+      price: '15000',
+      currency: 'idr',
+      status: 'success',
+    }, 'shared-token')).toMatchObject({
+      providerEventId: '9001',
+      eventType: 'trakteer.transaction',
+      referenceCode,
+      amount: 15_000,
+      currency: 'IDR',
+      authMethod: 'shared-token',
+      signatureVerified: false,
+    });
+    expect(parseTrakteerProviderEvent({
+      transaction_id: 'trx-without-status',
+      support_message: `[${referenceCode}]`,
+      amount: 15_000,
+      currency: 'IDR',
+    }, 'shared-token')).toMatchObject({ providerEventId: 'trx-without-status', referenceCode, amount: 15_000 });
+    expect(() => parseTrakteerProviderEvent({
+      transaction_id: 'trx-without-reference',
+      payment_id: 'pay_test_123',
+      amount: 15_000,
+      currency: 'IDR',
+    }, 'shared-token')).toThrow(/transaction harus memuat kode referensi/);
+    expect(() => parseTrakteerProviderEvent({
+      transaction_id: 'trx-invalid-status',
+      support_message: `[${referenceCode}]`,
+      amount: 15_000,
+      currency: 'IDR',
+      status: { result: 'SUCCESS' },
+    }, 'shared-token')).toThrow(/Event belum menunjukkan pembayaran yang berhasil/);
+    expect(() => parseTrakteerProviderEvent({
+      transaction_id: 'trx-pending-status',
+      support_message: `[${referenceCode}]`,
+      amount: 15_000,
+      currency: 'IDR',
+      status: 'PENDING',
+    }, 'shared-token')).toThrow(/Event belum menunjukkan pembayaran yang berhasil/);
+  });
+
+  it('settles a token-authenticated native event once and queues the per-app relay', async () => {
+    const { database, state } = databaseFor('unused');
+    const env = { 'bin-pay': database, TRAKTEER_WEBHOOK_TOKEN: nativeToken } as unknown as Env;
+    const { context, pending } = executionContext();
 
     const response = await handleTrakteerWebhook(
-      nativeTestRequest(token), env, {} as ExecutionContext, 'req_worker_secret',
+      nativeTestRequest(nativeToken), env, context, 'req_native_paid',
     );
+    await Promise.all(pending);
 
-    expect(response.status).toBe(202);
-    await expect(handleTrakteerWebhook(
-      nativeTestRequest('wrong-token'), env, {} as ExecutionContext, 'req_bad_worker_secret',
-    )).rejects.toMatchObject({ code: 'invalid_provider_token' });
+    expect(response.status).toBe(200);
+    expect(await response.json()).toMatchObject({
+      received: true,
+      verified: true,
+      auth_method: 'shared-token',
+      transaction_id: 'trx-9001',
+      payment_id: 'pay_test_123',
+      order_id: 'ord_test_123',
+      status: 'PAID',
+      webhook_queued: true,
+    });
+    expect(state.payment.status).toBe('PAID');
+    expect(state.orderStatus).toBe('PAID');
+    expect([...state.events.values()]).toEqual([
+      expect.objectContaining({
+        payment_id: 'pay_test_123',
+        disposition: 'ACCEPTED',
+        auth_method: 'shared-token',
+        auth_verified: 1,
+        signature_verified: 0,
+        amount: 15_000,
+        currency: 'IDR',
+      }),
+    ]);
+    expect(state.deliveries).toHaveLength(1);
+    expect(state.auditActions).toContain('payment.paid_verified');
   });
 
-  it('accepts only the configured native token for acknowledgment, without settling or writing events', async () => {
-    const secrets: TrakteerConnectorSecrets = {
-      hmacSecret: 'h'.repeat(31),
-      nativeWebhookToken: 'n'.repeat(31),
-    };
+  it('uses the encrypted D1 fallback token when the Worker secret is absent', async () => {
+    const secrets: TrakteerConnectorSecrets = { hmacSecret: null, nativeWebhookToken: nativeToken };
     const ciphertext = await encryptTrakteerConnectorSecrets(secrets, encryptionKey);
-    const { database, queries } = databaseFor(ciphertext);
-
-    await expect(handleTrakteerWebhook(
-      nativeTestRequest('wrong-token'),
-      { 'bin-pay': database, CREDENTIALS_ENCRYPTION_KEY: encryptionKey } as unknown as Env,
-      {} as ExecutionContext,
-      'req_wrong_token',
-    )).rejects.toMatchObject({ code: 'invalid_provider_token' });
+    const { database, state } = databaseFor(ciphertext, makePayment({ app_webhook_url: null }));
+    const env = { 'bin-pay': database, CREDENTIALS_ENCRYPTION_KEY: encryptionKey } as unknown as Env;
 
     const response = await handleTrakteerWebhook(
-      nativeTestRequest(secrets.nativeWebhookToken),
-      { 'bin-pay': database, CREDENTIALS_ENCRYPTION_KEY: encryptionKey } as unknown as Env,
-      {} as ExecutionContext,
-      'req_valid_token',
+      nativeTestRequest(nativeToken), env, executionContext().context, 'req_d1_fallback',
     );
 
-    expect(response.status).toBe(202);
-    expect(await response.json()).toEqual({
+    expect(response.status).toBe(200);
+    expect(await response.json()).toMatchObject({ status: 'PAID', auth_method: 'shared-token' });
+    expect(state.payment.status).toBe('PAID');
+  });
+
+  it('acknowledges mismatched amounts with HTTP 200 but never settles them', async () => {
+    const { database, state } = databaseFor('unused');
+    const env = { 'bin-pay': database, TRAKTEER_WEBHOOK_TOKEN: nativeToken } as unknown as Env;
+
+    const response = await handleTrakteerWebhook(
+      nativeTestRequest(nativeToken, { price: 14_999 }), env, executionContext().context, 'req_amount_mismatch',
+    );
+
+    expect(response.status).toBe(200);
+    expect(await response.json()).toMatchObject({
       received: true,
       accepted: false,
-      verified: false,
-      disposition: 'SIGNATURE_REQUIRED',
+      disposition: 'AMOUNT_MISMATCH',
+      payment_id: 'pay_test_123',
     });
-    expect(queries).toHaveLength(2);
-    expect(queries.every((query) => query.includes('FROM provider_accounts'))).toBe(true);
+    expect(state.payment.status).toBe('PENDING');
+    expect([...state.events.values()]).toEqual([
+      expect.objectContaining({ disposition: 'AMOUNT_MISMATCH', auth_method: 'shared-token', auth_verified: 1 }),
+    ]);
   });
 
-  it('reads legacy encrypted secrets as both credentials until they are explicitly separated', async () => {
+  it('does not settle a matching reference from a different provider account', async () => {
+    const { database, state } = databaseFor('unused', makePayment({ provider_account_id: 'prov_other' }));
+    const env = { 'bin-pay': database, TRAKTEER_WEBHOOK_TOKEN: nativeToken } as unknown as Env;
+
+    const response = await handleTrakteerWebhook(
+      nativeTestRequest(nativeToken), env, executionContext().context, 'req_wrong_provider_account',
+    );
+
+    expect(response.status).toBe(200);
+    expect(await response.json()).toMatchObject({ accepted: false, disposition: 'PAYMENT_NOT_FOUND' });
+    expect(state.payment.status).toBe('PENDING');
+  });
+
+  it('rejects non-success status, currency mismatches, and expired pending payments', async () => {
+    const statusDb = databaseFor('unused');
+    const statusEnv = { 'bin-pay': statusDb.database, TRAKTEER_WEBHOOK_TOKEN: nativeToken } as unknown as Env;
+    const statusResponse = await handleTrakteerWebhook(
+      nativeTestRequest(nativeToken, { status: 'PENDING' }), statusEnv,
+      executionContext().context, 'req_pending_status',
+    );
+    expect(statusResponse.status).toBe(200);
+    expect(await statusResponse.json()).toMatchObject({ accepted: false, disposition: 'EVENT_IGNORED' });
+    expect(statusDb.state.payment.status).toBe('PENDING');
+    expect(statusDb.state.events.size).toBe(0);
+
+    const currencyDb = databaseFor('unused');
+    const currencyEnv = { 'bin-pay': currencyDb.database, TRAKTEER_WEBHOOK_TOKEN: nativeToken } as unknown as Env;
+    const currencyResponse = await handleTrakteerWebhook(
+      nativeTestRequest(nativeToken, { currency: 'USD' }), currencyEnv,
+      executionContext().context, 'req_currency_mismatch',
+    );
+    expect(currencyResponse.status).toBe(200);
+    expect(await currencyResponse.json()).toMatchObject({ accepted: false, disposition: 'CURRENCY_MISMATCH' });
+    expect(currencyDb.state.payment.status).toBe('PENDING');
+
+    const expiredDb = databaseFor('unused', makePayment({
+      expires_at: new Date(Date.now() - 1000).toISOString(),
+    }));
+    const expiredEnv = { 'bin-pay': expiredDb.database, TRAKTEER_WEBHOOK_TOKEN: nativeToken } as unknown as Env;
+    const expiredResponse = await handleTrakteerWebhook(
+      nativeTestRequest(nativeToken), expiredEnv, executionContext().context, 'req_expired_payment',
+    );
+    expect(expiredResponse.status).toBe(200);
+    expect(await expiredResponse.json()).toMatchObject({ accepted: false, disposition: 'PAYMENT_NOT_PENDING' });
+    expect(expiredDb.state.payment.status).toBe('PENDING');
+  });
+
+  it('is idempotent for exact retries and rejects transaction IDs reused with changed bodies', async () => {
+    const { database, state } = databaseFor('unused', makePayment({ app_webhook_url: null }));
+    const env = { 'bin-pay': database, TRAKTEER_WEBHOOK_TOKEN: nativeToken } as unknown as Env;
+    const first = await handleTrakteerWebhook(
+      nativeTestRequest(nativeToken), env, executionContext().context, 'req_first_delivery',
+    );
+    const duplicate = await handleTrakteerWebhook(
+      nativeTestRequest(nativeToken), env, executionContext().context, 'req_duplicate_delivery',
+    );
+    const changed = await handleTrakteerWebhook(
+      nativeTestRequest(nativeToken, { price: 16_000 }), env, executionContext().context, 'req_changed_delivery',
+    );
+
+    expect(first.status).toBe(200);
+    expect((await duplicate.json())).toMatchObject({ received: true, duplicate: true, payment_id: 'pay_test_123' });
+    expect(changed.status).toBe(200);
+    expect(await changed.json()).toMatchObject({ accepted: false, disposition: 'IDEMPOTENCY_CONFLICT' });
+    expect(state.payment.status).toBe('PAID');
+    expect(state.events.size).toBe(1);
+  });
+
+  it('rejects an incorrect Worker token and keeps legacy encrypted connector secrets readable', async () => {
+    const { database } = databaseFor('unused');
+    const env = { 'bin-pay': database, TRAKTEER_WEBHOOK_TOKEN: nativeToken } as unknown as Env;
+
+    await expect(handleTrakteerWebhook(
+      nativeTestRequest('wrong-token'), env, executionContext().context, 'req_bad_worker_token',
+    )).rejects.toMatchObject({ code: 'invalid_provider_token' });
+
     const legacySecret = 'legacy-shared-secret'.repeat(2);
     const ciphertext = await encryptSecret(legacySecret, encryptionKey);
-
     await expect(decryptTrakteerConnectorSecrets(ciphertext, encryptionKey)).resolves.toEqual({
       hmacSecret: legacySecret,
       nativeWebhookToken: legacySecret,
