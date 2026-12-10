@@ -19,6 +19,33 @@ function decodePathSegment(value: string): string {
   try { return decodeURIComponent(value); } catch { throw new HttpError(400, 'invalid_path', 'Path tidak valid.'); }
 }
 
+const REQUEST_MAINTENANCE_COOLDOWN_MS = 60_000;
+let lastRequestMaintenanceAt = 0;
+
+function isEligibleForRequestMaintenance(request: Request, response: Response): boolean {
+  if (!response.ok) return false;
+  if (['authorization', 'x-admin-key', 'x-webhook-token', 'x-trakteer-signature'].some((name) => request.headers.has(name))) {
+    return true;
+  }
+  const path = new URL(request.url).pathname;
+  return path.startsWith('/checkout/') || path.startsWith('/api/v1/checkout/');
+}
+
+function scheduleRequestMaintenance(env: Env, executionContext: ExecutionContext): void {
+  const now = Date.now();
+  if (now - lastRequestMaintenanceAt < REQUEST_MAINTENANCE_COOLDOWN_MS) return;
+  lastRequestMaintenanceAt = now;
+  executionContext.waitUntil((async () => {
+    try {
+      await expirePendingPayments(env);
+      await processPendingDeliveries(env, 20);
+    } catch {
+      lastRequestMaintenanceAt = 0;
+      console.error('CGS Payment Hub request-driven maintenance failed');
+    }
+  })());
+}
+
 async function route(request: Request, env: Env, executionContext: ExecutionContext, reqId: string): Promise<Response> {
   const url = new URL(request.url);
   const path = url.pathname.replace(/\/$/, '') || '/';
@@ -115,7 +142,9 @@ const worker = {
   async fetch(request: Request, env: Env, executionContext: ExecutionContext): Promise<Response> {
     const reqId = getRequestId(request);
     try {
-      return await route(request, env, executionContext, reqId);
+      const response = await route(request, env, executionContext, reqId);
+      if (isEligibleForRequestMaintenance(request, response)) scheduleRequestMaintenance(env, executionContext);
+      return response;
     } catch (error) {
       if (!(error instanceof HttpError)) {
         console.error('CGS Payment Hub request failed', reqId);
