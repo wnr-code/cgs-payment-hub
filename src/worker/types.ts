@@ -57,6 +57,8 @@ export interface WebhookEventPayload {
     reference_code?: string;
     external_reference?: string;
     provider?: string;
+    payment_method?: string;
+    gateway?: string;
     provider_reference: string;
     amount: number;
     requested_amount?: number;

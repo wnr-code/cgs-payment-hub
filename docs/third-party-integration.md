@@ -253,6 +253,8 @@ Contoh payload:
     "currency": "IDR",
     "status": "PAID",
     "provider": "trakteer",
+    "payment_method": "qris",
+    "gateway": "midtrans",
     "provider_reference": "trx_example",
     "paid_at": "2026-12-10T07:00:00.000Z"
   }

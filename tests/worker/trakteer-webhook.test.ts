@@ -182,7 +182,9 @@ function databaseFor(ciphertext: string, payment = makePayment()) {
           } else if (sql.includes('UPDATE orders')) {
             if (bindings[2] === state.payment.order_id && state.payment.status === 'PAID') state.orderStatus = 'PAID';
           } else if (sql.includes('INSERT INTO webhook_deliveries')) {
-            deliveries.push({ id: bindings[0], payment_id: bindings[2], payment_event_id: bindings[3] });
+            deliveries.push({
+              id: bindings[0], payment_id: bindings[2], payment_event_id: bindings[3], payload_json: bindings[5],
+            });
           } else if (sql.includes('INSERT INTO audit_logs')) {
             if (sql.includes("'payment.paid_verified'")) {
               if (state.payment.status === 'PAID' && state.payment.paid_event_id === String(bindings[6])) {
@@ -348,7 +350,12 @@ describe('Trakteer webhook authentication and settlement policy', () => {
   });
 
   it('settles a token-authenticated native event once and queues the per-app relay', async () => {
-    const { database, state } = databaseFor('unused');
+    const payment = makePayment({
+      instructions_json: JSON.stringify({
+        provider: 'trakteer', payment_method: 'qris', gateway: 'midtrans',
+      }),
+    });
+    const { database, state } = databaseFor('unused', payment);
     const env = { 'bin-pay': database, TRAKTEER_WEBHOOK_TOKEN: nativeToken } as unknown as Env;
     const { context, pending } = executionContext();
 
@@ -395,6 +402,11 @@ describe('Trakteer webhook authentication and settlement policy', () => {
       matched_amount_source: 'price',
     });
     expect(state.deliveries).toHaveLength(1);
+    expect(JSON.parse(String(state.deliveries[0]?.payload_json)).data).toMatchObject({
+      provider: 'trakteer',
+      payment_method: 'qris',
+      gateway: 'midtrans',
+    });
     expect(state.auditActions).toContain('payment.paid_verified');
   });
 

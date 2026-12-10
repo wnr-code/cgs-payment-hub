@@ -266,6 +266,23 @@ async function getPaymentByReference(env: Env, providerAccountId: string, event:
   ).bind(...params).first<PaymentRow>();
 }
 
+function paymentChannelDetails(instructionsJson: string | null): { payment_method?: string; gateway?: string } {
+  if (!instructionsJson) return {};
+  try {
+    const instructions = JSON.parse(instructionsJson) as Record<string, unknown>;
+    const paymentMethod = typeof instructions.payment_method === 'string' &&
+      /^[a-z0-9_-]{1,32}$/i.test(instructions.payment_method)
+      ? instructions.payment_method
+      : undefined;
+    const gateway = instructions.gateway === 'xendit' || instructions.gateway === 'midtrans'
+      ? instructions.gateway
+      : undefined;
+    return { payment_method: paymentMethod, gateway };
+  } catch {
+    return {};
+  }
+}
+
 async function recordRejectedEvent(
   env: Env,
   providerAccountId: string,
@@ -426,6 +443,7 @@ export async function handleTrakteerWebhook(
   const now = new Date().toISOString();
   const eventRowId = randomId('pevt');
   const deliveryId = randomId('whd');
+  const paymentChannel = paymentChannelDetails(payment.instructions_json);
   const webhookPayload: WebhookEventPayload = {
     id: `cgs_${eventRowId}`,
     event: 'payment.paid',
@@ -439,6 +457,7 @@ export async function handleTrakteerWebhook(
       currency: payment.currency,
       status: 'PAID',
       provider: 'trakteer',
+      ...paymentChannel,
       provider_reference: event.providerReference,
       paid_at: event.paidAt,
     },

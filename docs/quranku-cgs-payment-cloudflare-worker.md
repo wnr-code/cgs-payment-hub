@@ -26,7 +26,7 @@ Render pilihan dari `data[]` pada daftar metode dan simpan `id` yang dipilih di 
 
 Callback adalah notifikasi utama. Redirect kembali ke QuranKu, parameter browser, atau tertutupnya halaman checkout **bukan** bukti pembayaran. Checkout CGS berada di origin lain dan dilindungi kebijakan anti-iframe; arahkan pengguna ke halaman checkout CGS, jangan mencoba menanamkannya dalam `iframe`.
 
-CGS Pay adalah lapisan gateway/orkestrasi, bukan provider penyelesaian pembayaran yang independen. Pada source CGS yang diaudit, provider yang diimplementasikan adalah Trakteer; verifikasi konfigurasi connector di lingkungan produksi sebelum cutover. Migrasi QuranKu mengubah jalur integrasi dari panggilan Trakteer langsung menjadi API CGS dan checkout CGS, tetapi **tidak otomatis mengganti provider di belakangnya**. Karena itu, jangan menganggap rekening/kreator, settlement, biaya, atau persyaratan provider ikut berubah. Minimum nominal, harga unit, metode, dan biaya mengikuti konfigurasi provider CGS—jangan menganggapnya sama dengan secret atau `INFAQ_UNIT_PRICE` Trakteer yang tersimpan di Worker QuranKu. Token `X-Webhook-Token` untuk Trakteer → CGS berbeda dari `CGS_WH_SECRET` untuk CGS → QuranKu.
+CGS Pay adalah lapisan orkestrasi pembayaran, bukan provider settlement yang independen. Pada metode CGS saat ini, `provider: "trakteer"` mengidentifikasi adapter/orchestrator; field `gateway` pada daftar metode mengidentifikasi Xendit atau Midtrans yang menangani metode terpilih. URL checkout upstream juga dapat berasal dari host partner. Jangan menebak host checkout dari field `provider`: CGS memvalidasi URL dengan allowlist host HTTPS yang exact, tidak membuka URL partner di browser, dan checkout saat ini hanya menampilkan QR inline. Verifikasi konfigurasi connector di lingkungan produksi sebelum cutover. Migrasi QuranKu mengubah jalur integrasi menjadi API dan checkout CGS, tetapi **tidak otomatis mengganti akun kreator, settlement, biaya, atau persyaratan provider**. Minimum nominal, harga unit, metode, dan biaya mengikuti konfigurasi CGS—jangan menganggapnya sama dengan secret atau `INFAQ_UNIT_PRICE` Trakteer di Worker QuranKu. Token `X-Webhook-Token` untuk Trakteer → CGS berbeda dari `CGS_WH_SECRET` untuk CGS → QuranKu.
 
 ## 2. Kondisi QuranKu yang perlu dipertahankan
 
@@ -661,6 +661,8 @@ Contoh payload `payment.paid`:
     "currency": "IDR",
     "status": "PAID",
     "provider": "trakteer",
+    "payment_method": "qris",
+    "gateway": "midtrans",
     "provider_reference": "trx_example",
     "paid_at": "2026-12-09T12:00:00.000Z"
   }
