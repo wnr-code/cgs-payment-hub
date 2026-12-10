@@ -1,47 +1,37 @@
 import { describe, expect, it } from 'vitest';
 import type { Env } from '../../src/worker/types';
-import { encryptSecret, hmacHex } from '../../src/worker/crypto';
-import { handleTrakteerWebhook, verifyTrakteerWebhookAuthentication } from '../../src/worker/webhooks';
-
-const encryptionKey = btoa(String.fromCharCode(...new Uint8Array(32).fill(7)));
+import { hmacHex } from '../../src/worker/crypto';
+import { handleTrakteerWebhook, verifyTrakteerWebhookSignature } from '../../src/worker/webhooks';
 
 describe('Trakteer webhook authentication and settlement policy', () => {
-  it('authenticates shared tokens only as receipt credentials and normalized raw-body HMAC as signatures', async () => {
+  it('requires a valid raw-body HMAC signature for normalized settlement events', async () => {
     const secret = 's'.repeat(32);
     const rawBody = '{"id":"evt"}';
-    await expect(verifyTrakteerWebhookAuthentication(
-      new Headers({ 'X-Webhook-Token': secret }), rawBody, secret,
-    )).resolves.toBe('shared-token');
-
     const signature = await hmacHex(secret, rawBody);
-    await expect(verifyTrakteerWebhookAuthentication(
+
+    await expect(verifyTrakteerWebhookSignature(
       new Headers({ 'X-Trakteer-Signature': `sha256=${signature}` }), rawBody, secret,
-    )).resolves.toBe('hmac-sha256');
-    await expect(verifyTrakteerWebhookAuthentication(
+    )).resolves.toBeUndefined();
+    await expect(verifyTrakteerWebhookSignature(
+      new Headers({ 'X-Trakteer-Signature': '0'.repeat(64) }), rawBody, secret,
+    )).rejects.toMatchObject({ code: 'invalid_provider_signature' });
+    await expect(verifyTrakteerWebhookSignature(
+      new Headers({ 'X-Webhook-Token': secret }), rawBody, secret,
+    )).rejects.toMatchObject({ code: 'provider_signature_required' });
+    await expect(verifyTrakteerWebhookSignature(
       new Headers({ 'X-Webhook-Token': secret, 'X-Trakteer-Signature': signature }), rawBody, secret,
-    )).rejects.toMatchObject({ code: 'provider_auth_required' });
-    await expect(verifyTrakteerWebhookAuthentication(
-      new Headers({ 'X-Webhook-Token': 'wrong' }), rawBody, secret,
-    )).rejects.toMatchObject({ code: 'invalid_provider_token' });
+    )).rejects.toMatchObject({ code: 'provider_signature_required' });
   });
 
-  it('acknowledges native shared-token events without reading a payment or marking it PAID', async () => {
-    const secret = 't'.repeat(32);
-    const secretCiphertext = await encryptSecret(secret, encryptionKey);
-    const queries: string[] = [];
+  it('acknowledges native shared-token tests with 202 regardless of token value and never reads D1', async () => {
     const database = {
-      prepare(query: string) {
-        queries.push(query);
-        return {
-          async first() {
-            return { id: 'prov_trakteer_primary', secret_ciphertext: secretCiphertext, is_active: 1 };
-          },
-        };
+      prepare() {
+        throw new Error('Native shared-token acknowledgment must not access D1.');
       },
     } as unknown as D1Database;
     const request = new Request('https://pay.cgs.my.id/api/v1/webhooks/trakteer', {
       method: 'POST',
-      headers: { 'content-type': 'application/json', 'X-Webhook-Token': secret },
+      headers: { 'content-type': 'application/json', 'X-Webhook-Token': 'the-native-token' },
       body: JSON.stringify({
         transaction_id: 'trx-9001',
         supporter_message: 'Pembayaran [CGSABC123DEFG]',
@@ -53,7 +43,7 @@ describe('Trakteer webhook authentication and settlement policy', () => {
 
     const response = await handleTrakteerWebhook(
       request,
-      { 'bin-pay': database, CREDENTIALS_ENCRYPTION_KEY: encryptionKey } as unknown as Env,
+      { 'bin-pay': database } as unknown as Env,
       {} as ExecutionContext,
       'req_test',
     );
@@ -65,7 +55,5 @@ describe('Trakteer webhook authentication and settlement policy', () => {
       verified: false,
       disposition: 'SIGNATURE_REQUIRED',
     });
-    expect(queries).toHaveLength(1);
-    expect(queries[0]).toContain('FROM provider_accounts');
   });
 });

@@ -268,7 +268,7 @@ export async function getAdminSettings(request: Request, env: Env): Promise<Resp
     admin_key_configured: Boolean(env.ADMIN_API_KEY && env.ADMIN_API_KEY.length >= 32),
     trakteer_configured: Boolean(provider?.is_active),
     trakteer_checkout_ready: Boolean(provider?.is_active && provider.creator_user_id),
-    webhook_policy: 'Only an accepted normalized raw-body HMAC event with exact reference, amount, and currency can mark PAID; shared tokens only acknowledge receipt.',
+    webhook_policy: 'Only an accepted normalized raw-body HMAC event with exact reference, amount, and currency can mark PAID; native shared-token requests receive acknowledgment only.',
     updated_at: provider?.updated_at ?? null,
   });
 }

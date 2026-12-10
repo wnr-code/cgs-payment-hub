@@ -367,7 +367,7 @@ function App() {
           <button className="button button--secondary button--full" onClick={() => openModule('connector')}>Konfigurasi connector <ArrowUpRight size={14} /></button>
         </section>
       </div>
-      <div className="policy-note"><ShieldCheck size={17} /><span><strong>Aturan status:</strong> `PAID` hanya ditetapkan setelah event webhook memiliki signature HMAC valid, referensi cocok, serta nominal dan currency sama persis. Shared token hanya mengautentikasi penerimaan, bukan pelunasan.</span></div>
+      <div className="policy-note"><ShieldCheck size={17} /><span><strong>Aturan status:</strong> `PAID` hanya ditetapkan setelah event webhook memiliki signature HMAC valid, referensi cocok, serta nominal dan currency sama persis. Header native <code>X-Webhook-Token</code> hanya mendapat acknowledgment, bukan pelunasan.</span></div>
     </>;
   };
 
@@ -388,7 +388,7 @@ function App() {
       <span className="eyebrow">INGRESS CONTRACT</span><h3>Verifikasi pembayaran</h3>
       <p>Webhook native Trakteer dengan shared token hanya mendapat acknowledgment dan tidak dapat mengubah status pembayaran. Transisi PAID mensyaratkan event ternormalisasi dengan HMAC valid, referensi unik, nominal, dan currency yang cocok persis.</p>
       <div className="endpoint-card"><span>POST</span><code>https://pay.cgs.my.id/api/v1/webhooks/trakteer</code><button aria-label="Salin endpoint" onClick={() => void copy('endpoint', 'https://pay.cgs.my.id/api/v1/webhooks/trakteer')}>{copied === 'endpoint' ? <CheckCircle2 size={15} /> : <Copy size={15} />}</button></div>
-      <ul className="check-list"><li><CheckCircle2 size={15} /> Native <code>X-Webhook-Token</code> hanya mengautentikasi penerimaan; responsnya <code>202 SIGNATURE_REQUIRED</code> dan payment tetap pending.</li><li><CheckCircle2 size={15} /> Settlement hanya menerima HMAC-SHA256 atas raw JSON yang persis sama di header <code>X-Trakteer-Signature</code>.</li><li><CheckCircle2 size={15} /> Trusted adapter wajib memvalidasi transaksi Trakteer, lalu meneruskan event ternormalisasi dengan referensi CGS dan jumlah/currency yang cocok persis.</li><li><AlertTriangle size={15} /> Paket komunitas hanya membuat checkout; endpoint Trakteer tidak resmi dapat berubah. Event yang format atau arti nominalnya berbeda ditolak, bukan ditandai PAID.</li></ul>
+      <ul className="check-list"><li><CheckCircle2 size={15} /> Native <code>X-Webhook-Token</code> mendapat <code>202 SIGNATURE_REQUIRED</code>; nilainya tidak dipakai untuk settlement dan payment tetap pending.</li><li><CheckCircle2 size={15} /> Settlement hanya menerima HMAC-SHA256 atas raw JSON yang persis sama di header <code>X-Trakteer-Signature</code>.</li><li><CheckCircle2 size={15} /> Trusted adapter wajib memvalidasi transaksi Trakteer, lalu meneruskan event ternormalisasi dengan referensi CGS dan jumlah/currency yang cocok persis.</li><li><AlertTriangle size={15} /> Paket komunitas hanya membuat checkout; endpoint Trakteer tidak resmi dapat berubah. Event yang format atau arti nominalnya berbeda ditolak, bukan ditandai PAID.</li></ul>
     </section>
   </div>;
 
