@@ -6,6 +6,7 @@ export interface Env {
   ADMIN_API_KEY?: string;
   CHECKOUT_TOKEN_SECRET?: string;
   CREDENTIALS_ENCRYPTION_KEY?: string;
+  TRAKTEER_WEBHOOK_TOKEN?: string;
 }
 
 export interface AppAuth {

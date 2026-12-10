@@ -84,6 +84,39 @@ export async function listApplications(request: Request, env: Env): Promise<Resp
   return jsonResponse({ applications: rows.results ?? [] });
 }
 
+export async function listAdminPayments(request: Request, env: Env): Promise<Response> {
+  await admin(request, env);
+  const params = new URL(request.url).searchParams;
+  const status = params.get('status')?.trim().toUpperCase();
+  const allowedStatuses = ['PENDING', 'PAID', 'EXPIRED', 'CANCELLED', 'FAILED'];
+  if (status && !allowedStatuses.includes(status)) {
+    throw new HttpError(400, 'invalid_payment_status', 'Filter status payment tidak valid.');
+  }
+  const appId = params.get('app_id')?.trim();
+  const filters: string[] = [];
+  const bindings: string[] = [];
+  if (status) {
+    filters.push('p.status = ?');
+    bindings.push(status);
+  }
+  if (appId) {
+    filters.push('p.app_id = ?');
+    bindings.push(appId);
+  }
+  const where = filters.length ? `WHERE ${filters.join(' AND ')}` : '';
+  const rows = await env['bin-pay'].prepare(
+    `SELECT p.id, p.app_id, a.name AS app_name, a.slug AS app_slug,
+            o.external_reference, p.reference_code, p.amount, p.currency, p.status,
+            p.provider_reference, p.expires_at, p.created_at, p.updated_at, p.paid_at
+     FROM payments p
+     JOIN applications a ON a.id = p.app_id
+     JOIN orders o ON o.id = p.order_id
+     ${where}
+     ORDER BY p.created_at DESC LIMIT ?`,
+  ).bind(...bindings, queryLimit(request, 100)).all<Record<string, unknown>>();
+  return jsonResponse({ payments: rows.results ?? [] });
+}
+
 export async function createApplication(request: Request, env: Env, requestId: string): Promise<Response> {
   const actor = await admin(request, env);
   if (!env.CREDENTIALS_ENCRYPTION_KEY) throw new HttpError(503, 'encryption_not_configured', 'CREDENTIALS_ENCRYPTION_KEY belum dikonfigurasi.');
@@ -170,9 +203,18 @@ export async function getTrakteerConnector(request: Request, env: Env): Promise<
       configured: Boolean(row.is_active),
       checkout_ready: Boolean(row.is_active && row.creator_user_id),
       hmac_secret_configured: Boolean(row.is_active),
-      native_webhook_token_configured: Boolean(row.is_active),
+      native_webhook_token_configured: Boolean(env.TRAKTEER_WEBHOOK_TOKEN || row.is_active),
+      native_token_source: env.TRAKTEER_WEBHOOK_TOKEN ? 'worker_secret' : row.is_active ? 'encrypted_connector' : 'unconfigured',
       endpoint: '/api/v1/webhooks/trakteer',
-    } : { configured: false, checkout_ready: false, hmac_secret_configured: false, native_webhook_token_configured: false, provider: 'trakteer', endpoint: '/api/v1/webhooks/trakteer' },
+    } : {
+      configured: false,
+      checkout_ready: false,
+      hmac_secret_configured: false,
+      native_webhook_token_configured: Boolean(env.TRAKTEER_WEBHOOK_TOKEN),
+      native_token_source: env.TRAKTEER_WEBHOOK_TOKEN ? 'worker_secret' : 'unconfigured',
+      provider: 'trakteer',
+      endpoint: '/api/v1/webhooks/trakteer',
+    },
   });
 }
 
@@ -195,7 +237,7 @@ export async function configureTrakteerConnector(request: Request, env: Env, req
   if (!hmacSecret) {
     throw new HttpError(400, 'weak_provider_secret', 'Webhook HMAC secret wajib diisi saat pertama kali mengonfigurasi connector.');
   }
-  if (hmacSecret.length < 32) throw new HttpError(400, 'weak_provider_secret', 'Webhook HMAC secret harus memiliki minimal 32 karakter.');
+  if (hmacSecret.length < 31) throw new HttpError(400, 'weak_provider_secret', 'Webhook HMAC secret Trakteer harus memiliki minimal 31 karakter.');
   const nativeWebhookToken = submittedNativeToken ?? existingSecrets?.nativeWebhookToken ?? hmacSecret;
 
   const creatorUserId = body.creator_user_id === undefined
@@ -242,6 +284,7 @@ export async function configureTrakteerConnector(request: Request, env: Env, req
     display_name: displayName,
     hmac_secret_configured: true,
     native_webhook_token_configured: true,
+    native_token_source: env.TRAKTEER_WEBHOOK_TOKEN ? 'worker_secret' : 'encrypted_connector',
     endpoint: '/api/v1/webhooks/trakteer',
   });
 }
@@ -291,7 +334,11 @@ export async function getAdminSettings(request: Request, env: Env): Promise<Resp
     admin_key_configured: Boolean(env.ADMIN_API_KEY && env.ADMIN_API_KEY.length >= 32),
     trakteer_configured: Boolean(provider?.is_active),
     trakteer_checkout_ready: Boolean(provider?.is_active && provider.creator_user_id),
-    webhook_policy: 'Only an accepted normalized raw-body HMAC event with exact reference, amount, and currency can mark PAID; a separately configured native shared token can only receive acknowledgment.',
+    trakteer_webhook_token_configured: Boolean(env.TRAKTEER_WEBHOOK_TOKEN || provider?.is_active),
+    trakteer_webhook_token_source: env.TRAKTEER_WEBHOOK_TOKEN
+      ? 'Worker secret TRAKTEER_WEBHOOK_TOKEN'
+      : provider?.is_active ? 'Encrypted connector fallback' : 'Not configured',
+    webhook_policy: 'Trakteer ingress authenticates X-Webhook-Token; outgoing application relays use per-app X-CGS-Signature. PAID still requires an accepted normalized HMAC event with exact reference, amount, and currency.',
     updated_at: provider?.updated_at ?? null,
   });
 }

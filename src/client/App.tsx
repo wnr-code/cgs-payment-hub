@@ -16,18 +16,23 @@ import {
   Link2,
   LockKeyhole,
   Menu,
+  Moon,
+  Plus,
   RefreshCw,
   RotateCw,
   Save,
+  Search,
   Server,
   Settings,
   ShieldCheck,
+  Sun,
   Webhook,
   X,
 } from 'lucide-react';
 
-type ModuleId = 'overview' | 'connector' | 'webhooks' | 'audit' | 'docs' | 'settings';
+type ModuleId = 'overview' | 'mutations' | 'apps' | 'application' | 'webhooks' | 'connector' | 'audit' | 'docs' | 'settings';
 type DeliveryStatus = 'PENDING' | 'IN_FLIGHT' | 'DELIVERED' | 'DEAD';
+type AppStatus = 'ACTIVE' | 'SUSPENDED';
 
 interface Summary {
   payments_total: number;
@@ -77,6 +82,43 @@ interface AuditLog {
   created_at: string;
 }
 
+interface PaymentRecord {
+  id: string;
+  app_id: string;
+  app_name: string;
+  app_slug: string;
+  external_reference: string | null;
+  reference_code: string;
+  amount: number;
+  currency: string;
+  status: 'PENDING' | 'PAID' | 'EXPIRED' | 'CANCELLED' | 'FAILED';
+  provider_reference: string | null;
+  expires_at: string;
+  created_at: string;
+  updated_at: string;
+  paid_at: string | null;
+}
+
+interface Application {
+  id: string;
+  slug: string;
+  name: string;
+  description: string | null;
+  webhook_url: string | null;
+  status: AppStatus;
+  created_at: string;
+  updated_at: string;
+  active_credentials: number;
+  payment_count: number;
+}
+
+interface ApplicationCredentials {
+  applicationId: string;
+  applicationName: string;
+  api_key: string;
+  webhook_secret: string;
+}
+
 interface ConnectorData {
   connector: {
     configured: boolean;
@@ -86,6 +128,7 @@ interface ConnectorData {
     is_active?: number;
     hmac_secret_configured?: boolean;
     native_webhook_token_configured?: boolean;
+    native_token_source?: 'worker_secret' | 'encrypted_connector' | 'unconfigured';
     updated_at?: string;
     endpoint?: string;
   };
@@ -101,18 +144,28 @@ interface SettingsData {
   admin_key_configured: boolean;
   trakteer_configured: boolean;
   trakteer_checkout_ready: boolean;
+  trakteer_webhook_token_configured: boolean;
+  trakteer_webhook_token_source: string;
   webhook_policy: string;
   updated_at: string | null;
 }
 
-const MODULES = [
-  { id: 'overview' as const, label: 'Overview', description: 'Kondisi hub dan transaksi', icon: LayoutDashboard },
-  { id: 'connector' as const, label: 'Trakteer Connector', description: 'Ingress dan verifikasi provider', icon: Link2 },
-  { id: 'webhooks' as const, label: 'Webhook Monitor', description: 'Delivery, retry, dan replay', icon: Webhook },
+const PRIMARY_MODULES = [
+  { id: 'overview' as const, label: 'Bridge', description: 'Ringkasan payment hub', icon: LayoutDashboard },
+  { id: 'mutations' as const, label: 'Mutasi', description: 'Event settlement terverifikasi', icon: Activity },
+  { id: 'apps' as const, label: 'Daftar App', description: 'Directory aplikasi', icon: Server },
+  { id: 'application' as const, label: 'Aplikasi', description: 'Detail dan konfigurasi app', icon: Settings },
+  { id: 'webhooks' as const, label: 'Relay', description: 'Delivery, retry, dan replay', icon: Webhook },
+];
+
+const ADVANCED_MODULES = [
+  { id: 'connector' as const, label: 'Trakteer Connector', description: 'Ingress dan kredensial provider', icon: Link2 },
   { id: 'audit' as const, label: 'Audit Logs', description: 'Jejak perubahan dan event', icon: FileClock },
   { id: 'docs' as const, label: 'API Docs', description: 'Endpoint dan kontrak signature', icon: BookOpen },
   { id: 'settings' as const, label: 'Settings', description: 'Konfigurasi runtime', icon: Settings },
 ];
+
+const ALL_MODULES = [...PRIMARY_MODULES, ...ADVANCED_MODULES];
 
 async function apiRequest<T>(path: string, adminKey: string, init: RequestInit = {}): Promise<T> {
   const headers = new Headers(init.headers);
@@ -151,6 +204,7 @@ function statusClass(status: string): string {
     case 'FAILED':
     case 'SUSPENDED':
     case 'EXPIRED':
+    case 'CANCELLED':
       return 'badge badge--red';
     default:
       return 'badge badge--muted';
@@ -164,6 +218,13 @@ function EmptyState({ title, detail }: { title: string; detail: string }) {
 function App() {
   const [activeModule, setActiveModule] = useState<ModuleId>('overview');
   const [drawerOpen, setDrawerOpen] = useState(false);
+  const [theme, setTheme] = useState<'dark' | 'light'>(() => {
+    try {
+      return window.localStorage.getItem('cgs-payment-hub-theme') === 'light' ? 'light' : 'dark';
+    } catch {
+      return 'dark';
+    }
+  });
   const [adminKey, setAdminKey] = useState('');
   const [connected, setConnected] = useState(false);
   const [connecting, setConnecting] = useState(false);
@@ -174,6 +235,19 @@ function App() {
   const [connector, setConnector] = useState<ConnectorData['connector'] | null>(null);
   const [deliveries, setDeliveries] = useState<Delivery[]>([]);
   const [auditLogs, setAuditLogs] = useState<AuditLog[]>([]);
+  const [payments, setPayments] = useState<PaymentRecord[]>([]);
+  const [paymentStatusFilter, setPaymentStatusFilter] = useState('');
+  const [applications, setApplications] = useState<Application[]>([]);
+  const [selectedApplicationId, setSelectedApplicationId] = useState('');
+  const [applicationSearch, setApplicationSearch] = useState('');
+  const [applicationDraft, setApplicationDraft] = useState({ name: '', description: '', webhook_url: '', status: 'ACTIVE' as AppStatus });
+  const [createAppOpen, setCreateAppOpen] = useState(false);
+  const [newAppName, setNewAppName] = useState('');
+  const [newAppSlug, setNewAppSlug] = useState('');
+  const [newAppDescription, setNewAppDescription] = useState('');
+  const [newAppWebhookUrl, setNewAppWebhookUrl] = useState('');
+  const [savingApplication, setSavingApplication] = useState(false);
+  const [createdCredentials, setCreatedCredentials] = useState<ApplicationCredentials | null>(null);
   const [settings, setSettings] = useState<SettingsData | null>(null);
   const [deliveryFilter, setDeliveryFilter] = useState('');
   const [connectorName, setConnectorName] = useState('Trakteer Primary');
@@ -184,7 +258,16 @@ function App() {
   const [replayingId, setReplayingId] = useState('');
   const [copied, setCopied] = useState('');
 
-  const selectedModule = useMemo(() => MODULES.find((item) => item.id === activeModule) ?? MODULES[0], [activeModule]);
+  const selectedModule = useMemo(() => ALL_MODULES.find((item) => item.id === activeModule) ?? PRIMARY_MODULES[0], [activeModule]);
+  const selectedApplication = useMemo(() => applications.find((application) => application.id === selectedApplicationId) ?? null, [applications, selectedApplicationId]);
+  const filteredApplications = useMemo(() => {
+    const query = applicationSearch.trim().toLocaleLowerCase();
+    if (!query) return applications;
+    return applications.filter((application) => `${application.name} ${application.slug} ${application.description ?? ''}`.toLocaleLowerCase().includes(query));
+  }, [applications, applicationSearch]);
+  const filteredPayments = useMemo(() => paymentStatusFilter
+    ? payments.filter((payment) => payment.status === paymentStatusFilter)
+    : payments, [payments, paymentStatusFilter]);
 
   const loadModule = useCallback(async () => {
     if (!connected || !adminKey) return;
@@ -198,6 +281,15 @@ function App() {
         ]);
         setOverview(summary);
         setDeliveries(deliveriesResult.deliveries);
+      } else if (activeModule === 'mutations') {
+        const result = await apiRequest<{ payments: PaymentRecord[] }>('/api/v1/admin/payments?limit=100', adminKey);
+        setPayments(result.payments);
+      } else if (activeModule === 'apps' || activeModule === 'application') {
+        const result = await apiRequest<{ applications: Application[] }>('/api/v1/admin/applications?limit=100', adminKey);
+        setApplications(result.applications);
+        setSelectedApplicationId((current) => current && result.applications.some((application) => application.id === current)
+          ? current
+          : result.applications[0]?.id ?? '');
       } else if (activeModule === 'connector') {
         const result = await apiRequest<ConnectorData>('/api/v1/admin/providers/trakteer', adminKey);
         setConnector(result.connector);
@@ -226,6 +318,43 @@ function App() {
     void loadModule();
   }, [loadModule]);
 
+  useEffect(() => {
+    try {
+      window.localStorage.setItem('cgs-payment-hub-theme', theme);
+    } catch {
+      // Theme preference is optional; the app remains usable when storage is disabled.
+    }
+    document.querySelector('meta[name="theme-color"]')?.setAttribute('content', theme === 'light' ? '#f2f6fa' : '#07111e');
+  }, [theme]);
+
+  useEffect(() => {
+    if (!notice) return undefined;
+    const timeout = window.setTimeout(() => setNotice(''), 3600);
+    return () => window.clearTimeout(timeout);
+  }, [notice]);
+
+  useEffect(() => {
+    if (!drawerOpen) return undefined;
+    const closeOnEscape = (event: KeyboardEvent) => {
+      if (event.key === 'Escape') setDrawerOpen(false);
+    };
+    window.addEventListener('keydown', closeOnEscape);
+    return () => window.removeEventListener('keydown', closeOnEscape);
+  }, [drawerOpen]);
+
+  useEffect(() => {
+    if (!selectedApplication) {
+      setApplicationDraft({ name: '', description: '', webhook_url: '', status: 'ACTIVE' });
+      return;
+    }
+    setApplicationDraft({
+      name: selectedApplication.name,
+      description: selectedApplication.description ?? '',
+      webhook_url: selectedApplication.webhook_url ?? '',
+      status: selectedApplication.status,
+    });
+  }, [selectedApplication]);
+
   const connect = async (event: React.FormEvent<HTMLFormElement>) => {
     event.preventDefault();
     if (!adminKey.trim()) return;
@@ -237,7 +366,6 @@ function App() {
       setOverview(result);
       setConnected(true);
       setNotice('Terhubung ke CGS Payment Hub. Kunci admin hanya disimpan selama tab ini terbuka.');
-      window.setTimeout(() => setNotice(''), 3600);
     } catch (err) {
       setConnected(false);
       setError(err instanceof Error ? err.message : 'Autentikasi admin gagal.');
@@ -254,14 +382,98 @@ function App() {
     setDeliveries([]);
     setAuditLogs([]);
     setSettings(null);
+    setPayments([]);
+    setApplications([]);
+    setSelectedApplicationId('');
+    setCreatedCredentials(null);
     setNotice('Kunci admin dibuang dari memori tab ini.');
-    window.setTimeout(() => setNotice(''), 2800);
   };
 
   const openModule = (id: ModuleId) => {
     setActiveModule(id);
     setDrawerOpen(false);
     setError('');
+  };
+
+  const createApplication = async (event: React.FormEvent<HTMLFormElement>) => {
+    event.preventDefault();
+    if (!newAppName.trim()) {
+      setError('Masukkan nama aplikasi.');
+      return;
+    }
+    setSavingApplication(true);
+    setError('');
+    try {
+      const result = await apiRequest<{
+        application: { id: string; slug: string; name: string; description: string | null; webhook_url: string | null; status: AppStatus };
+        credentials: { api_key: string; webhook_secret: string; note: string };
+      }>('/api/v1/admin/applications', adminKey, {
+        method: 'POST',
+        body: JSON.stringify({
+          name: newAppName.trim(),
+          slug: newAppSlug.trim() || undefined,
+          description: newAppDescription.trim() || undefined,
+          webhook_url: newAppWebhookUrl.trim() || null,
+        }),
+      });
+      const now = new Date().toISOString();
+      const application: Application = {
+        ...result.application,
+        created_at: now,
+        updated_at: now,
+        active_credentials: 1,
+        payment_count: 0,
+      };
+      setApplications((current) => [application, ...current.filter((item) => item.id !== application.id)]);
+      setSelectedApplicationId(application.id);
+      setCreatedCredentials({
+        applicationId: application.id,
+        applicationName: application.name,
+        api_key: result.credentials.api_key,
+        webhook_secret: result.credentials.webhook_secret,
+      });
+      setNewAppName('');
+      setNewAppSlug('');
+      setNewAppDescription('');
+      setApplicationSearch('');
+      setNewAppWebhookUrl('');
+      setCreateAppOpen(false);
+      setNotice('Aplikasi dibuat. Simpan API key dan whSecret yang hanya ditampilkan sekali.');
+      openModule('application');
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Gagal membuat aplikasi.');
+    } finally {
+      setSavingApplication(false);
+    }
+  };
+
+  const saveApplication = async (event: React.FormEvent<HTMLFormElement>) => {
+    event.preventDefault();
+    if (!selectedApplication) return;
+    setSavingApplication(true);
+    setError('');
+    try {
+      const result = await apiRequest<{ application: Partial<Application> & Pick<Application, 'id' | 'name' | 'status'> }>(
+        `/api/v1/admin/applications/${encodeURIComponent(selectedApplication.id)}`,
+        adminKey,
+        {
+          method: 'PUT',
+          body: JSON.stringify({
+            name: applicationDraft.name.trim(),
+            description: applicationDraft.description.trim() || null,
+            webhook_url: applicationDraft.webhook_url.trim() || null,
+            status: applicationDraft.status,
+          }),
+        },
+      );
+      const updated = { ...selectedApplication, ...result.application, updated_at: new Date().toISOString() } as Application;
+      setApplications((current) => current.map((item) => item.id === updated.id ? updated : item));
+      setNotice(`${updated.name} berhasil diperbarui.`);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Gagal menyimpan aplikasi.');
+    } finally {
+      setSavingApplication(false);
+    }
   };
 
   const saveConnector = async (event: React.FormEvent<HTMLFormElement>) => {
@@ -271,11 +483,11 @@ function App() {
       return;
     }
     if (!connector?.configured && !providerSecret.trim()) {
-      setError('Masukkan HMAC signing secret saat pertama kali mengonfigurasi connector.');
+      setError('Masukkan secret HMAC trusted settlement adapter saat pertama kali mengonfigurasi connector.');
       return;
     }
-    if (providerSecret.trim() && providerSecret.trim().length < 32) {
-      setError('HMAC signing secret harus memiliki minimal 32 karakter.');
+    if (providerSecret.trim() && providerSecret.trim().length < 31) {
+      setError('Secret HMAC trusted settlement adapter harus memiliki minimal 31 karakter.');
       return;
     }
     setSavingConnector(true);
@@ -289,6 +501,7 @@ function App() {
         display_name: string;
         hmac_secret_configured: boolean;
         native_webhook_token_configured: boolean;
+        native_token_source: 'worker_secret' | 'encrypted_connector';
       }>('/api/v1/admin/providers/trakteer', adminKey, {
         method: 'PUT',
         body: JSON.stringify({
@@ -307,6 +520,7 @@ function App() {
         display_name: result.display_name,
         hmac_secret_configured: result.hmac_secret_configured,
         native_webhook_token_configured: result.native_webhook_token_configured,
+        native_token_source: result.native_token_source,
         is_active: 1,
         endpoint: '/api/v1/webhooks/trakteer',
       });
@@ -370,7 +584,7 @@ function App() {
       <div className="stat-grid">
         {stats.map(({ label, value, meta, icon: Icon, tone }) => <article className={`stat-card stat-card--${tone}`} key={label}>
           <div className="stat-top"><span>{label}</span><span className="stat-icon"><Icon size={17} /></span></div>
-          <strong>{value}</strong><small>{meta}</small>
+          <strong className="mono">{value}</strong><small>{meta}</small>
         </article>)}
       </div>
       <div className="content-grid content-grid--overview">
@@ -385,29 +599,29 @@ function App() {
           <button className="button button--secondary button--full" onClick={() => openModule('connector')}>Konfigurasi connector <ArrowUpRight size={14} /></button>
         </section>
       </div>
-      <div className="policy-note"><ShieldCheck size={17} /><span><strong>Aturan status:</strong> `PAID` hanya ditetapkan setelah event webhook memiliki signature HMAC valid, referensi cocok, serta nominal dan currency sama persis. Header native <code>X-Webhook-Token</code> hanya mendapat acknowledgment, bukan pelunasan.</span></div>
+      <div className="policy-note"><ShieldCheck size={17} /><span><strong>Arah webhook:</strong> ingress Trakteer memakai token statis <code>X-Webhook-Token</code>; relay keluar ke aplikasi memakai HMAC per-app <code>X-CGS-Signature</code> dengan <code>whSecret</code> aplikasi. Token ingress native hanya mendapat acknowledgment; status <code>PAID</code> tetap mensyaratkan event settlement terverifikasi dan kecocokan referensi, nominal, serta currency.</span></div>
     </>;
   };
 
   const renderConnector = () => <div className="content-grid content-grid--connector">
     <section className="panel">
       <div className="panel-heading"><div><span className="eyebrow">PROVIDER INGRESS</span><h3>Trakteer Connector</h3></div><span className={statusClass(connector?.configured ? 'ACTIVE' : 'PENDING')}>{connector?.configured ? 'ACTIVE' : 'NOT CONFIGURED'}</span></div>
-      <p className="panel-intro">Creator user ID dipakai untuk membuat sesi pembayaran. HMAC signing secret dan token native Trakteer disimpan terenkripsi secara terpisah; token native hanya untuk acknowledgment dan tidak dapat melunasi pembayaran.</p>
+      <p className="panel-intro">Ingress Trakteer memakai token statis <code>X-Webhook-Token</code>, bukan HMAC dari Trakteer. Token Worker <code>TRAKTEER_WEBHOOK_TOKEN</code> menjadi sumber utama; jika belum disetel, token terenkripsi di connector dipakai sebagai fallback.</p>
       {connector?.configured && <div className="connected-banner"><CheckCircle2 size={17} /><span>Webhook terpasang sebagai <strong>{connector.display_name}</strong><small>{connector.checkout_ready ? 'Checkout siap' : 'Isi Creator user ID untuk mengaktifkan pembuatan checkout'} · diperbarui {formatDate(connector.updated_at)}</small></span></div>}
       <form className="form-stack" onSubmit={saveConnector}>
         <label>Nama koneksi<input value={connectorName} onChange={(event) => setConnectorName(event.target.value)} maxLength={100} placeholder="Trakteer Primary" /></label>
         <label>Creator user ID<input value={creatorUserId} onChange={(event) => setCreatorUserId(event.target.value)} maxLength={100} placeholder="ID kreator Trakteer — bukan slug/URL" autoComplete="off" /></label>
-        <label>HMAC signing secret<input type="password" value={providerSecret} onChange={(event) => setProviderSecret(event.target.value)} minLength={32} maxLength={256} placeholder={connector?.hmac_secret_configured ? 'Kosongkan untuk mempertahankan secret saat ini' : 'Minimal 32 karakter'} autoComplete="new-password" /></label>
-        <label>Token native X-Webhook-Token<input type="password" value={providerNativeToken} onChange={(event) => setProviderNativeToken(event.target.value)} maxLength={256} placeholder={connector?.native_webhook_token_configured ? 'Kosongkan untuk mempertahankan token saat ini' : 'Masukkan token yang sudah ada di Trakteer'} autoComplete="new-password" /></label>
-        <div className="form-hint"><LockKeyhole size={15} /><span>Masukkan token yang sudah tersimpan di dashboard Trakteer; token tidak dirotasi di sana. Kosongkan field pada penyimpanan berikutnya untuk mempertahankan nilai. Kredensial dienkripsi AES-GCM di D1; HMAC secret dipakai trusted adapter untuk menandatangani raw body.</span></div>
+        <label>HMAC secret trusted settlement adapter (bukan token native Trakteer)<input type="password" value={providerSecret} onChange={(event) => setProviderSecret(event.target.value)} minLength={31} maxLength={256} placeholder={connector?.hmac_secret_configured ? 'Kosongkan untuk mempertahankan secret saat ini' : 'Minimal 31 karakter'} autoComplete="new-password" /></label>
+        {connector?.native_token_source === 'worker_secret' ? <div className="form-hint"><LockKeyhole size={15} /><span>Token ingress aktif berasal dari Worker secret <code>TRAKTEER_WEBHOOK_TOKEN</code>; token dari D1 tidak dipakai selama secret Worker tersedia.</span></div> : <label>Token ingress Trakteer · <code>X-Webhook-Token</code><input type="password" value={providerNativeToken} onChange={(event) => setProviderNativeToken(event.target.value)} maxLength={256} placeholder={connector?.native_webhook_token_configured ? 'Kosongkan untuk mempertahankan token saat ini' : 'Masukkan token Trakteer yang sudah ada'} autoComplete="new-password" /></label>}
+        <div className="form-hint"><LockKeyhole size={15} /><span>Ingress native memakai <code>X-Webhook-Token</code> statis. HMAC secret di atas hanya untuk trusted settlement adapter—bukan signature dari Trakteer. Callback keluar memakai <code>X-CGS-Signature</code> dengan <code>whSecret</code> masing-masing aplikasi; semua secret itu berbeda.</span></div>
         <button className="button button--primary" type="submit" disabled={!connected || savingConnector}>{savingConnector ? <RefreshCw className="spin" size={15} /> : <Save size={15} />}{savingConnector ? 'Menyimpan…' : connector?.configured ? 'Simpan konfigurasi' : 'Simpan connector'}</button>
       </form>
     </section>
     <section className="panel panel--dark">
-      <span className="eyebrow">INGRESS CONTRACT</span><h3>Verifikasi pembayaran</h3>
-      <p>Webhook native Trakteer harus cocok dengan token yang disimpan terpisah dan hanya mendapat acknowledgment. Transisi PAID mensyaratkan event ternormalisasi dengan HMAC valid, referensi unik, nominal, dan currency yang cocok persis.</p>
+      <span className="eyebrow">AUTHENTICATION BY DIRECTION</span><h3>Ingress vs outgoing relay</h3>
+      <p>Token ingress Trakteer dan signature callback aplikasi adalah kredensial terpisah. Jangan menyalin token Trakteer ke konfigurasi HMAC aplikasi.</p>
       <div className="endpoint-card"><span>POST</span><code>https://pay.cgs.my.id/api/v1/webhooks/trakteer</code><button aria-label="Salin endpoint" onClick={() => void copy('endpoint', 'https://pay.cgs.my.id/api/v1/webhooks/trakteer')}>{copied === 'endpoint' ? <CheckCircle2 size={15} /> : <Copy size={15} />}</button></div>
-      <ul className="check-list"><li><CheckCircle2 size={15} /> Native <code>X-Webhook-Token</code> divalidasi dengan token terpisah; token yang cocok mendapat <code>202 SIGNATURE_REQUIRED</code> dan payment tetap pending.</li><li><CheckCircle2 size={15} /> Settlement hanya menerima HMAC-SHA256 atas raw JSON yang persis sama di header <code>X-Trakteer-Signature</code>.</li><li><CheckCircle2 size={15} /> Trusted adapter wajib memvalidasi transaksi Trakteer, lalu meneruskan event ternormalisasi dengan referensi CGS dan jumlah/currency yang cocok persis.</li><li><AlertTriangle size={15} /> Paket komunitas hanya membuat checkout; endpoint Trakteer tidak resmi dapat berubah. Event yang format atau arti nominalnya berbeda ditolak, bukan ditandai PAID.</li></ul>
+      <ul className="check-list"><li><CheckCircle2 size={15} /> <strong>Trakteer → CGS:</strong> statis <code>X-Webhook-Token</code>, diperiksa terhadap Worker secret <code>TRAKTEER_WEBHOOK_TOKEN</code> atau fallback terenkripsi D1. Token valid mendapat acknowledgment <code>202</code>; native event tidak mengubah status payment.</li><li><CheckCircle2 size={15} /> <strong>CGS → aplikasi:</strong> HMAC-SHA256 <code>X-CGS-Signature</code> menggunakan <code>whSecret</code> milik aplikasi tujuan, misalnya Quran Digital atau Buku Tamu.</li><li><CheckCircle2 size={15} /> Settlement tetap hanya menerima event ternormalisasi dari trusted adapter dengan HMAC valid, referensi, nominal, dan currency yang cocok persis. Header adapter ini bukan signature yang dikirim Trakteer.</li><li><AlertTriangle size={15} /> Token ingress, secret HMAC adapter, dan whSecret aplikasi memiliki fungsi berbeda; jangan gunakan sebagai pengganti satu sama lain.</li></ul>
     </section>
   </div>;
 
@@ -416,6 +630,73 @@ function App() {
     <p className="panel-intro">Relay ditandatangani dengan HMAC-SHA256 dan dikirim dengan retry exponential backoff. Redirect HTTP tidak diikuti.</p>
     {!connected ? <ConnectPrompt /> : deliveries.length === 0 ? <EmptyState title="Antrean kosong" detail="Belum ada delivery yang cocok dengan filter." /> : <DeliveryTable rows={deliveries} onReplay={replayDelivery} replayingId={replayingId} />}
   </section>;
+
+  const renderMutations = () => <section className="panel">
+    <div className="panel-heading panel-heading--wrap"><div><span className="eyebrow">PAYMENT LEDGER / IDR</span><h3>Riwayat transaksi</h3></div><div className="table-actions"><label className="select-wrap"><span>Status</span><select value={paymentStatusFilter} onChange={(event) => setPaymentStatusFilter(event.target.value)}><option value="">Semua</option><option value="PAID">Paid</option><option value="PENDING">Pending</option><option value="EXPIRED">Expired</option><option value="CANCELLED">Cancelled</option><option value="FAILED">Failed</option></select><ChevronDown size={14} /></label><button className="button button--icon" disabled={loading || !connected} onClick={() => void loadModule()} aria-label="Refresh mutasi"><RefreshCw size={15} className={loading ? 'spin' : ''} /></button></div></div>
+    <p className="panel-intro">Mutasi menampilkan payment yang tercatat di ledger hub. Status <code>PAID</code> hanya berubah melalui settlement terverifikasi dengan referensi, nominal, dan currency yang cocok persis—bukan dari token ingress native Trakteer.</p>
+    {!connected ? <ConnectPrompt /> : filteredPayments.length === 0 ? <EmptyState title={payments.length ? 'Tidak ada transaksi pada filter ini' : 'Belum ada transaksi'} detail={payments.length ? 'Pilih status lain untuk melihat transaksi.' : 'Payment dari seluruh aplikasi akan tampil di sini setelah dibuat.'} /> : <div className="table-scroll"><table className="mutations-table"><thead><tr><th>Waktu</th><th>Referensi</th><th>Aplikasi</th><th>Nominal</th><th>Status</th><th>Provider ref</th></tr></thead><tbody>{filteredPayments.map((payment) => <tr key={payment.id}>
+      <td className="nowrap">{formatDate(payment.created_at)}{payment.paid_at && <small className="table-subline">Paid · {formatDate(payment.paid_at)}</small>}</td>
+      <td><strong>{payment.reference_code}</strong><small className="table-subline">{payment.external_reference || payment.id}</small></td>
+      <td><strong>{payment.app_name}</strong><small className="table-subline mono">/{payment.app_slug}</small></td>
+      <td className="mono">{formatCurrency(payment.amount)}<small className="table-subline">{payment.currency}</small></td>
+      <td><span className={statusClass(payment.status)}>{payment.status}</span></td>
+      <td><code>{payment.provider_reference || '—'}</code></td>
+    </tr>)}</tbody></table></div>}
+  </section>;
+
+  const renderAppDirectory = () => <section className="panel app-directory-page">
+    <div className="panel-heading panel-heading--wrap"><div><span className="eyebrow">REGISTERED CLIENTS</span><h3>Daftar aplikasi</h3></div><button className="button button--primary" onClick={() => setCreateAppOpen((open) => !open)} disabled={!connected}><Plus size={16} />{createAppOpen ? 'Tutup form' : 'Tambah app'}</button></div>
+    <p className="panel-intro">Directory aplikasi yang terhubung ke hub. Kredensial baru ditampilkan satu kali dan hanya boleh disimpan di backend aplikasi.</p>
+    {createAppOpen && <form className="app-create-form" onSubmit={createApplication}>
+      <div className="app-create-heading"><div><span className="eyebrow">NEW APPLICATION</span><h4>Daftarkan aplikasi</h4></div><button type="button" className="button button--icon" aria-label="Tutup form aplikasi" onClick={() => setCreateAppOpen(false)}><X size={16} /></button></div>
+      <div className="app-create-grid">
+        <label>Nama aplikasi<input value={newAppName} onChange={(event) => setNewAppName(event.target.value)} maxLength={120} placeholder="Contoh: Quran Digital" required /></label>
+        <label>Slug <small>Opsional; dibuat otomatis dari nama</small><input value={newAppSlug} onChange={(event) => setNewAppSlug(event.target.value)} maxLength={63} placeholder="quran-digital" autoComplete="off" /></label>
+        <label>URL webhook keluar <small>Opsional; gunakan HTTPS</small><input value={newAppWebhookUrl} onChange={(event) => setNewAppWebhookUrl(event.target.value)} maxLength={2048} type="url" placeholder="https://app.example.com/webhooks/cgs" autoComplete="url" /></label>
+        <label>Deskripsi <small>Opsional</small><input value={newAppDescription} onChange={(event) => setNewAppDescription(event.target.value)} maxLength={255} placeholder="Aplikasi tujuan pembayaran" /></label>
+      </div>
+      <div className="form-hint"><ShieldCheck size={15} /><span>Server aplikasi menerima <code>X-CGS-Signature</code> dengan <code>whSecret</code>-nya sendiri. Jangan gunakan token ingress Trakteer <code>X-Webhook-Token</code> sebagai secret relay.</span></div>
+      <button className="button button--primary" type="submit" disabled={!connected || savingApplication}>{savingApplication ? <RefreshCw className="spin" size={15} /> : <Plus size={15} />}{savingApplication ? 'Membuat…' : 'Buat aplikasi'}</button>
+    </form>}
+    {!connected ? <ConnectPrompt /> : <>
+      <div className="directory-toolbar"><label className="app-search"><Search size={16} /><span className="sr-only">Cari aplikasi</span><input value={applicationSearch} onChange={(event) => setApplicationSearch(event.target.value)} placeholder="Cari nama atau slug" /></label><span className="directory-count mono">{applications.length} APP{applications.length === 1 ? '' : 'S'}</span></div>
+      {filteredApplications.length === 0 ? <EmptyState title={applications.length ? 'Aplikasi tidak ditemukan' : 'Directory masih kosong'} detail={applications.length ? 'Coba kata kunci yang berbeda.' : 'Buat aplikasi pertama untuk mulai menerima payment dan mengirim relay.'} /> : <div className="application-list application-list--full">{filteredApplications.map((application) => <button className="application-list-item" key={application.id} onClick={() => { setSelectedApplicationId(application.id); openModule('application'); }}>
+        <span className="application-avatar">{application.name.trim().slice(0, 1).toUpperCase()}</span><span className="application-list-copy"><strong>{application.name}</strong><small className="mono">/{application.slug}</small><small>{application.payment_count} payment · {application.active_credentials} credential aktif</small></span><span className={statusClass(application.status)}>{application.status}</span><ArrowUpRight size={16} className="application-open-icon" />
+      </button>)}</div>}
+    </>}
+  </section>;
+
+  const renderApplication = () => <div className="application-workspace">
+    <section className="panel application-directory-pane">
+      <div className="panel-heading"><div><span className="eyebrow">APP DIRECTORY</span><h3>Aplikasi</h3></div><button className="button button--icon" onClick={() => openModule('apps')} aria-label="Kelola daftar aplikasi"><ArrowUpRight size={15} /></button></div>
+      <label className="app-search"><Search size={16} /><span className="sr-only">Cari aplikasi</span><input value={applicationSearch} onChange={(event) => setApplicationSearch(event.target.value)} placeholder="Cari aplikasi" /></label>
+      {!connected ? <ConnectPrompt /> : filteredApplications.length === 0 ? <EmptyState title="Belum ada aplikasi" detail="Tambahkan aplikasi melalui Daftar App." /> : <div className="application-list">{filteredApplications.map((application) => <button className={`application-list-item ${selectedApplication?.id === application.id ? 'application-list-item--active' : ''}`} key={application.id} onClick={() => setSelectedApplicationId(application.id)}>
+        <span className="application-avatar">{application.name.trim().slice(0, 1).toUpperCase()}</span><span className="application-list-copy"><strong>{application.name}</strong><small className="mono">/{application.slug}</small><small>{application.payment_count} payment</small></span><span className={`status-light ${application.status === 'ACTIVE' ? 'status-light--on' : ''}`} />
+      </button>)}</div>}
+      <button className="button button--secondary button--full" onClick={() => openModule('apps')}><Server size={15} /> Buka Daftar App</button>
+    </section>
+    <section className="panel application-viewport">
+      {!connected ? <ConnectPrompt /> : !selectedApplication ? <EmptyState title="Pilih aplikasi" detail="Pilih aplikasi dari directory atau buat aplikasi baru untuk membuka detail." /> : <>
+        <div className="panel-heading panel-heading--wrap"><div><span className="eyebrow">APPLICATION WORKSPACE / <code>{selectedApplication.id}</code></span><h3>{selectedApplication.name}</h3></div><span className={statusClass(selectedApplication.status)}>{selectedApplication.status}</span></div>
+        <p className="panel-intro">Detail dan konfigurasi tujuan relay untuk <code>/{selectedApplication.slug}</code>.</p>
+        {createdCredentials?.applicationId === selectedApplication.id && <div className="credential-reveal">
+          <div className="credential-reveal-heading"><div><span className="eyebrow">ONE-TIME CREDENTIALS</span><strong>Simpan kredensial untuk {createdCredentials.applicationName}</strong></div><button className="button button--icon" onClick={() => setCreatedCredentials(null)} aria-label="Tutup kredensial sekali tampil"><X size={15} /></button></div>
+          <p>Kredensial hanya disimpan sementara di memori tab ini. API key untuk backend app; <code>whSecret</code> untuk verifikasi <code>X-CGS-Signature</code>. Tidak ada token Trakteer yang ditampilkan di sini.</p>
+          <div className="credential-row"><span><small>APP API KEY</small><code>{createdCredentials.api_key}</code></span><button className="button button--secondary" onClick={() => void copy('new-app-api-key', createdCredentials.api_key)}>{copied === 'new-app-api-key' ? <CheckCircle2 size={14} /> : <Copy size={14} />}{copied === 'new-app-api-key' ? 'Tersalin' : 'Salin'}</button></div>
+          <div className="credential-row"><span><small>OUTGOING whSecret · X-CGS-Signature</small><code>{createdCredentials.webhook_secret}</code></span><button className="button button--secondary" onClick={() => void copy('new-app-whsecret', createdCredentials.webhook_secret)}>{copied === 'new-app-whsecret' ? <CheckCircle2 size={14} /> : <Copy size={14} />}{copied === 'new-app-whsecret' ? 'Tersalin' : 'Salin'}</button></div>
+        </div>}
+        <div className="application-metrics"><div><small>PAYMENTS</small><strong className="mono">{selectedApplication.payment_count}</strong></div><div><small>ACTIVE CREDENTIALS</small><strong className="mono">{selectedApplication.active_credentials}</strong></div><div><small>CREATED</small><strong>{formatDate(selectedApplication.created_at)}</strong></div></div>
+        <form className="form-stack application-edit-form" onSubmit={saveApplication}>
+          <label>Nama aplikasi<input value={applicationDraft.name} onChange={(event) => setApplicationDraft((draft) => ({ ...draft, name: event.target.value }))} maxLength={120} required /></label>
+          <label>Deskripsi<input value={applicationDraft.description} onChange={(event) => setApplicationDraft((draft) => ({ ...draft, description: event.target.value }))} maxLength={255} placeholder="Deskripsi singkat" /></label>
+          <label>Webhook URL<input value={applicationDraft.webhook_url} onChange={(event) => setApplicationDraft((draft) => ({ ...draft, webhook_url: event.target.value }))} maxLength={2048} type="url" placeholder="https://app.example.com/webhooks/cgs" /></label>
+          <label>Status aplikasi<select value={applicationDraft.status} onChange={(event) => setApplicationDraft((draft) => ({ ...draft, status: event.target.value as AppStatus }))}><option value="ACTIVE">ACTIVE</option><option value="SUSPENDED">SUSPENDED</option></select></label>
+          <div className="form-hint"><ShieldCheck size={15} /><span>Relay keluar menggunakan HMAC-SHA256 <code>X-CGS-Signature</code> dengan <code>whSecret</code> spesifik aplikasi. Secret ingress Trakteer <code>X-Webhook-Token</code> terpisah dan tidak dipakai oleh relay ini.</span></div>
+          <button className="button button--primary" type="submit" disabled={!connected || savingApplication}>{savingApplication ? <RefreshCw size={15} className="spin" /> : <Save size={15} />}{savingApplication ? 'Menyimpan…' : 'Simpan perubahan'}</button>
+        </form>
+      </>}
+    </section>
+  </div>;
 
   const renderAudit = () => <section className="panel">
     <div className="panel-heading"><div><span className="eyebrow">IMMUTABLE OPERATIONS TRAIL</span><h3>Audit Logs</h3></div><button className="button button--icon" disabled={loading} onClick={() => void loadModule()} aria-label="Refresh audit log"><RefreshCw size={15} className={loading ? 'spin' : ''} /></button></div>
@@ -441,11 +722,13 @@ function App() {
   -H 'X-Admin-Key: <admin-secret>' \\
   -H 'Content-Type: application/json' \\
   -d '{"delivery_id":"whd_<id>"}'`} onCopy={copy} copied={copied} />
+      <DocBlock method="GET" path="/api/v1/admin/payments?status=PAID&limit=50" note="Dashboard admin. Filter ledger transaksi dengan status dan app_id; autentikasi menggunakan X-Admin-Key." code={`curl 'https://pay.cgs.my.id/api/v1/admin/payments?status=PAID&limit=50' \\
+  -H 'X-Admin-Key: <admin-secret>'`} onCopy={copy} copied={copied} />
     </section>
-    <aside className="panel panel--dark docs-aside"><span className="eyebrow">WEBHOOK SIGNATURE</span><h3>Verifikasi relay di app Anda</h3><p>Header timestamp dan signature ditandatangani sebagai <code>HMAC_SHA256(secret, timestamp + "." + rawBody)</code>. Terapkan toleransi waktu dan deduplikasi berdasarkan event id.</p><div className="code-card"><pre>{`const raw = await request.text();
+    <aside className="panel panel--dark docs-aside"><span className="eyebrow">OUTBOUND APP RELAY</span><h3>HMAC Outgoing Relay · X-CGS-Signature</h3><p>CGS menandatangani callback keluar memakai <code>whSecret</code> khusus aplikasi tujuan. Secret ini berbeda dari token ingress Trakteer <code>X-Webhook-Token</code>; secret aplikasi ditampilkan sekali saat kredensial aplikasi dibuat.</p><p>Verifikasi timestamp dan signature sebagai <code>HMAC_SHA256(whSecret, timestamp + "." + rawBody)</code>, gunakan perbandingan constant-time, dan terapkan deduplikasi event.</p><div className="code-card"><pre>{`const raw = await request.text();
 const ts = request.headers.get('x-cgs-timestamp');
 const sig = request.headers.get('x-cgs-signature');
-// HMAC_SHA256(webhookSecret, ts + '.' + raw)
+// HMAC_SHA256(appWhSecret, ts + '.' + raw)
 // Bandingkan constant-time; proses idempotently.`}</pre></div><div className="security-callout"><ShieldCheck size={16} /><span>Event ID stabil di seluruh retry. Simpan processed event ID agar efek bisnis tidak terulang.</span></div></aside>
   </div>;
 
@@ -458,7 +741,7 @@ const sig = request.headers.get('x-cgs-signature');
         <SettingRow title="Database binding" value={settings.d1_binding} ok={settings.d1_ready} />
         <SettingRow title="Credential encryption" value={settings.encryption_key_configured ? 'Configured · AES-GCM' : 'Missing'} ok={settings.encryption_key_configured} />
         <SettingRow title="Checkout token secret" value={settings.checkout_token_secret_configured ? 'Configured' : 'Missing'} ok={settings.checkout_token_secret_configured} />
-        <SettingRow title="Trakteer webhook" value={settings.trakteer_configured ? 'Active' : 'Not configured'} ok={settings.trakteer_configured} />
+        <SettingRow title="Trakteer ingress token · X-Webhook-Token" value={settings.trakteer_webhook_token_source} ok={settings.trakteer_webhook_token_configured} />
         <SettingRow title="Trakteer checkout" value={settings.trakteer_checkout_ready ? 'Ready · @fomnn/trakteer 0.0.3' : 'Creator user ID missing'} ok={settings.trakteer_checkout_ready} />
         <SettingRow title="Admin key" value={settings.admin_key_configured ? 'Configured · memory-only in UI' : 'Missing'} ok={settings.admin_key_configured} />
       </div>}
@@ -467,38 +750,64 @@ const sig = request.headers.get('x-cgs-signature');
       <span className="eyebrow">SESSION SECURITY</span><h3>Kunci admin</h3>
       <p>Kunci admin hanya berada di memori tab aktif; UI tidak memakai localStorage atau cookie untuk menyimpannya.</p>
       <div className="session-card"><KeyRound size={17} /><span>{connected ? 'Admin session aktif pada tab ini.' : 'Belum terhubung.'}</span><button className="button button--secondary" onClick={connected ? disconnect : () => document.getElementById('admin-key')?.focus()}>{connected ? 'Putuskan' : 'Masukkan key'}</button></div>
+      <div className="security-callout"><ShieldCheck size={16} /><span><strong>Ingress Trakteer:</strong> <code>X-Webhook-Token</code> statis; sumber aktif: {settings?.trakteer_webhook_token_source ?? 'Worker secret atau fallback connector terenkripsi'}. Ini bukan HMAC Trakteer.</span></div>
+      <div className="security-callout"><Webhook size={16} /><span><strong>Outgoing relay:</strong> <code>X-CGS-Signature</code> HMAC memakai <code>whSecret</code> terpisah untuk tiap aplikasi tujuan.</span></div>
       <div className="security-callout"><AlertTriangle size={16} /><span>Batasi endpoint admin dengan Cloudflare Access atau kebijakan jaringan. Jangan menanam admin key ke kode frontend.</span></div>
     </section>
   </div>;
 
   const content = activeModule === 'overview' ? renderOverview()
-    : activeModule === 'connector' ? renderConnector()
-      : activeModule === 'webhooks' ? renderWebhooks()
-        : activeModule === 'audit' ? renderAudit()
-          : activeModule === 'docs' ? renderDocs()
-            : renderSettings();
+    : activeModule === 'mutations' ? renderMutations()
+      : activeModule === 'apps' ? renderAppDirectory()
+        : activeModule === 'application' ? renderApplication()
+          : activeModule === 'webhooks' ? renderWebhooks()
+            : activeModule === 'connector' ? renderConnector()
+              : activeModule === 'audit' ? renderAudit()
+                : activeModule === 'docs' ? renderDocs()
+                  : renderSettings();
 
-  return <div className="app-shell">
-    <aside className={`sidebar ${drawerOpen ? 'sidebar--open' : ''}`}>
-      <div className="brand-lockup"><div className="brand-mark"><GitFork size={21} /></div><div><strong>CGS<span>PAY</span></strong><small>PAYMENT HUB</small></div><button className="mobile-close" onClick={() => setDrawerOpen(false)} aria-label="Tutup menu"><X size={19} /></button></div>
+  return <div className="app-shell" data-theme={theme}>
+    <aside className="sidebar">
+      <div className="brand-lockup"><div className="brand-mark"><GitFork size={21} /></div><div><strong>CGS<span>PAY</span></strong><small>PAYMENT HUB</small></div></div>
       <div className="workspace-switch"><span className="workspace-avatar">C</span><span><strong>CGS Workspace</strong><small>pay.cgs.my.id</small></span><ChevronDown size={15} /></div>
-      <div className="nav-label">WORKSPACE</div>
-      <nav className="main-nav" aria-label="Modul hub">
-        {MODULES.map(({ id, label, description, icon: Icon }) => <button key={id} className={`nav-item ${activeModule === id ? 'nav-item--active' : ''}`} onClick={() => openModule(id)}><span className="nav-icon"><Icon size={17} /></span><span className="nav-copy"><strong>{label}</strong><small>{description}</small></span>{activeModule === id && <span className="nav-active-dot" />}</button>)}
+      <div className="nav-label">PRIMARY NAVIGATION</div>
+      <nav className="main-nav" aria-label="Modul utama">
+        {PRIMARY_MODULES.map(({ id, label, description, icon: Icon }) => <button key={id} className={`nav-item ${activeModule === id ? 'nav-item--active' : ''}`} onClick={() => openModule(id)} aria-current={activeModule === id ? 'page' : undefined}><span className="nav-icon"><Icon size={17} /></span><span className="nav-copy"><strong>{label}</strong><small>{description}</small></span>{activeModule === id && <span className="nav-active-dot" />}</button>)}
       </nav>
-      <div className="sidebar-bottom"><div className="binding-card"><div className="binding-head"><Server size={15} /><span>Worker Runtime</span><i /></div><strong>Cloudflare Workers</strong><small>Database · D1 <code>bin-pay</code></small><div className="binding-foot"><span className="live-indicator" /> {overview?.environment?.toUpperCase() ?? 'STATUS CHECK'}</div></div><div className="sidebar-help"><span>Butuh bantuan?</span><button onClick={() => openModule('docs')}>Buka dokumentasi <ArrowUpRight size={13} /></button></div></div>
+      <div className="sidebar-bottom">
+        <button className="advanced-open-button" onClick={() => setDrawerOpen(true)} aria-expanded={drawerOpen}><Settings size={16} /><span><strong>Advanced modules</strong><small>Connector · Audit · Docs · Settings</small></span><ArrowUpRight size={15} /></button>
+        <div className="binding-card"><div className="binding-head"><Server size={15} /><span>Worker Runtime</span><i /></div><strong>Cloudflare Workers</strong><small>Database · D1 <code>bin-pay</code></small><div className="binding-foot"><span className="live-indicator" /> {overview?.environment?.toUpperCase() ?? 'STATUS CHECK'}</div></div>
+        <div className="sidebar-help"><span>Trust the signed event.</span><ShieldCheck size={14} /></div>
+      </div>
     </aside>
-    {drawerOpen && <button className="sidebar-backdrop" aria-label="Tutup menu" onClick={() => setDrawerOpen(false)} />}
+    {drawerOpen && <button className="sidebar-backdrop" aria-label="Tutup advanced modules" onClick={() => setDrawerOpen(false)} />}
+    <aside className={`advanced-drawer ${drawerOpen ? 'advanced-drawer--open' : ''}`} role="dialog" aria-modal={drawerOpen} aria-hidden={!drawerOpen} aria-label="Advanced modules">
+      <div className="advanced-drawer-head"><div className="brand-mark"><Settings size={19} /></div><div><span className="eyebrow">CGS PAYMENT HUB</span><strong>Advanced modules</strong></div><button className="button button--icon" onClick={() => setDrawerOpen(false)} aria-label="Tutup drawer"><X size={17} /></button></div>
+      <p>Tools operasional lanjutan. Navigasi utama tetap tersedia di tab Bridge, Mutasi, Daftar App, Aplikasi, dan Relay.</p>
+      <div className="nav-label">OPERATIONS</div>
+      <nav className="main-nav" aria-label="Advanced modules">
+        {ADVANCED_MODULES.map(({ id, label, description, icon: Icon }) => <button key={id} className={`nav-item ${activeModule === id ? 'nav-item--active' : ''}`} onClick={() => openModule(id)}><span className="nav-icon"><Icon size={17} /></span><span className="nav-copy"><strong>{label}</strong><small>{description}</small></span>{activeModule === id && <span className="nav-active-dot" />}</button>)}
+      </nav>
+      <div className="drawer-security-note"><ShieldCheck size={16} /><span>Trakteer ingress <code>X-Webhook-Token</code> and outgoing app relay <code>X-CGS-Signature</code> use separate credentials.</span></div>
+    </aside>
     <main className="main-area">
-      <header className="topbar"><div className="topbar-left"><button className="mobile-menu" onClick={() => setDrawerOpen(true)} aria-label="Buka menu"><Menu size={20} /></button><div className="breadcrumbs"><span>Workspace</span><b>/</b><strong>{selectedModule.label}</strong></div></div><div className="topbar-right"><div className="region-chip"><span className="live-indicator" /> CLOUDFLARE EDGE</div><form className="auth-form" onSubmit={connect}><label htmlFor="admin-key"><KeyRound size={14} /><span className="sr-only">Kunci admin</span></label><input id="admin-key" aria-label="Kunci admin" type="password" value={adminKey} onChange={(event) => setAdminKey(event.target.value)} placeholder="Admin key" autoComplete="off" /><button type="submit" disabled={connecting || !adminKey.trim()}>{connecting ? <RefreshCw size={14} className="spin" /> : connected ? 'Connected' : 'Connect'}</button></form></div></header>
+      <header className="topbar">
+        <div className="topbar-left"><button className="mobile-menu" onClick={() => setDrawerOpen(true)} aria-label="Buka advanced modules"><Menu size={20} /></button><div className="breadcrumbs"><span>CGS Workspace</span><b>/</b><strong>{selectedModule.label}</strong></div></div>
+        <div className="topbar-right"><div className="region-chip"><span className="live-indicator" /> CLOUDFLARE EDGE</div><button className="theme-toggle" type="button" onClick={() => setTheme((current) => current === 'dark' ? 'light' : 'dark')} aria-label={`Aktifkan mode ${theme === 'dark' ? 'terang' : 'gelap'}`} aria-pressed={theme === 'light'} title={`Mode ${theme === 'dark' ? 'terang' : 'gelap'}`}>{theme === 'dark' ? <Sun size={17} /> : <Moon size={17} />}<span className="sr-only">{theme === 'dark' ? 'Crisp light mode' : 'Dark slate mode'}</span></button><form className="auth-form" onSubmit={connect}><label htmlFor="admin-key"><KeyRound size={14} /><span className="sr-only">Kunci admin</span></label><input id="admin-key" aria-label="Kunci admin" type="password" value={adminKey} onChange={(event) => setAdminKey(event.target.value)} placeholder="Admin key" autoComplete="off" /><button type="submit" disabled={connecting || !adminKey.trim()}>{connecting ? <RefreshCw size={14} className="spin" /> : connected ? 'Connected' : 'Connect'}</button></form></div>
+      </header>
       <div className="page-content"><div className="page-heading"><div><div className="eyebrow">CGS PAYMENT ORCHESTRATION <span className="heading-divider">/</span> <span className="heading-current">{selectedModule.label.toUpperCase()}</span></div><h1>{activeModule === 'overview' ? 'Payment operations' : selectedModule.label}</h1><p>{activeModule === 'overview' ? 'Ringkasan transaksi, verifikasi provider, dan pengiriman event ke aplikasi.' : selectedModule.description}</p></div><div className="page-heading-meta"><span className="env-pill"><span className="live-indicator" /> {overview?.environment?.toUpperCase() ?? 'WORKER'}</span><button className="button button--icon" aria-label="Refresh data" onClick={() => void loadModule()} disabled={!connected || loading}><RefreshCw size={15} className={loading ? 'spin' : ''} /></button></div></div>
-        {error && <div className="alert alert--error"><AlertTriangle size={16} /><span>{error}</span><button onClick={() => setError('')} aria-label="Tutup"><X size={14} /></button></div>}
-        {notice && <div className="alert alert--success"><CheckCircle2 size={16} /><span>{notice}</span><button onClick={() => setNotice('')} aria-label="Tutup"><X size={14} /></button></div>}
         {!connected && <div className="connect-strip"><LockKeyhole size={16} /><span>Hubungkan dengan admin key untuk membaca atau mengubah konfigurasi. Key tidak disimpan setelah tab ditutup.</span><button onClick={() => document.getElementById('admin-key')?.focus()}>Masukkan key <ArrowUpRight size={13} /></button></div>}
         {content}
         <footer className="app-footer"><span>CGS PAYMENT HUB <i>·</i> WORKER + D1</span><span><ShieldCheck size={13} /> Trust the signed event, not the client.</span></footer>
       </div>
     </main>
+    <nav className="bottom-navigation" aria-label="Main navigation">
+      {PRIMARY_MODULES.map(({ id, label, icon: Icon }) => <button key={id} className={`bottom-nav-item ${activeModule === id ? 'bottom-nav-item--active' : ''}`} onClick={() => openModule(id)} aria-current={activeModule === id ? 'page' : undefined}><span className="bottom-nav-icon"><Icon size={19} /></span><span className="bottom-nav-label">{label}</span></button>)}
+    </nav>
+    <div className="snackbar-stack" aria-live="polite" aria-relevant="additions text">
+      {error && <div className="snackbar snackbar--error" role="alert"><AlertTriangle size={18} /><span>{error}</span><button onClick={() => setError('')} aria-label="Tutup notifikasi"><X size={16} /></button></div>}
+      {notice && <div className="snackbar snackbar--success" role="status"><CheckCircle2 size={18} /><span>{notice}</span><button onClick={() => setNotice('')} aria-label="Tutup notifikasi"><X size={16} /></button></div>}
+    </div>
   </div>;
 }
 

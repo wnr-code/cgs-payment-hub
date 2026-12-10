@@ -76,7 +76,7 @@ export async function verifyTrakteerWebhookSignature(
     throw new HttpError(401, 'provider_signature_required', 'Settlement memerlukan X-Trakteer-Signature HMAC; X-Webhook-Token hanya menerima acknowledgment.');
   }
   const suppliedSignature = signatureHeader.startsWith('sha256=') ? signatureHeader.slice(7) : signatureHeader;
-  const expectedSignature = await hmacHex(hmacSecret, rawBody);
+  const expectedSignature = await hmacHex(hmacSecret, rawBody, 31);
   if (!constantTimeHexEqual(suppliedSignature, expectedSignature)) {
     throw new HttpError(401, 'invalid_provider_signature', 'Signature Trakteer tidak valid.');
   }
@@ -171,7 +171,27 @@ export async function handleTrakteerWebhook(
   requestId: string,
 ): Promise<Response> {
   if (request.method !== 'POST') throw new HttpError(405, 'method_not_allowed', 'Gunakan POST.');
+  const signatureHeader = request.headers.get('x-trakteer-signature') || '';
+  const tokenHeader = request.headers.get('x-webhook-token') || '';
+  if (Boolean(signatureHeader) === Boolean(tokenHeader)) {
+    throw new HttpError(401, 'provider_auth_required', 'Kirim tepat satu header X-Webhook-Token untuk ingress Trakteer atau X-Trakteer-Signature dari trusted settlement adapter.');
+  }
   const { value, raw } = await readJson(request, 64 * 1024);
+
+  // Native Trakteer ingress uses its static shared token, not an HMAC signature.
+  // Prefer the Worker secret when configured; D1 remains a backward-compatible fallback.
+  if (tokenHeader && env.TRAKTEER_WEBHOOK_TOKEN) {
+    if (!constantTimeEqual(tokenHeader, env.TRAKTEER_WEBHOOK_TOKEN)) {
+      throw new HttpError(401, 'invalid_provider_token', 'Token webhook Trakteer tidak valid.');
+    }
+    return jsonResponse({
+      received: true,
+      accepted: false,
+      verified: false,
+      disposition: 'SIGNATURE_REQUIRED',
+    }, 202);
+  }
+
   const provider = await env['bin-pay'].prepare(
     `SELECT id, secret_ciphertext, is_active FROM provider_accounts
      WHERE provider = 'trakteer' AND account_key = 'primary' AND is_active = 1 LIMIT 1`,

@@ -40,7 +40,7 @@ export async function decryptTrakteerConnectorSecrets(
     return { hmacSecret: plaintext, nativeWebhookToken: plaintext };
   }
   if (
-    typeof bundle.hmac_secret !== 'string' || bundle.hmac_secret.length < 32 ||
+    typeof bundle.hmac_secret !== 'string' || bundle.hmac_secret.length < 31 ||
     typeof bundle.native_webhook_token !== 'string' || !bundle.native_webhook_token.trim() ||
     bundle.native_webhook_token.length > 256
   ) {
