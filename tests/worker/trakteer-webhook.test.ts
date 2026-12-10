@@ -1,51 +1,83 @@
 import { describe, expect, it } from 'vitest';
 import type { Env } from '../../src/worker/types';
-import { hmacHex } from '../../src/worker/crypto';
-import { handleTrakteerWebhook, verifyTrakteerWebhookSignature } from '../../src/worker/webhooks';
+import { encryptSecret, hmacHex } from '../../src/worker/crypto';
+import { decryptTrakteerConnectorSecrets, encryptTrakteerConnectorSecrets, type TrakteerConnectorSecrets } from '../../src/worker/trakteer-secrets';
+import { handleTrakteerWebhook, verifyTrakteerWebhookAuthentication, verifyTrakteerWebhookSignature } from '../../src/worker/webhooks';
+
+const encryptionKey = btoa(String.fromCharCode(...new Uint8Array(32).fill(7)));
+
+function databaseFor(ciphertext: string) {
+  const queries: string[] = [];
+  const database = {
+    prepare(query: string) {
+      queries.push(query);
+      return {
+        async first() {
+          return { id: 'prov_trakteer_primary', secret_ciphertext: ciphertext, is_active: 1 };
+        },
+      };
+    },
+  } as unknown as D1Database;
+  return { database, queries };
+}
+
+function nativeTestRequest(token: string) {
+  return new Request('https://pay.cgs.my.id/api/v1/webhooks/trakteer', {
+    method: 'POST',
+    headers: { 'content-type': 'application/json', 'X-Webhook-Token': token },
+    body: JSON.stringify({
+      transaction_id: 'trx-9001',
+      supporter_message: 'Pembayaran [CGSABC123DEFG]',
+      price: 15_000,
+      currency: 'IDR',
+      status: 'SUCCESS',
+    }),
+  });
+}
 
 describe('Trakteer webhook authentication and settlement policy', () => {
-  it('requires a valid raw-body HMAC signature for normalized settlement events', async () => {
-    const secret = 's'.repeat(32);
+  it('verifies HMAC with the signing secret and keeps it separate from the native token', async () => {
+    const secrets: TrakteerConnectorSecrets = {
+      hmacSecret: 's'.repeat(32),
+      nativeWebhookToken: 'native-provider-token',
+    };
     const rawBody = '{"id":"evt"}';
-    const signature = await hmacHex(secret, rawBody);
+    const signature = await hmacHex(secrets.hmacSecret, rawBody);
 
+    await expect(verifyTrakteerWebhookAuthentication(
+      new Headers({ 'X-Trakteer-Signature': `sha256=${signature}` }), rawBody, secrets,
+    )).resolves.toBe('hmac-sha256');
     await expect(verifyTrakteerWebhookSignature(
-      new Headers({ 'X-Trakteer-Signature': `sha256=${signature}` }), rawBody, secret,
+      new Headers({ 'X-Trakteer-Signature': `sha256=${signature}` }), rawBody, secrets.hmacSecret,
     )).resolves.toBeUndefined();
-    await expect(verifyTrakteerWebhookSignature(
-      new Headers({ 'X-Trakteer-Signature': '0'.repeat(64) }), rawBody, secret,
+    await expect(verifyTrakteerWebhookAuthentication(
+      new Headers({ 'X-Trakteer-Signature': '0'.repeat(64) }), rawBody, secrets,
     )).rejects.toMatchObject({ code: 'invalid_provider_signature' });
-    await expect(verifyTrakteerWebhookSignature(
-      new Headers({ 'X-Webhook-Token': secret }), rawBody, secret,
-    )).rejects.toMatchObject({ code: 'provider_signature_required' });
-    await expect(verifyTrakteerWebhookSignature(
-      new Headers({ 'X-Webhook-Token': secret, 'X-Trakteer-Signature': signature }), rawBody, secret,
-    )).rejects.toMatchObject({ code: 'provider_signature_required' });
+    await expect(verifyTrakteerWebhookAuthentication(
+      new Headers({ 'X-Trakteer-Signature': signature, 'X-Webhook-Token': secrets.nativeWebhookToken }), rawBody, secrets,
+    )).rejects.toMatchObject({ code: 'provider_auth_required' });
   });
 
-  it('acknowledges native shared-token tests with 202 regardless of token value and never reads D1', async () => {
-    const database = {
-      prepare() {
-        throw new Error('Native shared-token acknowledgment must not access D1.');
-      },
-    } as unknown as D1Database;
-    const request = new Request('https://pay.cgs.my.id/api/v1/webhooks/trakteer', {
-      method: 'POST',
-      headers: { 'content-type': 'application/json', 'X-Webhook-Token': 'the-native-token' },
-      body: JSON.stringify({
-        transaction_id: 'trx-9001',
-        supporter_message: 'Pembayaran [CGSABC123DEFG]',
-        price: 15_000,
-        currency: 'IDR',
-        status: 'SUCCESS',
-      }),
-    });
+  it('accepts only the configured native token for acknowledgment, without settling or writing events', async () => {
+    const secrets: TrakteerConnectorSecrets = {
+      hmacSecret: 'h'.repeat(32),
+      nativeWebhookToken: 'keep-the-existing-provider-token',
+    };
+    const ciphertext = await encryptTrakteerConnectorSecrets(secrets, encryptionKey);
+    const { database, queries } = databaseFor(ciphertext);
+
+    await expect(handleTrakteerWebhook(
+      nativeTestRequest('wrong-token'),
+      { 'bin-pay': database, CREDENTIALS_ENCRYPTION_KEY: encryptionKey } as unknown as Env,
+      {} as ExecutionContext,
+      'req_wrong_token',
+    )).rejects.toMatchObject({ code: 'invalid_provider_token' });
 
     const response = await handleTrakteerWebhook(
-      request,
-      { 'bin-pay': database } as unknown as Env,
+      nativeTestRequest(secrets.nativeWebhookToken),
+      { 'bin-pay': database, CREDENTIALS_ENCRYPTION_KEY: encryptionKey } as unknown as Env,
       {} as ExecutionContext,
-      'req_test',
+      'req_valid_token',
     );
 
     expect(response.status).toBe(202);
@@ -54,6 +86,18 @@ describe('Trakteer webhook authentication and settlement policy', () => {
       accepted: false,
       verified: false,
       disposition: 'SIGNATURE_REQUIRED',
+    });
+    expect(queries).toHaveLength(2);
+    expect(queries.every((query) => query.includes('FROM provider_accounts'))).toBe(true);
+  });
+
+  it('reads legacy encrypted secrets as both credentials until they are explicitly separated', async () => {
+    const legacySecret = 'legacy-shared-secret'.repeat(2);
+    const ciphertext = await encryptSecret(legacySecret, encryptionKey);
+
+    await expect(decryptTrakteerConnectorSecrets(ciphertext, encryptionKey)).resolves.toEqual({
+      hmacSecret: legacySecret,
+      nativeWebhookToken: legacySecret,
     });
   });
 });
