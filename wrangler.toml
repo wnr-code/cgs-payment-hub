@@ -14,6 +14,10 @@ ENVIRONMENT = "production"
 PUBLIC_BASE_URL = "https://preview.invalid"
 ENVIRONMENT = "preview"
 
+# Drain due webhook deliveries and expire pending payments once per minute.
+[triggers]
+crons = ["* * * * *"]
+
 [[d1_databases]]
 binding = "bin-pay"
 database_name = "paycgs-hub"
@@ -24,8 +28,4 @@ migrations_dir = "migrations"
 directory = "./dist"
 binding = "ASSETS"
 html_handling = "none"
-run_worker_first = ["/", "/api/*", "/checkout/*", "/cgs_payment_hub.html", "/checkout.html"]
-
-# This Cloudflare account is at the Workers Free limit of five Cron Triggers.
-# Maintenance therefore runs opportunistically on successful authenticated/API requests
-# and valid checkout reads; add a cron only after an account-level slot is available.
+run_worker_first = ["/", "/api/*", "/checkout/*", "/cgs_payment_hub.html", "/checkout.html", "/.well-known/assetlinks.json"]

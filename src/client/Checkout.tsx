@@ -109,7 +109,7 @@ export default function Checkout() {
               <span>{instructions?.total_price ? 'Perkiraan total transfer' : 'Nominal pembayaran'}</span>
               <strong>{formatCurrency(displayedAmount, info.currency)}</strong>
               <small>{instructions
-                ? `${instructions.payment_method_label} · ${instructions.units} unit × ${formatCurrency(instructions.unit_price, info.currency)}${info.requested_amount !== info.amount ? ` · nominal diminta ${formatCurrency(info.requested_amount, info.currency)}` : ''}`
+                ? `${instructions.payment_method_label} · nominal transaksi ${formatCurrency(instructions.amount, info.currency)}${info.requested_amount !== info.amount ? ` · nominal diminta ${formatCurrency(info.requested_amount, info.currency)}` : ''}`
                 : info.description || 'Pembayaran melalui CGS Payment Hub'}</small>
             </div>
             <div className={`checkout-status ${isPaid ? 'checkout-status--paid' : isPending ? 'checkout-status--pending' : 'checkout-status--closed'}`}>

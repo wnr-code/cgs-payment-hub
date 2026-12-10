@@ -26,6 +26,15 @@ function validateApplicationPrefix(value: unknown): string {
   return prefix;
 }
 
+function optionalCredential(value: unknown, field: string, maxLength: number): string | null {
+  if (value === undefined || value === null || value === '') return null;
+  if (typeof value !== 'string' || value.length > maxLength) {
+    throw new HttpError(400, 'invalid_request', `${field} harus berupa secret teks (maksimal ${maxLength} karakter).`);
+  }
+  // Credentials are opaque values: validate without trimming or normalizing them.
+  return value;
+}
+
 async function admin(request: Request, env: Env): Promise<AdminAuth> {
   return authenticateAdmin(request, env);
 }
@@ -269,8 +278,8 @@ export async function configureTrakteerConnector(request: Request, env: Env, req
   if (body.adapter_hmac_secret !== undefined && body.webhook_secret !== undefined && body.adapter_hmac_secret !== body.webhook_secret) {
     throw new HttpError(400, 'adapter_secret_conflict', 'Gunakan satu nilai untuk adapter_hmac_secret.');
   }
-  const submittedHmacSecret = optionalString(body.adapter_hmac_secret ?? body.webhook_secret, 'adapter_hmac_secret', 256);
-  const submittedNativeToken = optionalString(body.native_webhook_token, 'native_webhook_token', 256);
+  const submittedHmacSecret = optionalCredential(body.adapter_hmac_secret ?? body.webhook_secret, 'adapter_hmac_secret', 256);
+  const submittedNativeToken = optionalCredential(body.native_webhook_token, 'native_webhook_token', 256);
 
   const current = await env['bin-pay'].prepare(
     `SELECT creator_user_id, secret_ciphertext FROM provider_accounts WHERE provider = 'trakteer' AND account_key = 'primary' LIMIT 1`,

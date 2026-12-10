@@ -1,0 +1,49 @@
+# Daftar Fitur & Alur Logika — CGS Payment Hub
+
+Acuan proyek: Cloudflare Workers + D1 (`bin-pay` → `paycgs-hub`), satu akun Trakteer untuk multi-aplikasi (Quran Digital, Cybersecurity, Buku Tamu, Shortlink/Bio), PWA dan TWA Android.
+
+> Disalin sebagai acuan proyek dari spesifikasi pemilik. Nilai kredensial yang mungkin ada di sumber sengaja tidak disalin. Jangan menyimpan token Trakteer, admin key, atau `whSecret` di dokumentasi; fingerprint Android hanya dipasang pada Digital Asset Links setelah diterima dari pemilik keystore.
+
+## 1. Ingress Trakteer dan transisi `PAID`
+
+1. Trakteer mengirim `POST /api/v1/webhooks/trakteer` dengan `X-Webhook-Token` dan data transaksi native.
+2. Worker memeriksa token dari Worker secret `TRAKTEER_WEBHOOK_TOKEN` terlebih dahulu; bila tidak tersedia, gunakan token connector yang dienkripsi di D1. Token tidak valid harus gagal tertutup.
+3. `transaction_id` menjadi kunci idempotensi. Pengulangan identik dijawab `200` tanpa transisi kedua; penggunaan ID yang sama dengan body berbeda dicatat sebagai konflik.
+4. Korelasi referensi (misalnya `[QRN-…]`, `[SEC-…]`, `[BTM-…]`), nominal dan `IDR` harus cocok persis. Payment harus masih `PENDING` dan belum kedaluwarsa.
+5. Event native yang terautentikasi dapat mengubah payment dan order menjadi `PAID` tanpa menunggu settlement HMAC eksternal. Event, hasil, audit, dan relay disimpan di D1. Event berbeda yang berlomba pada payment yang sama tidak boleh tercatat `ACCEPTED` bila payment telah berubah.
+6. Webhook autentik yang sudah diproses atau ditolak secara deterministik dijawab `200` untuk mencegah retry provider yang tidak berguna; autentikasi salah tetap `401`.
+
+## 2. Outgoing relay dan retry otomatis
+
+1. Transisi `PAID` memasukkan payload ke outbox D1 untuk aplikasi yang terdaftar.
+2. Setiap aplikasi menggunakan `whSecret` miliknya sendiri. Worker menandatangani `timestamp + "." + rawBody` dengan HMAC-SHA256 dan mengirim `X-CGS-Signature`.
+3. Redirect tidak diikuti; request memiliki timeout. Respons `2xx` menandai `DELIVERED`; non-`2xx` atau kegagalan jaringan dijadwalkan ulang dengan backoff terbatas.
+4. Retry berjalan melalui Cron `* * * * *` dan juga dapat dipicu oleh request eligible. Outbox mencatat status, HTTP code, latency, attempt, dan waktu retry. Relay bersifat at-least-once sehingga penerima perlu mendeduplikasi event ID.
+
+## 3. Checkout CGS dan nominal bebas/ganjil
+
+1. Backend aplikasi memakai API key server-side dan `Idempotency-Key` untuk membuat intent IDR.
+2. Checkout publik berada di `https://pay.cgs.my.id/checkout/{token}`, tanpa login dan tanpa redirect ke Trakteer. Browser tidak dapat mengubah status pembayaran.
+3. QR/instruksi provider ditampilkan di halaman CGS. URL checkout provider tidak dikirim ke browser; jika QR inline tidak tersedia, sesi lokal gagal dengan aman.
+4. Nominal harus positif; nominal gratis Rp0 ditolak tanpa membuat order. Trakteer mensyaratkan whole unit, sehingga minimum dan langkah pembulatan mengikuti harga unit kreator yang aktif—bukan angka Rp5.000 yang di-hardcode dan bukan quantity pecahan. Jika kreator menetapkan Rp1.000/unit, `rounding: "up"` mengubah Rp500 menjadi Rp1.000 dan Rp1.500 menjadi Rp2.000. Jika unit kreator Rp2.500, minimum Rp2.500 dan Rp1.500 dibulatkan ke Rp2.500; jika unit Rp10.000 atau lebih, minimum mengikuti harga tersebut. `requested_amount` dan nominal yang dibebankan (`amount`) dicatat terpisah di D1 dan ditampilkan transparan. Minimum metode pembayaran yang lebih tinggi tetap berlaku.
+5. Status checkout diperbarui dari server setelah event terautentikasi; setelah `PAID`, pengguna dapat kembali ke `return_url` yang tervalidasi.
+
+## 4. Persistensi, sesi, dan riwayat setelah refresh
+
+- Ledger transaksi, event ingress (`payment_events`), audit, konfigurasi aplikasi, serta outbox/delivery disimpan di D1.
+- Setelah refresh, dashboard mengambil ulang data terbaru dari API/D1; jangan menyimpan respons finansial/API di localStorage atau cache service worker.
+- Preferensi non-sensitif seperti tema, modul aktif, pencarian, dan filter boleh disimpan di localStorage.
+- Jangan menyimpan admin key di localStorage; kunci hanya dipakai untuk menerbitkan sesi lalu dibuang dari memori UI. Sesi dashboard menggunakan cookie host-only `HttpOnly`, `Secure`, `SameSite=Strict` berumur 8 jam dan divalidasi server. Tombol keluar menghapus cookie browser; karena sesi bertanda tangan bersifat stateless, cookie yang sempat disalin tetap valid sampai kedaluwarsa.
+- Riwayat inbound payment event, audit, mutasi, serta outgoing delivery harus bisa dilihat kembali dari modul admin.
+
+## 5. PWA/TWA dan Digital Asset Links
+
+- PWA menyimpan shell dan aset statis saja. Checkout, `/api/*`, health, dan data keuangan selalu network-only.
+- `GET /.well-known/assetlinks.json` harus mengembalikan `application/json`. Sebelum Android owner memberikan nilai final, respons berupa daftar statement kosong yang valid.
+- Setelah tersedia, konfigurasi `TWA_ANDROID_PACKAGE_NAME` dan `TWA_ANDROID_SHA256_CERT_FINGERPRINTS` dari sumber Android/keystore yang berwenang. Jangan mengarang package name atau fingerprint.
+- Manifest tetap bertarget `pay.cgs.my.id`; association TWA baru aktif setelah kedua nilai resmi dipasang dan diverifikasi.
+
+## 6. Status operasional
+
+- Branch kerja mengikuti branch Arena aktif. Jangan merge, deploy produksi, atau menjalankan migrasi D1 remote tanpa persetujuan eksplisit.
+- Migration D1 remote `0003` telah diterapkan dan diverifikasi sebelum pekerjaan lanjutan ini; perubahan baru tidak boleh mengasumsikan izin untuk migrasi remote berikutnya.

@@ -169,13 +169,21 @@ export function planTrakteerUnits(requestedAmount: number, unitPrice: number, ro
   if (!Number.isSafeInteger(unitPrice) || unitPrice <= 0) {
     throw new HttpError(503, 'trakteer_unit_price_invalid', 'Harga unit Trakteer tidak valid.');
   }
+
+  // Trakteer charges whole creator-defined units. The live creator unit price
+  // is therefore both the minimum and the rounding step (it may be Rp1,000,
+  // Rp2,500, Rp10,000, Rp45,000, or another value set by that creator).
   const units = Math.max(1, Math.ceil(requestedAmount / unitPrice));
   const amount = units * unitPrice;
   if (!Number.isSafeInteger(units) || !Number.isSafeInteger(amount) || amount > MAX_PAYMENT_AMOUNT) {
     throw new HttpError(400, 'amount_over_limit', 'Nominal pembayaran melewati batas maksimum Trakteer.');
   }
   if (amount !== requestedAmount && rounding !== 'up') {
-    throw new HttpError(400, 'amount_not_unit_multiple', `Nominal harus kelipatan harga unit Trakteer (Rp ${unitPrice.toLocaleString('id-ID')}). Kirim rounding:"up" untuk membulatkan ke atas.`);
+    throw new HttpError(
+      400,
+      'amount_requires_rounding',
+      `Minimum adalah satu unit kreator (Rp ${unitPrice.toLocaleString('id-ID')}); nominal harus kelipatan harga unit Trakteer. Kirim rounding:"up" untuk membulatkan ke atas.`,
+    );
   }
   return { units, amount, requested_amount: requestedAmount, unit_price: unitPrice };
 }

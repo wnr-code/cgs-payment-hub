@@ -1,0 +1,263 @@
+import { beforeEach, describe, expect, it, vi } from 'vitest';
+import type { Env } from '../../src/worker/types';
+
+const trakteerMocks = vi.hoisted(() => ({
+  getSupportedTrakteerMethod: vi.fn(),
+  getTrakteerUnitPrice: vi.fn(),
+  createTrakteerSession: vi.fn(),
+}));
+
+vi.mock('../../src/worker/trakteer', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('../../src/worker/trakteer')>();
+  return {
+    ...actual,
+    getSupportedTrakteerMethod: trakteerMocks.getSupportedTrakteerMethod,
+    getTrakteerUnitPrice: trakteerMocks.getTrakteerUnitPrice,
+    createTrakteerSession: trakteerMocks.createTrakteerSession,
+  };
+});
+
+import { createPayment } from '../../src/worker/payments';
+
+const apiKey = `cgs_live_test_${'a'.repeat(36)}`;
+const checkoutSecret = 'checkout-create-test-secret-long-enough-for-hmac';
+const method = { id: 'qris', label: 'QRIS', min_price: 1000, max_price: null };
+
+function paymentCreationEnv() {
+  const queries: Array<{ sql: string; bindings: unknown[] }> = [];
+  const state: {
+    idempotency: { request_hash: string; order_id: string; payment_id: string } | null;
+    order: Record<string, unknown> | null;
+    payment: Record<string, unknown> | null;
+  } = { idempotency: null, order: null, payment: null };
+
+  const database = {
+    prepare(sql: string) {
+      let bindings: unknown[] = [];
+      const statement = {
+        bind(...values: unknown[]) {
+          bindings = values;
+          return statement;
+        },
+        async first<T>() {
+          queries.push({ sql, bindings });
+          if (sql.includes('FROM application_credentials c')) {
+            return { credential_id: 'cred_test', app_id: 'app_test', app_name: 'Quran Digital' } as T;
+          }
+          if (sql.includes('SELECT request_hash, order_id, payment_id FROM idempotency_records')) {
+            return state.idempotency as T | null;
+          }
+          if (sql.includes('SELECT id FROM orders WHERE app_id = ? AND external_reference')) return null;
+          if (sql.includes('FROM provider_accounts p')) {
+            return {
+              id: 'prov_trakteer_primary',
+              creator_user_id: 'creator-test-id',
+              prefix: 'QRN',
+              webhook_url: 'https://quran.cgs.my.id/api/payment-webhook',
+            } as T;
+          }
+          if (sql.includes('SELECT request_hash, payment_id FROM idempotency_records')) {
+            return state.idempotency as T | null;
+          }
+          if (sql.includes('FROM payments p') && sql.includes('JOIN applications a')) {
+            return state.payment as T | null;
+          }
+          return null;
+        },
+        async run() {
+          queries.push({ sql, bindings });
+          if (sql.includes('INSERT INTO idempotency_records')) {
+            state.idempotency ??= {
+              request_hash: String(bindings[2]),
+              order_id: String(bindings[3]),
+              payment_id: String(bindings[4]),
+            };
+          } else if (sql.includes('INSERT INTO orders')) {
+            state.order = {
+              id: bindings[0], app_id: bindings[1], external_reference: bindings[2],
+              reference_code: bindings[3], amount: bindings[4], currency: bindings[5], status: 'PENDING',
+            };
+          } else if (sql.includes('INSERT INTO payments')) {
+            state.payment = {
+              id: bindings[0], order_id: bindings[1], app_id: bindings[2], reference_code: bindings[3],
+              amount: bindings[4], requested_amount: bindings[5], currency: bindings[6], status: 'PENDING',
+              checkout_token_hash: bindings[7], provider_account_id: bindings[8], expires_at: bindings[9],
+              created_at: bindings[10], updated_at: bindings[11], paid_at: null, provider_reference: null,
+              instructions_json: null, order_description: 'Test payment',
+              external_reference: bindings[2], return_url: null, app_name: 'Quran Digital',
+            };
+          } else if (sql.includes('UPDATE payments SET instructions_json')) {
+            if (state.payment) state.payment.instructions_json = bindings[0];
+          }
+          return { success: true, meta: { changes: 1 } };
+        },
+      };
+      return statement;
+    },
+    async batch(statements: Array<{ run: () => Promise<unknown> }>) {
+      for (const statement of statements) await statement.run();
+      return [];
+    },
+  } as unknown as D1Database;
+
+  // The batch statements are captured and applied by this wrapper so the test
+  // can assert the exact requested and charged amounts written to D1.
+  const env = {
+    'bin-pay': database,
+    CHECKOUT_TOKEN_SECRET: checkoutSecret,
+    ENVIRONMENT: 'development',
+  } as unknown as Env;
+  return { env, queries, state };
+}
+
+describe('payment creation and explicit rounding', () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+    trakteerMocks.getSupportedTrakteerMethod.mockResolvedValue(method);
+    trakteerMocks.getTrakteerUnitPrice.mockResolvedValue(1000);
+    trakteerMocks.createTrakteerSession.mockResolvedValue({
+      provider: 'trakteer',
+      payment_method: 'qris',
+      payment_method_label: 'QRIS',
+      units: 1,
+      unit_price: 1000,
+      requested_amount: 500,
+      amount: 1000,
+      total_price: 1200,
+      checkout_url: null,
+      qr_string: '000201synthetic-qr',
+    });
+  });
+
+  it('rounds Rp500 only to Rp1,000, records both amounts, and returns CGS checkout only', async () => {
+    const { env, queries, state } = paymentCreationEnv();
+    const response = await createPayment(
+      new Request('https://pay.cgs.my.id/api/v1/payments/create', {
+        method: 'POST',
+        headers: {
+          authorization: `Bearer ${apiKey}`,
+          'idempotency-key': 'order-key-500',
+          'content-type': 'application/json',
+        },
+        body: JSON.stringify({
+          amount: 500,
+          currency: 'IDR',
+          payment_method: 'qris',
+          rounding: 'up',
+          external_reference: 'ORDER-500',
+        }),
+      }),
+      env,
+    );
+    const payload = await response.json() as Record<string, unknown> & {
+      payment_instructions: Record<string, unknown>;
+    };
+
+    expect(response.status).toBe(201);
+    expect(state.order).toMatchObject({ amount: 1000, currency: 'IDR', status: 'PENDING' });
+    expect(state.payment).toMatchObject({
+      amount: 1000,
+      requested_amount: 500,
+      currency: 'IDR',
+      status: 'PENDING',
+    });
+    expect(JSON.parse(String(state.payment?.instructions_json))).toMatchObject({
+      requested_amount: 500,
+      amount: 1000,
+      units: 1,
+      unit_price: 1000,
+    });
+    const paymentInsert = queries.find(({ sql }) => sql.includes('INSERT INTO payments'));
+    expect(paymentInsert?.bindings[4]).toBe(1000);
+    expect(paymentInsert?.bindings[5]).toBe(500);
+    expect(payload).toMatchObject({
+      amount: 1000,
+      requested_amount: 500,
+      currency: 'IDR',
+      status: 'PENDING',
+      provider_checkout_ready: true,
+      payment_instructions: { checkout_url: null, qr_string: '000201synthetic-qr' },
+    });
+    expect(payload.checkout_url).toMatch(/^https:\/\/pay\.cgs\.my\.id\/checkout\//);
+    expect(JSON.stringify(payload)).not.toContain('trakteer.id');
+    expect(trakteerMocks.createTrakteerSession).toHaveBeenCalledWith(expect.objectContaining({
+      requestedAmount: 500,
+      plan: { units: 1, amount: 1000, requested_amount: 500, unit_price: 1000 },
+    }));
+  });
+
+  it('rounds Rp1,500 to Rp2,000 at the creator price of Rp1,000 per unit', async () => {
+    const { env, state } = paymentCreationEnv();
+    trakteerMocks.createTrakteerSession.mockResolvedValueOnce({
+      provider: 'trakteer',
+      payment_method: 'qris',
+      payment_method_label: 'QRIS',
+      units: 2,
+      unit_price: 1000,
+      requested_amount: 1500,
+      amount: 2000,
+      total_price: 2100,
+      checkout_url: null,
+      qr_string: '000201synthetic-qr',
+    });
+
+    const response = await createPayment(
+      new Request('https://pay.cgs.my.id/api/v1/payments/create', {
+        method: 'POST',
+        headers: {
+          authorization: `Bearer ${apiKey}`,
+          'idempotency-key': 'order-key-1500',
+          'content-type': 'application/json',
+        },
+        body: JSON.stringify({ amount: 1500, currency: 'IDR', payment_method: 'qris', rounding: 'up' }),
+      }),
+      env,
+    );
+    const payload = await response.json() as Record<string, unknown>;
+
+    expect(response.status).toBe(201);
+    expect(state.order).toMatchObject({ amount: 2000, status: 'PENDING' });
+    expect(state.payment).toMatchObject({ amount: 2000, requested_amount: 1500, status: 'PENDING' });
+    expect(payload).toMatchObject({ amount: 2000, requested_amount: 1500, status: 'PENDING' });
+    expect(trakteerMocks.createTrakteerSession).toHaveBeenCalledWith(expect.objectContaining({
+      requestedAmount: 1500,
+      plan: { units: 2, amount: 2000, requested_amount: 1500, unit_price: 1000 },
+    }));
+  });
+
+  it('rejects a zero/free amount without persisting an order or payment', async () => {
+    const { env, state } = paymentCreationEnv();
+    await expect(createPayment(
+      new Request('https://pay.cgs.my.id/api/v1/payments/create', {
+        method: 'POST',
+        headers: {
+          authorization: `Bearer ${apiKey}`,
+          'idempotency-key': 'order-key-free',
+          'content-type': 'application/json',
+        },
+        body: JSON.stringify({ amount: 0, currency: 'IDR', payment_method: 'qris', rounding: 'up' }),
+      }),
+      env,
+    )).rejects.toMatchObject({ code: 'invalid_amount' });
+    expect(state.payment).toBeNull();
+    expect(state.order).toBeNull();
+  });
+
+  it('does not silently round when the caller omits the explicit rounding mode', async () => {
+    const { env, state } = paymentCreationEnv();
+    await expect(createPayment(
+      new Request('https://pay.cgs.my.id/api/v1/payments/create', {
+        method: 'POST',
+        headers: {
+          authorization: `Bearer ${apiKey}`,
+          'idempotency-key': 'order-key-no-round',
+          'content-type': 'application/json',
+        },
+        body: JSON.stringify({ amount: 500, currency: 'IDR', payment_method: 'qris' }),
+      }),
+      env,
+    )).rejects.toMatchObject({ code: 'amount_requires_rounding' });
+    expect(state.payment).toBeNull();
+    expect(state.order).toBeNull();
+  });
+});

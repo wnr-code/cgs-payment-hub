@@ -83,18 +83,34 @@ describe('Trakteer SDK adapter', () => {
     await expect(getTrakteerUnitPrice('creator-1')).rejects.toMatchObject({ code: 'trakteer_unit_price_invalid' });
   });
 
-  it('requires an exact unit multiple unless rounding up is explicit and enforces method bounds', async () => {
-    expect(planTrakteerUnits(10_000, 5000, null)).toEqual({
-      units: 2, amount: 10_000, requested_amount: 10_000, unit_price: 5000,
+  it('rounds using the creator-defined whole-unit price and enforces method bounds', async () => {
+    expect(planTrakteerUnits(10_000, 1000, null)).toEqual({
+      units: 10, amount: 10_000, requested_amount: 10_000, unit_price: 1000,
     });
-    expect(() => planTrakteerUnits(7500, 5000, null)).toThrow(/kelipatan harga unit/);
-    expect(planTrakteerUnits(7500, 5000, 'up')).toMatchObject({ units: 2, amount: 10_000, requested_amount: 7500 });
-    expect(() => planTrakteerUnits(1500, 5000, null)).toThrow(/kelipatan harga unit/);
-    expect(planTrakteerUnits(1500, 5000, 'up')).toEqual({
-      units: 1, amount: 5000, requested_amount: 1500, unit_price: 5000,
+    expect(() => planTrakteerUnits(7500, 1000, null)).toThrow(/Rp 1.000/);
+    expect(planTrakteerUnits(7500, 1000, 'up')).toEqual({
+      units: 8, amount: 8000, requested_amount: 7500, unit_price: 1000,
     });
+    expect(() => planTrakteerUnits(1500, 1000, null)).toThrow(/Rp 1.000/);
+    expect(() => planTrakteerUnits(0, 1000, 'up')).toThrow(/antara 1 dan/);
+    expect(planTrakteerUnits(1500, 1000, 'up')).toEqual({
+      units: 2, amount: 2000, requested_amount: 1500, unit_price: 1000,
+    });
+    const belowMinimumRequest = planTrakteerUnits(500, 1000, 'up');
+    expect(belowMinimumRequest).toEqual({ units: 1, amount: 1000, requested_amount: 500, unit_price: 1000 });
+
+    for (const unitPrice of [2500, 10_000, 20_000, 45_000]) {
+      expect(planTrakteerUnits(500, unitPrice, 'up')).toEqual({
+        units: 1, amount: unitPrice, requested_amount: 500, unit_price: unitPrice,
+      });
+    }
+    expect(planTrakteerUnits(1500, 2500, 'up')).toEqual({
+      units: 1, amount: 2500, requested_amount: 1500, unit_price: 2500,
+    });
+
     const method = await getSupportedTrakteerMethod('qris');
     expect(() => validateTrakteerMethodAmount(method, 500)).toThrow(/Nominal minimal/);
+    expect(() => validateTrakteerMethodAmount(method, belowMinimumRequest.amount)).not.toThrow();
   });
 
   it('creates a private provider session with a reference code and persists only payment instructions', async () => {
@@ -120,6 +136,32 @@ describe('Trakteer SDK adapter', () => {
       'creator-1', 'qris', 3,
       expect.objectContaining({ support_message: '[CGSABC123DEFG]', is_private: true, is_anonym: true }),
       expect.objectContaining({ fetch: expect.any(Function) }),
+    );
+  });
+
+  it('creates one whole creator-defined minimum unit for a below-unit request', async () => {
+    const method = await getSupportedTrakteerMethod('qris');
+    const plan = planTrakteerUnits(500, 1000, 'up');
+    sdk.getTotalAmount.mockResolvedValueOnce({ total_price: 1200 });
+
+    await createTrakteerSession({
+      creatorUserId: 'creator-1',
+      paymentMethod: 'qris',
+      referenceCode: 'CGSABC123DEFG',
+      phone: null,
+      cashtag: null,
+      requestedAmount: 500,
+      plan,
+      method,
+    });
+
+    expect(sdk.createPayment).toHaveBeenCalledWith(
+      'creator-1', 'qris', 1,
+      expect.objectContaining({ support_message: '[CGSABC123DEFG]' }),
+      expect.objectContaining({ fetch: expect.any(Function) }),
+    );
+    expect(sdk.getTotalAmount).toHaveBeenCalledWith(
+      'qris', 1000, true, expect.objectContaining({ fetch: expect.any(Function) }),
     );
   });
 
