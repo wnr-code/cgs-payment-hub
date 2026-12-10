@@ -1,4 +1,4 @@
-import { decryptSecret, constantTimeEqual, constantTimeHexEqual, hmacHex, randomId, sha256Hex } from './crypto';
+import { decryptSecret, constantTimeHexEqual, hmacHex, randomId, sha256Hex } from './crypto';
 import { writeAudit } from './audit';
 import { HttpError } from './errors';
 import { jsonResponse, readJson } from './http';
@@ -64,26 +64,21 @@ function parseProviderEvent(value: unknown): VerifiedEventInput {
   };
 }
 
-export async function verifyTrakteerWebhookAuthentication(
+export async function verifyTrakteerWebhookSignature(
   headers: Headers,
   rawBody: string,
   secret: string,
-): Promise<'hmac-sha256' | 'shared-token'> {
+): Promise<void> {
   const signatureHeader = headers.get('x-trakteer-signature') || '';
   const tokenHeader = headers.get('x-webhook-token') || '';
-  if (Boolean(signatureHeader) === Boolean(tokenHeader)) {
-    throw new HttpError(401, 'provider_auth_required', 'Kirim tepat satu header X-Webhook-Token (acknowledgment saja) atau X-Trakteer-Signature (HMAC untuk settlement).');
-  }
-  if (tokenHeader) {
-    if (!constantTimeEqual(tokenHeader, secret)) throw new HttpError(401, 'invalid_provider_token', 'Token webhook Trakteer tidak valid.');
-    return 'shared-token';
+  if (!signatureHeader || tokenHeader) {
+    throw new HttpError(401, 'provider_signature_required', 'Settlement memerlukan X-Trakteer-Signature HMAC; X-Webhook-Token hanya menerima acknowledgment.');
   }
   const suppliedSignature = signatureHeader.startsWith('sha256=') ? signatureHeader.slice(7) : signatureHeader;
   const expectedSignature = await hmacHex(secret, rawBody);
   if (!constantTimeHexEqual(suppliedSignature, expectedSignature)) {
     throw new HttpError(401, 'invalid_provider_signature', 'Signature Trakteer tidak valid.');
   }
-  return 'hmac-sha256';
 }
 
 async function getPaymentByReference(env: Env, event: VerifiedEventInput): Promise<PaymentRow | null> {
@@ -155,6 +150,20 @@ export async function handleTrakteerWebhook(
   requestId: string,
 ): Promise<Response> {
   if (request.method !== 'POST') throw new HttpError(405, 'method_not_allowed', 'Gunakan POST.');
+  const signatureHeader = request.headers.get('x-trakteer-signature') || '';
+  const tokenHeader = request.headers.get('x-webhook-token') || '';
+  if (Boolean(signatureHeader) === Boolean(tokenHeader)) {
+    throw new HttpError(401, 'provider_auth_required', 'Kirim tepat satu header X-Webhook-Token (acknowledgment saja) atau X-Trakteer-Signature (HMAC untuk settlement).');
+  }
+  if (tokenHeader) {
+    return jsonResponse({
+      received: true,
+      accepted: false,
+      verified: false,
+      disposition: 'SIGNATURE_REQUIRED',
+    }, 202);
+  }
+
   const { value, raw } = await readJson(request, 64 * 1024);
   const provider = await env['bin-pay'].prepare(
     `SELECT id, secret_ciphertext, is_active FROM provider_accounts
@@ -163,15 +172,7 @@ export async function handleTrakteerWebhook(
   if (!provider) throw new HttpError(503, 'provider_not_configured', 'Trakteer Connector belum dikonfigurasi.');
   if (!env.CREDENTIALS_ENCRYPTION_KEY) throw new HttpError(503, 'encryption_not_configured', 'Secret enkripsi belum dikonfigurasi.');
   const secret = await decryptSecret(provider.secret_ciphertext, env.CREDENTIALS_ENCRYPTION_KEY);
-  const authMethod = await verifyTrakteerWebhookAuthentication(request.headers, raw, secret);
-  if (authMethod !== 'hmac-sha256') {
-    return jsonResponse({
-      received: true,
-      accepted: false,
-      verified: false,
-      disposition: 'SIGNATURE_REQUIRED',
-    }, 202);
-  }
+  await verifyTrakteerWebhookSignature(request.headers, raw, secret);
   const event = parseProviderEvent(value);
   const bodyHash = await sha256Hex(raw);
   const existing = await env['bin-pay'].prepare(
