@@ -58,12 +58,33 @@ export function validateWebhookUrl(value: unknown): string | null {
   } catch {
     throw new HttpError(400, 'invalid_webhook_url', 'URL webhook tidak valid.');
   }
-  const hostname = url.hostname.toLowerCase().replace(/^\[|\]$/g, '');
+  const hostname = url.hostname.toLowerCase().replace(/^\[|\]$/g, '').replace(/\.$/, '');
   const ipLiteral = hostname.includes(':') || /^\d+(?:\.\d+){0,3}$/.test(hostname);
   if (url.protocol !== 'https:' || url.username || url.password || url.hash || ipLiteral || !hostname.includes('.') ||
       hostname === 'localhost' || hostname.endsWith('.localhost') || hostname.endsWith('.local') ||
       hostname.endsWith('.internal') || isPrivateIpv4(hostname)) {
     throw new HttpError(400, 'invalid_webhook_url', 'Webhook harus memakai HTTPS dan hostname publik tanpa kredensial atau alamat privat.');
+  }
+  return url.toString();
+}
+
+export function validateReturnUrl(value: unknown): string | null {
+  if (value === undefined || value === null || value === '') return null;
+  if (typeof value !== 'string' || value.length > 2048) {
+    throw new HttpError(400, 'invalid_return_url', 'return_url tidak valid.');
+  }
+  let url: URL;
+  try {
+    url = new URL(value);
+  } catch {
+    throw new HttpError(400, 'invalid_return_url', 'return_url tidak valid.');
+  }
+  const hostname = url.hostname.toLowerCase().replace(/^\[|\]$/g, '').replace(/\.$/, '');
+  const ipLiteral = hostname.includes(':') || /^\d+(?:\.\d+){0,3}$/.test(hostname);
+  if (url.protocol !== 'https:' || url.username || url.password || ipLiteral || !hostname.includes('.') ||
+      hostname === 'localhost' || hostname.endsWith('.localhost') || hostname.endsWith('.local') ||
+      hostname.endsWith('.internal') || isPrivateIpv4(hostname)) {
+    throw new HttpError(400, 'invalid_return_url', 'return_url harus memakai HTTPS dan hostname publik tanpa kredensial atau alamat privat.');
   }
   return url.toString();
 }

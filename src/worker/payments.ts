@@ -2,7 +2,7 @@ import { authenticateApp } from './auth';
 import { randomId, sha256Hex, deriveCheckoutToken, hmacHex } from './crypto';
 import { HttpError } from './errors';
 import { jsonResponse, readJson } from './http';
-import { asRecord, optionalString, positiveInteger, validateCurrency, validateMetadata } from './validation';
+import { asRecord, optionalString, positiveInteger, validateCurrency, validateMetadata, validateReturnUrl, validateWebhookUrl } from './validation';
 import type { AppAuth, Env, PaymentRow } from './types';
 import {
   createTrakteerSession,
@@ -19,6 +19,7 @@ interface CreateInput {
   currency: 'IDR';
   description: string | null;
   externalReference: string | null;
+  returnUrl: string | null;
   metadata: Record<string, unknown> | null;
   paymentMethod: string;
   rounding: 'up' | null;
@@ -48,6 +49,7 @@ function parseCreateInput(value: unknown, auth: AppAuth): CreateInput {
   const currency = validateCurrency(body.currency);
   const description = optionalString(body.description, 'description', 250);
   const externalReference = optionalString(body.external_reference ?? body.client_reference_id, 'external_reference', 128);
+  const returnUrl = validateReturnUrl(body.return_url);
   const metadata = validateMetadata(body.metadata);
   if (body.payment_method !== undefined && body.method !== undefined && body.payment_method !== body.method) {
     throw new HttpError(400, 'payment_method_conflict', 'Gunakan satu nilai yang sama untuk payment_method dan method.');
@@ -64,7 +66,7 @@ function parseCreateInput(value: unknown, auth: AppAuth): CreateInput {
   const phone = optionalString(body.phone, 'phone', 20);
   const cashtag = optionalString(body.cashtag, 'cashtag', 64);
   validateTrakteerMethodFields(paymentMethod, phone, cashtag);
-  return { amount, currency, description, externalReference, metadata, paymentMethod, rounding: roundingValue === 'up' ? 'up' : null, phone, cashtag };
+  return { amount, currency, description, externalReference, returnUrl, metadata, paymentMethod, rounding: roundingValue === 'up' ? 'up' : null, phone, cashtag };
 }
 
 function baseUrlFor(request: Request, env: Env): string {
@@ -90,7 +92,7 @@ async function loadPayment(env: Env, appId: string, paymentId: string): Promise<
     `SELECT p.id, p.order_id, p.app_id, p.reference_code, p.amount, p.currency, p.status,
             p.checkout_token_hash, p.expires_at, p.created_at, p.updated_at, p.paid_at,
             p.provider_reference, p.instructions_json, p.requested_amount, o.description AS order_description,
-            o.external_reference, a.name AS app_name
+            o.external_reference, o.return_url, a.name AS app_name
      FROM payments p
      JOIN orders o ON o.id = p.order_id
      JOIN applications a ON a.id = p.app_id
@@ -102,8 +104,16 @@ function parseTrakteerInstructions(value: string | null): TrakteerPaymentInstruc
   if (!value) return null;
   try {
     const parsed = JSON.parse(value) as Partial<TrakteerPaymentInstructions>;
-    if (parsed.provider !== 'trakteer' || typeof parsed.checkout_url !== 'string') return null;
-    return parsed as TrakteerPaymentInstructions;
+    if (parsed.provider !== 'trakteer') return null;
+    const qrString = typeof parsed.qr_string === 'string' && parsed.qr_string.length <= 2000 &&
+      /^[\x20-\x7E]+$/.test(parsed.qr_string)
+      ? parsed.qr_string
+      : null;
+    return {
+      ...parsed,
+      checkout_url: null,
+      qr_string: qrString,
+    } as TrakteerPaymentInstructions;
   } catch {
     return null;
   }
@@ -131,8 +141,9 @@ async function responseForPayment(
     status: payment.status,
     expires_at: payment.expires_at,
     created_at: payment.created_at,
+    return_url: payment.return_url ?? null,
     payment_instructions: paymentInstructions,
-    provider_checkout_ready: Boolean(paymentInstructions),
+    provider_checkout_ready: Boolean(paymentInstructions?.qr_string),
   };
   if (checkoutToken) {
     response.checkout_token = checkoutToken;
@@ -163,6 +174,7 @@ export async function createPayment(request: Request, env: Env): Promise<Respons
     currency: input.currency,
     description: input.description,
     external_reference: input.externalReference,
+    return_url: input.returnUrl,
     metadata: input.metadata,
     payment_method: input.paymentMethod,
     rounding: input.rounding,
@@ -192,11 +204,23 @@ export async function createPayment(request: Request, env: Env): Promise<Respons
   }
 
   const provider = await env['bin-pay'].prepare(
-    `SELECT id, creator_user_id FROM provider_accounts
-     WHERE provider = 'trakteer' AND account_key = 'primary' AND is_active = 1 LIMIT 1`,
-  ).first<{ id: string; creator_user_id: string | null }>();
+    `SELECT p.id, p.creator_user_id, a.prefix, a.webhook_url FROM provider_accounts p
+     JOIN applications a ON a.id = ?
+     WHERE p.provider = 'trakteer' AND p.account_key = 'primary' AND p.is_active = 1 LIMIT 1`,
+  ).bind(auth.appId).first<{ id: string; creator_user_id: string | null; prefix: string | null; webhook_url: string | null }>();
   if (!provider?.creator_user_id) {
-    throw new HttpError(503, 'trakteer_not_configured', 'Konfigurasikan Creator user ID dan webhook secret Trakteer di dashboard admin terlebih dahulu.');
+    throw new HttpError(503, 'trakteer_not_configured', 'Konfigurasikan Creator user ID dan token webhook Trakteer di dashboard admin terlebih dahulu.');
+  }
+  if (!provider.prefix || !/^[A-Z0-9]{2,5}$/.test(provider.prefix)) {
+    throw new HttpError(503, 'application_prefix_not_configured', 'Aplikasi belum memiliki prefix korelasi. Atur prefix 2–5 karakter di dashboard admin sebelum membuat payment.');
+  }
+  if (!provider.webhook_url) {
+    throw new HttpError(503, 'application_webhook_not_configured', 'Aplikasi belum memiliki URL relay HTTPS. Atur webhook URL di dashboard admin sebelum membuat payment.');
+  }
+  try {
+    validateWebhookUrl(provider.webhook_url);
+  } catch {
+    throw new HttpError(503, 'application_webhook_invalid', 'URL relay aplikasi tidak valid. Perbarui ke URL HTTPS publik melalui dashboard admin sebelum membuat payment.');
   }
 
   const [method, unitPrice] = await Promise.all([
@@ -208,7 +232,8 @@ export async function createPayment(request: Request, env: Env): Promise<Respons
 
   const orderId = randomId('ord');
   const paymentId = randomId('pay');
-  const referenceCode = `CGS${crypto.randomUUID().replace(/-/g, '').slice(0, 10).toUpperCase()}`;
+  const referenceSuffix = crypto.randomUUID().replace(/-/g, '').slice(0, 10).toUpperCase();
+  const referenceCode = `${provider.prefix}-${referenceSuffix}`;
   const checkoutToken = await deriveCheckoutToken(paymentId, env.CHECKOUT_TOKEN_SECRET);
   const checkoutTokenHash = await sha256Hex(checkoutToken);
   const now = new Date();
@@ -225,14 +250,14 @@ export async function createPayment(request: Request, env: Env): Promise<Respons
     ).bind(auth.appId, idemKey, requestHash, orderId, paymentId, nowIso, idempotencyExpiresAt),
     env['bin-pay'].prepare(
       `INSERT INTO orders
-         (id, app_id, external_reference, reference_code, amount, currency, description, metadata_json, status, created_at, updated_at)
-       SELECT ?, ?, ?, ?, ?, ?, ?, ?, 'PENDING', ?, ?
+         (id, app_id, external_reference, reference_code, amount, currency, description, metadata_json, return_url, status, created_at, updated_at)
+       SELECT ?, ?, ?, ?, ?, ?, ?, ?, ?, 'PENDING', ?, ?
        WHERE EXISTS (
          SELECT 1 FROM idempotency_records
          WHERE app_id = ? AND idempotency_key = ? AND request_hash = ? AND payment_id = ?
        )`,
     ).bind(orderId, auth.appId, input.externalReference, referenceCode, plan.amount, input.currency,
-      input.description, metadataJson, nowIso, nowIso, auth.appId, idemKey, requestHash, paymentId),
+      input.description, metadataJson, input.returnUrl, nowIso, nowIso, auth.appId, idemKey, requestHash, paymentId),
     env['bin-pay'].prepare(
       `INSERT INTO payments
          (id, order_id, app_id, reference_code, amount, requested_amount, currency, status, checkout_token_hash,
@@ -270,6 +295,9 @@ export async function createPayment(request: Request, env: Env): Promise<Respons
       plan,
       method,
     });
+    if (!instructions.qr_string) {
+      throw new HttpError(502, 'trakteer_inline_checkout_unavailable', 'Trakteer tidak menyediakan instruksi QR yang dapat ditampilkan di halaman CGS; pembayaran tidak dibuat sebagai checkout redirect.');
+    }
     const savedAt = new Date().toISOString();
     await env['bin-pay'].prepare(
       `UPDATE payments SET instructions_json = ?, updated_at = ?
@@ -306,7 +334,7 @@ export async function getPayment(request: Request, env: Env, paymentId: string):
 export async function getOrderStatus(request: Request, env: Env, orderId: string): Promise<Response> {
   const auth = await authenticateApp(request, env);
   const row = await env['bin-pay'].prepare(
-    `SELECT o.id AS order_id, o.status, o.amount, o.currency, o.reference_code, o.created_at, o.paid_at,
+    `SELECT o.id AS order_id, o.status, o.amount, o.currency, o.reference_code, o.created_at, o.paid_at, o.return_url,
             p.id AS payment_id, p.requested_amount, p.expires_at
      FROM orders o JOIN payments p ON p.order_id = o.id
      WHERE o.id = ? AND o.app_id = ? LIMIT 1`,
@@ -322,7 +350,7 @@ export async function getCheckoutInfo(env: Env, token: string): Promise<Record<s
   const tokenHash = await sha256Hex(token);
   const row = await env['bin-pay'].prepare(
     `SELECT p.id AS payment_id, p.order_id, p.reference_code, p.amount, p.requested_amount, p.currency, p.status,
-            p.expires_at, p.created_at, p.paid_at, p.instructions_json, o.description, a.name AS application_name
+            p.expires_at, p.created_at, p.paid_at, p.instructions_json, o.description, o.return_url, a.name AS application_name
      FROM payments p
      JOIN orders o ON o.id = p.order_id
      JOIN applications a ON a.id = p.app_id
@@ -341,6 +369,7 @@ export async function getCheckoutInfo(env: Env, token: string): Promise<Record<s
     row.status = 'EXPIRED';
   }
 
+  const paymentInstructions = parseTrakteerInstructions(row.instructions_json as string | null);
   return {
     payment_id: row.payment_id,
     order_id: row.order_id,
@@ -351,10 +380,11 @@ export async function getCheckoutInfo(env: Env, token: string): Promise<Record<s
     status: row.status,
     expires_at: row.expires_at,
     paid_at: row.paid_at,
-    payment_instructions: parseTrakteerInstructions(row.instructions_json as string | null),
+    return_url: row.return_url,
+    payment_instructions: paymentInstructions,
     description: row.description,
     application_name: row.application_name,
-    provider_checkout_ready: Boolean(parseTrakteerInstructions(row.instructions_json as string | null)),
+    provider_checkout_ready: Boolean(paymentInstructions?.qr_string),
     provider: 'trakteer',
   };
 }

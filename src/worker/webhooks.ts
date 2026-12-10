@@ -13,7 +13,9 @@ interface ProviderAccountRow {
   is_active: number;
 }
 
-interface VerifiedEventInput {
+type ProviderAuthMethod = 'hmac-sha256' | 'shared-token';
+
+interface ProviderEventInput {
   providerEventId: string;
   eventType: string;
   paymentId: string | null;
@@ -22,35 +24,105 @@ interface VerifiedEventInput {
   amount: number;
   currency: string;
   paidAt: string;
-  authMethod: 'hmac-sha256';
-  signatureVerified: true;
+  authMethod: ProviderAuthMethod;
+  signatureVerified: boolean;
 }
 
-function parseProviderEvent(value: unknown): VerifiedEventInput {
+const SETTLED_STATES = new Set(['PAID', 'SUCCESS', 'SETTLED', 'VERIFIED']);
+const NORMALIZED_ADAPTER_EVENTS = new Set(['payment.verified', 'tip.verified', 'donation.settled']);
+
+function normalizeReferenceCode(value: string): string {
+  const trimmed = value.trim();
+  const bracketed = /^\[([^\]]+)\]$/.exec(trimmed);
+  const code = (bracketed?.[1] ?? trimmed).trim().toUpperCase();
+  if (!/^[A-Z0-9][A-Z0-9-]{2,99}$/.test(code)) {
+    throw new HttpError(400, 'invalid_payment_reference', 'Kode referensi pembayaran tidak valid.');
+  }
+  return code;
+}
+
+function referenceFromMessage(value: string | null): string | null {
+  if (!value) return null;
+  const matches = [...value.matchAll(/\[([A-Z0-9][A-Z0-9-]{2,99})\]/gi)];
+  if (matches.length !== 1 || !matches[0]?.[1]) return null;
+  return matches[0][1].toUpperCase();
+}
+
+function eventObject(root: Record<string, unknown>): Record<string, unknown> {
+  if (root.data === undefined || root.data === null) return root;
+  return asRecord(root.data);
+}
+
+function requiredIdentifier(value: unknown, field: string, maxLength: number): string {
+  const normalized = typeof value === 'number' && Number.isSafeInteger(value) ? String(value) : value;
+  return requiredString(normalized, field, maxLength);
+}
+
+function parseProviderAmount(value: unknown): number {
+  const normalized = typeof value === 'string' && /^\d+$/.test(value.trim()) ? Number(value.trim()) : value;
+  return positiveInteger(normalized, 'amount', 1, 10_000_000);
+}
+
+export function parseTrakteerProviderEvent(value: unknown, authMethod: ProviderAuthMethod): ProviderEventInput {
   const root = asRecord(value);
-  const providerEventId = requiredString(root.id ?? root.event_id, 'id', 160);
-  const eventType = requiredString(root.event ?? root.type, 'event', 80).toLowerCase();
-  const supported = new Set(['payment.verified', 'tip.verified', 'donation.settled']);
-  if (!supported.has(eventType)) throw new HttpError(202, 'event_ignored', 'Event tidak termasuk event pembayaran terverifikasi yang didukung.');
-  const data = asRecord(root.data);
-  const state = requiredString(data.status, 'data.status', 32).toUpperCase();
-  if (!['PAID', 'SUCCESS', 'SETTLED', 'VERIFIED'].includes(state)) {
-    throw new HttpError(202, 'event_ignored', 'Event provider belum menunjukkan pembayaran terverifikasi.');
+  const data = eventObject(root);
+  const rawEventType = data.event ?? data.event_type ?? data.type ?? root.event ?? root.event_type ?? root.type;
+  const eventType = rawEventType === undefined || rawEventType === null || rawEventType === ''
+    ? 'trakteer.transaction'
+    : requiredString(rawEventType, 'event', 80).toLowerCase();
+  if (authMethod === 'hmac-sha256' && !NORMALIZED_ADAPTER_EVENTS.has(eventType)) {
+    throw new HttpError(202, 'event_ignored', 'Event adapter tidak termasuk event settlement terverifikasi yang didukung.');
   }
-  const paymentId = optionalString(data.payment_id, 'data.payment_id', 100);
-  const referenceCode = optionalString(data.reference_code, 'data.reference_code', 100);
-  if (!paymentId && !referenceCode) {
-    throw new HttpError(400, 'payment_reference_required', 'data.payment_id atau data.reference_code wajib diisi.');
+
+  const stateValue = [
+    data.status, data.payment_status, data.transaction_status,
+    root.status, root.payment_status, root.transaction_status,
+  ].find((candidate) => candidate !== undefined && candidate !== null && candidate !== '');
+  const state = typeof stateValue === 'string' ? stateValue.trim().toUpperCase() : '';
+  const hasState = stateValue !== undefined;
+  // Trakteer sends native transaction callbacks only for completed support, and
+  // some native payload versions omit a status field. If present, status must
+  // still be a success state; normalized adapter events require it explicitly.
+  if ((authMethod === 'hmac-sha256' && !state) || (hasState && !SETTLED_STATES.has(state))) {
+    throw new HttpError(202, 'event_ignored', 'Event belum menunjukkan pembayaran yang berhasil.');
   }
-  const providerReference = requiredString(data.provider_reference, 'data.provider_reference', 180);
-  const amount = positiveInteger(data.amount, 'data.amount');
-  const currency = requiredString(data.currency, 'data.currency', 8).toUpperCase();
-  const paidAtValue = optionalString(data.paid_at, 'data.paid_at', 64);
+
+  const providerEventId = requiredIdentifier(
+    data.transaction_id ?? root.transaction_id ?? (authMethod === 'hmac-sha256' ? root.id ?? root.event_id : undefined),
+    'transaction_id',
+    160,
+  );
+  const paymentId = optionalString(data.payment_id ?? root.payment_id, 'payment_id', 100);
+  const directReference = optionalString(data.reference_code ?? root.reference_code, 'reference_code', 100);
+  const message = optionalString(
+    data.supporter_message ?? data.support_message ?? data.message ??
+      root.supporter_message ?? root.support_message ?? root.message,
+    'supporter_message',
+    2048,
+  );
+  const referenceCode = directReference
+    ? normalizeReferenceCode(directReference)
+    : referenceFromMessage(message);
+  if (!referenceCode) {
+    throw new HttpError(400, 'payment_reference_required', 'transaction harus memuat kode referensi yang dibuat CGS pada pesan dukungan atau reference_code.');
+  }
+
+  const transactionAmount = data.amount ?? data.price ?? data.paid_amount ?? data.support_amount ??
+    root.amount ?? root.price ?? root.paid_amount ?? root.support_amount;
+  const amount = parseProviderAmount(transactionAmount);
+  const currency = requiredString(data.currency ?? root.currency, 'currency', 8).toUpperCase();
+  const providerReference = optionalString(
+    data.provider_reference ?? data.order_id ?? root.provider_reference ?? root.order_id,
+    'provider_reference',
+    180,
+  ) ?? providerEventId;
+  const paidAtValue = optionalString(data.paid_at ?? root.paid_at, 'paid_at', 64);
   const now = new Date();
   const paidAt = paidAtValue ? new Date(paidAtValue) : now;
   if (Number.isNaN(paidAt.getTime()) || paidAt.getTime() > now.getTime() + 60_000) {
-    throw new HttpError(400, 'invalid_paid_at', 'data.paid_at tidak valid atau berada di masa depan.');
+    throw new HttpError(400, 'invalid_paid_at', 'paid_at tidak valid atau berada di masa depan.');
   }
+
   return {
     providerEventId,
     eventType,
@@ -60,25 +132,28 @@ function parseProviderEvent(value: unknown): VerifiedEventInput {
     amount,
     currency,
     paidAt: paidAt.toISOString(),
-    authMethod: 'hmac-sha256',
-    signatureVerified: true,
+    authMethod,
+    signatureVerified: authMethod === 'hmac-sha256',
   };
 }
 
 export async function verifyTrakteerWebhookSignature(
   headers: Headers,
   rawBody: string,
-  hmacSecret: string,
+  hmacSecret: string | null,
 ): Promise<void> {
   const signatureHeader = headers.get('x-trakteer-signature') || '';
   const tokenHeader = headers.get('x-webhook-token') || '';
   if (!signatureHeader || tokenHeader) {
-    throw new HttpError(401, 'provider_signature_required', 'Settlement memerlukan X-Trakteer-Signature HMAC; X-Webhook-Token hanya menerima acknowledgment.');
+    throw new HttpError(401, 'provider_signature_required', 'Settlement adapter harus mengirim X-Trakteer-Signature tanpa X-Webhook-Token.');
+  }
+  if (!hmacSecret) {
+    throw new HttpError(503, 'provider_hmac_not_configured', 'Secret HMAC adapter tidak dikonfigurasi. Gunakan token native Trakteer untuk ingress utama.');
   }
   const suppliedSignature = signatureHeader.startsWith('sha256=') ? signatureHeader.slice(7) : signatureHeader;
   const expectedSignature = await hmacHex(hmacSecret, rawBody, 31);
   if (!constantTimeHexEqual(suppliedSignature, expectedSignature)) {
-    throw new HttpError(401, 'invalid_provider_signature', 'Signature Trakteer tidak valid.');
+    throw new HttpError(401, 'invalid_provider_signature', 'Signature adapter tidak valid.');
   }
 }
 
@@ -86,11 +161,11 @@ export async function verifyTrakteerWebhookAuthentication(
   headers: Headers,
   rawBody: string,
   secrets: TrakteerConnectorSecrets,
-): Promise<'hmac-sha256' | 'shared-token'> {
+): Promise<ProviderAuthMethod> {
   const signatureHeader = headers.get('x-trakteer-signature') || '';
   const tokenHeader = headers.get('x-webhook-token') || '';
   if (Boolean(signatureHeader) === Boolean(tokenHeader)) {
-    throw new HttpError(401, 'provider_auth_required', 'Kirim tepat satu header X-Webhook-Token (acknowledgment saja) atau X-Trakteer-Signature (HMAC untuk settlement).');
+    throw new HttpError(401, 'provider_auth_required', 'Kirim tepat satu X-Webhook-Token untuk ingress Trakteer atau X-Trakteer-Signature untuk adapter opsional.');
   }
   if (tokenHeader) {
     if (!constantTimeEqual(tokenHeader, secrets.nativeWebhookToken)) {
@@ -102,25 +177,65 @@ export async function verifyTrakteerWebhookAuthentication(
   return 'hmac-sha256';
 }
 
-async function getPaymentByReference(env: Env, event: VerifiedEventInput): Promise<PaymentRow | null> {
-  const selector = event.paymentId && event.referenceCode
+async function loadProviderAccount(env: Env): Promise<ProviderAccountRow> {
+  const provider = await env['bin-pay'].prepare(
+    `SELECT id, secret_ciphertext, is_active FROM provider_accounts
+     WHERE provider = 'trakteer' AND account_key = 'primary' AND is_active = 1 LIMIT 1`,
+  ).first<ProviderAccountRow>();
+  if (!provider) throw new HttpError(503, 'provider_not_configured', 'Trakteer Connector belum dikonfigurasi.');
+  return provider;
+}
+
+async function authenticateTrakteerRequest(
+  request: Request,
+  rawBody: string,
+  env: Env,
+): Promise<{ provider: ProviderAccountRow; authMethod: ProviderAuthMethod }> {
+  const tokenHeader = request.headers.get('x-webhook-token') || '';
+  const signatureHeader = request.headers.get('x-trakteer-signature') || '';
+  if (Boolean(tokenHeader) === Boolean(signatureHeader)) {
+    throw new HttpError(401, 'provider_auth_required', 'Kirim tepat satu X-Webhook-Token atau X-Trakteer-Signature.');
+  }
+
+  let authMethod: ProviderAuthMethod;
+  if (tokenHeader && env.TRAKTEER_WEBHOOK_TOKEN) {
+    if (!constantTimeEqual(tokenHeader, env.TRAKTEER_WEBHOOK_TOKEN)) {
+      throw new HttpError(401, 'invalid_provider_token', 'Token webhook Trakteer tidak valid.');
+    }
+    authMethod = 'shared-token';
+  } else {
+    const provider = await loadProviderAccount(env);
+    if (!env.CREDENTIALS_ENCRYPTION_KEY) {
+      throw new HttpError(503, 'encryption_not_configured', 'Secret enkripsi belum dikonfigurasi.');
+    }
+    const secrets = await decryptTrakteerConnectorSecrets(provider.secret_ciphertext, env.CREDENTIALS_ENCRYPTION_KEY);
+    authMethod = await verifyTrakteerWebhookAuthentication(request.headers, rawBody, secrets);
+    return { provider, authMethod };
+  }
+
+  // A valid Worker secret authenticates the request without decrypting the D1
+  // fallback, but the provider row is still needed for event idempotency.
+  const provider = await loadProviderAccount(env);
+  return { provider, authMethod };
+}
+
+async function getPaymentByReference(env: Env, providerAccountId: string, event: ProviderEventInput): Promise<PaymentRow | null> {
+  const selector = event.paymentId
     ? 'p.id = ? AND p.reference_code = ?'
-    : event.paymentId
-      ? 'p.id = ?'
-      : 'p.reference_code = ?';
-  const params = event.paymentId && event.referenceCode
-    ? [event.paymentId, event.referenceCode]
-    : [event.paymentId || event.referenceCode];
+    : 'p.reference_code = ?';
+  const params = event.paymentId
+    ? [providerAccountId, event.paymentId, event.referenceCode]
+    : [providerAccountId, event.referenceCode];
   return env['bin-pay'].prepare(
     `SELECT p.id, p.order_id, p.app_id, p.reference_code, p.amount, p.currency, p.status,
             p.checkout_token_hash, p.expires_at, p.created_at, p.updated_at, p.paid_at,
-            p.provider_reference, p.instructions_json, o.description AS order_description,
+            p.provider_reference, p.instructions_json, p.requested_amount, o.description AS order_description,
             o.external_reference, a.name AS app_name, a.webhook_url AS app_webhook_url,
             a.webhook_secret_ciphertext AS app_webhook_secret_ciphertext
      FROM payments p
      JOIN orders o ON o.id = p.order_id
      JOIN applications a ON a.id = p.app_id
-     WHERE ${selector}
+     WHERE p.provider_account_id = ? AND ${selector}
      LIMIT 1`,
   ).bind(...params).first<PaymentRow>();
 }
@@ -128,7 +243,7 @@ async function getPaymentByReference(env: Env, event: VerifiedEventInput): Promi
 async function recordRejectedEvent(
   env: Env,
   providerAccountId: string,
-  event: VerifiedEventInput,
+  event: ProviderEventInput,
   bodyHash: string,
   payment: PaymentRow | null,
   disposition: 'AMOUNT_MISMATCH' | 'CURRENCY_MISMATCH' | 'PAYMENT_NOT_FOUND' | 'PAYMENT_NOT_PENDING',
@@ -139,6 +254,7 @@ async function recordRejectedEvent(
   const summary = {
     event: event.eventType,
     auth_method: event.authMethod,
+    reference_code: event.referenceCode,
     amount: event.amount,
     currency: event.currency,
     provider_reference: event.providerReference,
@@ -164,6 +280,28 @@ async function recordRejectedEvent(
   });
 }
 
+function ignoredEventResponse(error: unknown): Response | null {
+  if (!(error instanceof HttpError) || (error.status !== 202 && error.status !== 400)) return null;
+  return jsonResponse({
+    received: true,
+    accepted: false,
+    verified: false,
+    disposition: error.status === 202 ? 'EVENT_IGNORED' : 'EVENT_INVALID',
+    reason_code: error.code,
+  });
+}
+
+function rejectedEventResponse(event: ProviderEventInput, disposition: string, paymentId: string | null = null): Response {
+  return jsonResponse({
+    received: true,
+    accepted: false,
+    verified: false,
+    transaction_id: event.providerEventId,
+    payment_id: paymentId,
+    disposition,
+  });
+}
+
 export async function handleTrakteerWebhook(
   request: Request,
   env: Env,
@@ -171,44 +309,28 @@ export async function handleTrakteerWebhook(
   requestId: string,
 ): Promise<Response> {
   if (request.method !== 'POST') throw new HttpError(405, 'method_not_allowed', 'Gunakan POST.');
-  const signatureHeader = request.headers.get('x-trakteer-signature') || '';
-  const tokenHeader = request.headers.get('x-webhook-token') || '';
-  if (Boolean(signatureHeader) === Boolean(tokenHeader)) {
-    throw new HttpError(401, 'provider_auth_required', 'Kirim tepat satu header X-Webhook-Token untuk ingress Trakteer atau X-Trakteer-Signature dari trusted settlement adapter.');
-  }
   const { value, raw } = await readJson(request, 64 * 1024);
-
-  // Native Trakteer ingress uses its static shared token, not an HMAC signature.
-  // Prefer the Worker secret when configured; D1 remains a backward-compatible fallback.
-  if (tokenHeader && env.TRAKTEER_WEBHOOK_TOKEN) {
-    if (!constantTimeEqual(tokenHeader, env.TRAKTEER_WEBHOOK_TOKEN)) {
-      throw new HttpError(401, 'invalid_provider_token', 'Token webhook Trakteer tidak valid.');
+  const { provider, authMethod } = await authenticateTrakteerRequest(request, raw, env);
+  let event: ProviderEventInput;
+  try {
+    event = parseTrakteerProviderEvent(value, authMethod);
+  } catch (error) {
+    const rejectedPayload = ignoredEventResponse(error);
+    if (rejectedPayload) {
+      if (error instanceof HttpError) {
+        await writeAudit(env, {
+          actorType: 'PROVIDER',
+          action: error.status === 202 ? 'payment.provider_event.ignored' : 'payment.provider_event.invalid_payload',
+          targetType: 'provider_account',
+          targetId: provider.id,
+          metadata: { auth_method: authMethod, reason_code: error.code },
+          requestId,
+        });
+      }
+      return rejectedPayload;
     }
-    return jsonResponse({
-      received: true,
-      accepted: false,
-      verified: false,
-      disposition: 'SIGNATURE_REQUIRED',
-    }, 202);
+    throw error;
   }
-
-  const provider = await env['bin-pay'].prepare(
-    `SELECT id, secret_ciphertext, is_active FROM provider_accounts
-     WHERE provider = 'trakteer' AND account_key = 'primary' AND is_active = 1 LIMIT 1`,
-  ).first<ProviderAccountRow>();
-  if (!provider) throw new HttpError(503, 'provider_not_configured', 'Trakteer Connector belum dikonfigurasi.');
-  if (!env.CREDENTIALS_ENCRYPTION_KEY) throw new HttpError(503, 'encryption_not_configured', 'Secret enkripsi belum dikonfigurasi.');
-  const secrets = await decryptTrakteerConnectorSecrets(provider.secret_ciphertext, env.CREDENTIALS_ENCRYPTION_KEY);
-  const authMethod = await verifyTrakteerWebhookAuthentication(request.headers, raw, secrets);
-  if (authMethod !== 'hmac-sha256') {
-    return jsonResponse({
-      received: true,
-      accepted: false,
-      verified: false,
-      disposition: 'SIGNATURE_REQUIRED',
-    }, 202);
-  }
-  const event = parseProviderEvent(value);
   const bodyHash = await sha256Hex(raw);
   const existing = await env['bin-pay'].prepare(
     `SELECT body_hash, payment_id, disposition FROM payment_events
@@ -216,27 +338,45 @@ export async function handleTrakteerWebhook(
   ).bind(provider.id, event.providerEventId).first<{ body_hash: string; payment_id: string | null; disposition: string }>();
   if (existing) {
     if (existing.body_hash !== bodyHash) {
-      throw new HttpError(409, 'provider_event_id_conflict', 'Provider memakai event id yang sama untuk payload berbeda.');
+      await writeAudit(env, {
+        actorType: 'PROVIDER',
+        action: 'payment.provider_event.idempotency_conflict',
+        targetType: 'payment_event',
+        targetId: existing.payment_id,
+        metadata: {
+          provider_event_id: event.providerEventId,
+          previous_body_hash: existing.body_hash,
+          incoming_body_hash: bodyHash,
+          auth_method: event.authMethod,
+        },
+        requestId,
+      });
+      return rejectedEventResponse(event, 'IDEMPOTENCY_CONFLICT', existing.payment_id);
     }
-    return jsonResponse({ received: true, duplicate: true, payment_id: existing.payment_id, disposition: existing.disposition });
+    return jsonResponse({
+      received: true,
+      duplicate: true,
+      payment_id: existing.payment_id,
+      disposition: existing.disposition,
+    });
   }
 
-  const payment = await getPaymentByReference(env, event);
+  const payment = await getPaymentByReference(env, provider.id, event);
   if (!payment) {
     await recordRejectedEvent(env, provider.id, event, bodyHash, null, 'PAYMENT_NOT_FOUND', requestId);
-    throw new HttpError(404, 'payment_not_found', 'Payment untuk event provider tidak ditemukan.');
+    return rejectedEventResponse(event, 'PAYMENT_NOT_FOUND');
   }
   if (event.currency !== payment.currency) {
     await recordRejectedEvent(env, provider.id, event, bodyHash, payment, 'CURRENCY_MISMATCH', requestId);
-    throw new HttpError(409, 'currency_mismatch', 'Mata uang provider tidak sama dengan mata uang order.');
+    return rejectedEventResponse(event, 'CURRENCY_MISMATCH', payment.id);
   }
   if (event.amount !== payment.amount) {
     await recordRejectedEvent(env, provider.id, event, bodyHash, payment, 'AMOUNT_MISMATCH', requestId);
-    throw new HttpError(409, 'amount_mismatch', 'Nominal provider tidak sama persis dengan nominal order.');
+    return rejectedEventResponse(event, 'AMOUNT_MISMATCH', payment.id);
   }
   if (payment.status !== 'PENDING' || payment.expires_at <= new Date().toISOString()) {
     await recordRejectedEvent(env, provider.id, event, bodyHash, payment, 'PAYMENT_NOT_PENDING', requestId);
-    throw new HttpError(409, 'payment_not_pending', 'Payment sudah diproses, dibatalkan, atau kedaluwarsa.');
+    return rejectedEventResponse(event, 'PAYMENT_NOT_PENDING', payment.id);
   }
 
   const now = new Date().toISOString();
@@ -251,17 +391,19 @@ export async function handleTrakteerWebhook(
       reference_code: payment.reference_code,
       external_reference: payment.external_reference ?? undefined,
       amount: payment.amount,
+      requested_amount: payment.requested_amount ?? payment.amount,
       currency: payment.currency,
       status: 'PAID',
       provider: 'trakteer',
       provider_reference: event.providerReference,
       paid_at: event.paidAt,
-    } as WebhookEventPayload['data'],
+    },
   };
   const payloadJson = JSON.stringify(webhookPayload);
   const summary = {
     event: event.eventType,
     auth_method: event.authMethod,
+    reference_code: event.referenceCode,
     amount: event.amount,
     currency: event.currency,
     provider_reference: event.providerReference,
@@ -287,11 +429,12 @@ export async function handleTrakteerWebhook(
          AND EXISTS (
            SELECT 1 FROM payment_events e
            WHERE e.id = ? AND e.provider_account_id = ? AND e.provider_event_id = ?
-             AND e.body_hash = ? AND e.signature_verified = 1 AND e.auth_verified = 1
-             AND e.auth_method = 'hmac-sha256'
+             AND e.body_hash = ? AND e.auth_verified = 1 AND e.disposition = 'ACCEPTED'
+             AND e.auth_method = ? AND e.signature_verified = ?
          )`,
     ).bind(provider.id, event.providerReference, event.providerEventId, eventRowId, event.paidAt, now,
-      payment.id, event.amount, event.currency, now, eventRowId, provider.id, event.providerEventId, bodyHash),
+      payment.id, event.amount, event.currency, now, eventRowId, provider.id, event.providerEventId, bodyHash,
+      event.authMethod, event.signatureVerified ? 1 : 0),
     env['bin-pay'].prepare(
       `UPDATE orders SET status = 'PAID', paid_at = ?, updated_at = ?
        WHERE id = ? AND status = 'PENDING'
@@ -312,7 +455,14 @@ export async function handleTrakteerWebhook(
          (id, actor_admin_id, actor_type, action, target_type, target_id, metadata_json, request_id, created_at)
        SELECT ?, NULL, 'PROVIDER', 'payment.paid_verified', 'payment', ?, ?, ?, ?
        WHERE EXISTS (SELECT 1 FROM payments p WHERE p.id = ? AND p.status = 'PAID' AND p.paid_event_id = ?)`,
-    ).bind(randomId('aud'), payment.id, JSON.stringify({ provider_event_id: event.providerEventId, auth_method: event.authMethod, amount: event.amount, currency: event.currency }), requestId, now, payment.id, eventRowId),
+    ).bind(randomId('aud'), payment.id, JSON.stringify({
+      provider_event_id: event.providerEventId,
+      auth_method: event.authMethod,
+      reference_code: event.referenceCode,
+      amount: event.amount,
+      requested_amount: payment.requested_amount ?? payment.amount,
+      currency: event.currency,
+    }), requestId, now, payment.id, eventRowId),
   ]);
 
   const after = await env['bin-pay'].prepare('SELECT status, paid_event_id FROM payments WHERE id = ? LIMIT 1')
@@ -332,6 +482,7 @@ export async function handleTrakteerWebhook(
     received: true,
     verified: true,
     auth_method: event.authMethod,
+    transaction_id: event.providerEventId,
     payment_id: payment.id,
     order_id: payment.order_id,
     status: 'PAID',

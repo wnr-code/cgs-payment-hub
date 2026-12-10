@@ -89,6 +89,10 @@ describe('Trakteer SDK adapter', () => {
     });
     expect(() => planTrakteerUnits(7500, 5000, null)).toThrow(/kelipatan harga unit/);
     expect(planTrakteerUnits(7500, 5000, 'up')).toMatchObject({ units: 2, amount: 10_000, requested_amount: 7500 });
+    expect(() => planTrakteerUnits(1500, 5000, null)).toThrow(/kelipatan harga unit/);
+    expect(planTrakteerUnits(1500, 5000, 'up')).toEqual({
+      units: 1, amount: 5000, requested_amount: 1500, unit_price: 5000,
+    });
     const method = await getSupportedTrakteerMethod('qris');
     expect(() => validateTrakteerMethodAmount(method, 500)).toThrow(/Nominal minimal/);
   });
@@ -110,7 +114,7 @@ describe('Trakteer SDK adapter', () => {
     expect(result).toMatchObject({
       provider: 'trakteer', payment_method: 'qris', payment_method_label: 'QRIS',
       units: 3, unit_price: 5000, amount: 15_000, total_price: 15_200,
-      checkout_url: 'https://trakteer.id/payment-status/order-1', qr_string: '000201payload',
+      checkout_url: null, qr_string: '000201payload',
     });
     expect(sdk.createPayment).toHaveBeenCalledWith(
       'creator-1', 'qris', 3,

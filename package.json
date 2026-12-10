@@ -8,8 +8,7 @@
     "typecheck": "tsc -b --pretty false",
     "test": "vitest run",
     "cf:dev": "wrangler dev --ip 0.0.0.0 --var ENVIRONMENT:development --var PUBLIC_BASE_URL:http://localhost:8787",
-    "db:migrate:local": "wrangler d1 migrations apply cgs-payment-hub --local",
-    "db:migrate:remote": "wrangler d1 migrations apply cgs-payment-hub --remote",
+    "db:migrate:local": "wrangler d1 migrations apply bin-pay --local",
     "deploy": "npm run build && wrangler deploy"
   },
   "dependencies": {

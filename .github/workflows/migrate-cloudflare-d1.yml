@@ -4,7 +4,7 @@ on:
   workflow_dispatch:
     inputs:
       confirm_apply:
-        description: Apply pending migrations to the configured remote cgs-payment-hub D1 database
+        description: Choose no to inspect paycgs-hub safely; choose yes to apply pending migrations from main only
         required: true
         type: choice
         options:
@@ -16,12 +16,124 @@ permissions:
   contents: read
 
 concurrency:
-  group: cgs-payment-hub-d1-migration
+  group: paycgs-hub-d1-migration
   cancel-in-progress: false
 
 jobs:
+  inspect:
+    name: Inspect D1 target (read-only)
+    if: ${{ inputs.confirm_apply == 'no' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    outputs:
+      target_id: ${{ steps.inventory.outputs.target_id }}
+      migrations: ${{ steps.inventory.outputs.migrations }}
+
+    steps:
+      - name: Check out selected ref
+        uses: actions/checkout@v4
+
+      - name: Set up Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+
+      - name: Install locked dependencies
+        run: npm ci
+
+      - name: Verify Cloudflare token is configured
+        shell: bash
+        env:
+          CF_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+        run: |
+          set -euo pipefail
+          if [[ -z "${CF_TOKEN:-}" ]]; then
+            echo "::error::Add the CLOUDFLARE_API_TOKEN Actions secret before running this workflow."
+            exit 1
+          fi
+          echo "Cloudflare token is present; its value will not be printed."
+
+      - name: Read D1 target and applied migration names
+        id: inventory
+        shell: bash
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+        run: |
+          set -euo pipefail
+          npx wrangler d1 list --json > /tmp/d1-databases.json
+          node <<'NODE'
+          const fs = require('node:fs');
+          const os = require('node:os');
+          const path = require('node:path');
+          const { spawnSync } = require('node:child_process');
+          const outputPath = process.env.GITHUB_OUTPUT;
+          const payload = JSON.parse(fs.readFileSync('/tmp/d1-databases.json', 'utf8'));
+          const databases = Array.isArray(payload) ? payload : payload.result ?? payload.databases ?? [];
+          if (!Array.isArray(databases)) throw new Error('Cloudflare D1 inventory response is not a list.');
+          const matches = databases.filter((database) => database?.name === 'paycgs-hub');
+          if (matches.length > 1) throw new Error('More than one paycgs-hub D1 database was returned.');
+          const database = matches[0];
+          const targetId = database?.uuid ?? database?.database_id ?? database?.id ?? 'NOT_FOUND';
+          let migrations = 'UNKNOWN';
+
+          if (targetId !== 'NOT_FOUND') {
+            if (typeof targetId !== 'string' || !/^[0-9a-f-]{36}$/i.test(targetId)) {
+              throw new Error('Cloudflare returned an invalid D1 database ID.');
+            }
+            const config = fs.readFileSync('wrangler.toml', 'utf8');
+            if (!/^database_name\s*=\s*"[^"]+"/m.test(config) || !/^database_id\s*=\s*"[^"]+"/m.test(config)) {
+              throw new Error('The Wrangler D1 binding could not be safely copied for inspection.');
+            }
+            const inspectionConfig = config
+              .replace(/^database_name\s*=\s*"[^"]+"/m, 'database_name = "paycgs-hub"')
+              .replace(/^database_id\s*=\s*"[^"]+"/m, `database_id = "${targetId}"`);
+            const configPath = path.join(os.tmpdir(), 'wrangler-paycgs-inspection.toml');
+            fs.writeFileSync(configPath, inspectionConfig);
+
+            function executeReadOnly(sql) {
+              const result = spawnSync('npx', [
+                'wrangler', '--config', configPath, 'd1', 'execute', 'bin-pay',
+                '--remote', '--json', '--command', sql,
+              ], { encoding: 'utf8', env: { ...process.env, NO_COLOR: '1' } });
+              if (result.status !== 0) throw new Error('Read-only D1 migration inspection failed.');
+              return JSON.parse(result.stdout);
+            }
+            function rows(value) {
+              if (Array.isArray(value)) return value.flatMap(rows);
+              if (!value || typeof value !== 'object') return [];
+              if (Array.isArray(value.results)) {
+                const nested = value.results.some((row) => row && typeof row === 'object' && Array.isArray(row.results));
+                return nested ? value.results.flatMap(rows) : value.results;
+              }
+              return Object.values(value).flatMap(rows);
+            }
+
+            const table = rows(executeReadOnly("SELECT name FROM sqlite_master WHERE type = 'table' AND name = 'd1_migrations' LIMIT 1"));
+            if (table.some((row) => row.name === 'd1_migrations')) {
+              const applied = rows(executeReadOnly('SELECT name FROM d1_migrations ORDER BY applied_at'))
+                .map((row) => String(row.name ?? ''))
+                .filter(Boolean);
+              migrations = applied.length ? applied.join(',') : 'NONE';
+            } else {
+              migrations = 'NONE';
+            }
+          }
+
+          fs.appendFileSync(outputPath, `target_id=${targetId}\nmigrations=${migrations}\n`);
+          NODE
+
+  report:
+    needs: inspect
+    if: ${{ needs.inspect.result == 'success' }}
+    name: "paycgs-hub: ${{ needs.inspect.outputs.target_id }}; applied: ${{ needs.inspect.outputs.migrations }}"
+    runs-on: ubuntu-latest
+    steps:
+      - name: Confirm read-only inspection completed
+        run: echo "The D1 inventory and migration state were inspected without applying changes."
+
   migrate:
-    name: Apply pending D1 migrations only
+    name: Apply pending migrations to paycgs-hub
     if: ${{ inputs.confirm_apply == 'yes' && github.ref == 'refs/heads/main' }}
     runs-on: ubuntu-latest
     timeout-minutes: 15
@@ -51,20 +163,70 @@ jobs:
           fi
           echo "Cloudflare token is present; its value will not be printed."
 
+      - name: Verify and guard the target D1 identity
+        shell: bash
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+        run: |
+          set -euo pipefail
+          npx wrangler d1 list --json > /tmp/d1-databases.json
+          node <<'NODE'
+          const fs = require('node:fs');
+          const expectedName = 'paycgs-hub';
+          const expectedId = '108694a7-008e-48ab-8b43-7c80e0a3b321';
+          const payload = JSON.parse(fs.readFileSync('/tmp/d1-databases.json', 'utf8'));
+          const databases = Array.isArray(payload) ? payload
+            : Array.isArray(payload?.result) ? payload.result
+              : Array.isArray(payload?.databases) ? payload.databases : null;
+          if (!databases) throw new Error('Cloudflare D1 inventory response is not a list.');
+          const matches = databases.filter((database) => database?.name === expectedName);
+          if (matches.length !== 1) {
+            throw new Error(`Expected exactly one ${expectedName} database in Cloudflare inventory; refusing to migrate.`);
+          }
+          const remoteId = matches[0].uuid ?? matches[0].database_id ?? matches[0].id;
+          if (typeof remoteId !== 'string' || remoteId.toLowerCase() !== expectedId) {
+            throw new Error(`Cloudflare ${expectedName} ID does not match the verified target; refusing to migrate.`);
+          }
+
+          const config = fs.readFileSync('wrangler.toml', 'utf8');
+          const d1Blocks = [];
+          let current = null;
+          for (const line of config.split(/\r?\n/)) {
+            const section = line.trim();
+            if (section.startsWith('[')) {
+              if (current) d1Blocks.push(current);
+              current = section === '[[d1_databases]]' ? {} : null;
+              continue;
+            }
+            if (!current) continue;
+            const entry = section.match(/^(binding|database_name|database_id)\s*=\s*"([^"]+)"\s*(?:#.*)?$/);
+            if (!entry) continue;
+            if (Object.hasOwn(current, entry[1])) throw new Error(`Duplicate ${entry[1]} in the Wrangler D1 binding.`);
+            current[entry[1]] = entry[2];
+          }
+          if (current) d1Blocks.push(current);
+          if (d1Blocks.length !== 1) throw new Error('Expected exactly one Wrangler D1 binding; refusing to migrate.');
+          const binding = d1Blocks[0];
+          if (binding.binding !== 'bin-pay' || binding.database_name !== expectedName || binding.database_id !== expectedId) {
+            throw new Error('wrangler.toml D1 binding name or ID does not match the verified target; refusing to migrate.');
+          }
+          console.log('Cloudflare inventory and wrangler.toml both match the verified paycgs-hub D1 target.');
+          NODE
+
       - name: Inspect remote D1 migration state
         shell: bash
         env:
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
-        run: npx wrangler d1 migrations list cgs-payment-hub --remote
+        run: npx wrangler d1 migrations list bin-pay --remote
 
       - name: Apply pending D1 migrations
         shell: bash
         env:
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
-        run: npx wrangler d1 migrations apply cgs-payment-hub --remote
+        run: npx wrangler d1 migrations apply bin-pay --remote
 
       - name: Verify remote D1 migration state
         shell: bash
         env:
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
-        run: npx wrangler d1 migrations list cgs-payment-hub --remote
+        run: npx wrangler d1 migrations list bin-pay --remote

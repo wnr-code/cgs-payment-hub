@@ -16,7 +16,7 @@ ENVIRONMENT = "preview"
 
 [[d1_databases]]
 binding = "bin-pay"
-database_name = "cgs-payment-hub"
+database_name = "paycgs-hub"
 database_id = "108694a7-008e-48ab-8b43-7c80e0a3b321"
 migrations_dir = "migrations"
 
