@@ -24,7 +24,7 @@ Di admin CGS, buka aplikasi QuranKu yang sudah terdaftar (jangan membuat app dup
 - `CGS_WEBHOOK_URL` — endpoint HTTPS publik QuranKu, misalnya `https://quranku.example.id/api/webhooks/cgs`.
 - `CGS_RETURN_URL` — halaman QuranKu setelah checkout, misalnya `https://quranku.example.id/payment/return`.
 
-Atur URL webhook pada konfigurasi aplikasi QuranKu di admin CGS. Simpan kredensial di secret manager/environment server. `X-Webhook-Token` adalah **token ingress Trakteer → CGS**, bukan `CGS_WH_SECRET`; jangan tertukar.
+Atur URL webhook pada konfigurasi aplikasi QuranKu di admin CGS. Setelah handler mendukung challenge `webhook.test`, jalankan **Tes webhook** di CGS Pay; hanya response 2xx yang menggemakan `event` dan `challenge` akan ditandai terverifikasi. Event challenge tidak boleh membuat payment/order lunas atau donasi. Simpan kredensial di secret manager/environment server. `X-Webhook-Token` adalah **token ingress Trakteer → CGS**, bukan `CGS_WH_SECRET`; jangan tertukar.
 
 Contoh environment (ganti domain dan isi secret di server, jangan commit file `.env`):
 
@@ -288,7 +288,21 @@ app.post('/api/webhooks/cgs', express.raw({ type: 'application/json', limit: '64
   } catch {
     return res.sendStatus(400);
   }
-  if (event.id !== eventId || event.event !== 'payment.paid' || event.data?.status !== 'PAID') {
+  if (event.id !== eventId) return res.sendStatus(400);
+
+  // Event uji hanya membuktikan route + secret yang dikonfigurasi benar.
+  // Jangan menyimpan payment/event atau mengubah order/donasi untuk challenge.
+  if (event.event === 'webhook.test') {
+    const challenge = typeof event.data?.challenge === 'string' ? event.data.challenge : '';
+    if (!challenge || challenge.length > 200) return res.sendStatus(400);
+    return res.status(200).json({
+      event: 'webhook.test',
+      challenge,
+      message: 'Webhook test berhasil. Tidak ada pembayaran yang diproses.'
+    });
+  }
+
+  if (event.event !== 'payment.paid' || event.data?.status !== 'PAID') {
     return res.sendStatus(400);
   }
 

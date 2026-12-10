@@ -127,6 +127,12 @@ interface Application {
   description: string | null;
   webhook_url: string | null;
   status: AppStatus;
+  webhook_verification_status: 'UNVERIFIED' | 'VERIFIED' | 'FAILED';
+  webhook_last_tested_at: string | null;
+  webhook_verified_at: string | null;
+  webhook_last_test_http_status: number | null;
+  webhook_last_test_latency_ms: number | null;
+  webhook_last_test_error: string | null;
   created_at: string;
   updated_at: string;
   active_credentials: number;
@@ -306,6 +312,7 @@ function App() {
   const [newAppDescription, setNewAppDescription] = useState('');
   const [newAppWebhookUrl, setNewAppWebhookUrl] = useState('');
   const [savingApplication, setSavingApplication] = useState(false);
+  const [checkingWebhook, setCheckingWebhook] = useState(false);
   const [deletingApplication, setDeletingApplication] = useState(false);
   const [createdCredentials, setCreatedCredentials] = useState<ApplicationCredentials | null>(null);
   const [settings, setSettings] = useState<SettingsData | null>(null);
@@ -320,6 +327,11 @@ function App() {
 
   const selectedModule = useMemo(() => ALL_MODULES.find((item) => item.id === activeModule) ?? PRIMARY_MODULES[0], [activeModule]);
   const selectedApplication = useMemo(() => applications.find((application) => application.id === selectedApplicationId) ?? null, [applications, selectedApplicationId]);
+  const webhookUrlMatchesSaved = Boolean(selectedApplication) &&
+    applicationDraft.webhook_url.trim() === (selectedApplication?.webhook_url ?? '');
+  const visibleWebhookVerificationStatus = webhookUrlMatchesSaved
+    ? selectedApplication?.webhook_verification_status ?? 'UNVERIFIED'
+    : 'UNVERIFIED';
   const filteredApplications = useMemo(() => {
     const query = applicationSearch.trim().toLocaleLowerCase();
     if (!query) return applications;
@@ -447,7 +459,14 @@ function App() {
       webhook_url: selectedApplication.webhook_url ?? '',
       status: selectedApplication.status,
     });
-  }, [selectedApplication]);
+  }, [
+    selectedApplication?.id,
+    selectedApplication?.prefix,
+    selectedApplication?.name,
+    selectedApplication?.description,
+    selectedApplication?.webhook_url,
+    selectedApplication?.status,
+  ]);
 
   const connect = async (event: React.FormEvent<HTMLFormElement>) => {
     event.preventDefault();
@@ -504,7 +523,21 @@ function App() {
     setError('');
     try {
       const result = await apiRequest<{
-        application: { id: string; slug: string; prefix: string; name: string; description: string | null; webhook_url: string | null; status: AppStatus };
+        application: {
+          id: string;
+          slug: string;
+          prefix: string;
+          name: string;
+          description: string | null;
+          webhook_url: string | null;
+          status: AppStatus;
+          webhook_verification_status: 'UNVERIFIED';
+          webhook_last_tested_at: null;
+          webhook_verified_at: null;
+          webhook_last_test_http_status: null;
+          webhook_last_test_latency_ms: null;
+          webhook_last_test_error: null;
+        };
         credentials: { api_key: string; webhook_secret: string; note: string };
       }>('/api/v1/admin/applications', adminKey, {
         method: 'POST',
@@ -577,6 +610,49 @@ function App() {
       setError(err instanceof Error ? err.message : 'Gagal menyimpan aplikasi.');
     } finally {
       setSavingApplication(false);
+    }
+  };
+
+  const verifySelectedWebhook = async () => {
+    if (!selectedApplication) return;
+    setCheckingWebhook(true);
+    setError('');
+    try {
+      const result = await apiRequest<{
+        application_id: string;
+        webhook_url: string;
+        verification: {
+          status: 'VERIFIED' | 'FAILED';
+          tested_at: string;
+          verified_at: string | null;
+          http_status: number | null;
+          latency_ms: number;
+          error: string | null;
+        };
+        receiver_message: string | null;
+      }>(`/api/v1/admin/applications/${encodeURIComponent(selectedApplication.id)}/webhook-verification`, adminKey, {
+        method: 'POST',
+      });
+      const verification = result.verification;
+      setApplications((current) => current.map((application) => application.id === result.application_id
+        ? {
+          ...application,
+          webhook_url: result.webhook_url,
+          webhook_verification_status: verification.status,
+          webhook_last_tested_at: verification.tested_at,
+          webhook_verified_at: verification.verified_at,
+          webhook_last_test_http_status: verification.http_status,
+          webhook_last_test_latency_ms: verification.latency_ms,
+          webhook_last_test_error: verification.error,
+        }
+        : application));
+      if (verification.status === 'VERIFIED') {
+        setNotice(result.receiver_message || 'Webhook test challenge berhasil. Endpoint terverifikasi.');
+      }
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Tes webhook tidak dapat dijalankan.');
+    } finally {
+      setCheckingWebhook(false);
     }
   };
 
@@ -856,9 +932,38 @@ function App() {
           <label>Nama aplikasi<input value={applicationDraft.name} onChange={(event) => setApplicationDraft((draft) => ({ ...draft, name: event.target.value }))} maxLength={120} required /></label>
           <label>Deskripsi<input value={applicationDraft.description} onChange={(event) => setApplicationDraft((draft) => ({ ...draft, description: event.target.value }))} maxLength={255} placeholder="Deskripsi singkat" /></label>
           <label>Webhook URL<input value={applicationDraft.webhook_url} onChange={(event) => setApplicationDraft((draft) => ({ ...draft, webhook_url: event.target.value }))} maxLength={2048} type="url" placeholder="https://app.example.com/webhooks/cgs" required /></label>
+          <div className={`webhook-verification webhook-verification--${visibleWebhookVerificationStatus.toLowerCase()}`}>
+            <div className="webhook-verification-heading">
+              <div>
+                <span className="eyebrow">OUTGOING WEBHOOK / ENDPOINT CHECK</span>
+                <strong>Verifikasi endpoint {selectedApplication.name}</strong>
+              </div>
+              <span className={statusClass(visibleWebhookVerificationStatus)}>
+                {visibleWebhookVerificationStatus === 'VERIFIED' ? 'TERVERIFIKASI' : visibleWebhookVerificationStatus === 'FAILED' ? 'GAGAL' : 'BELUM DITES'}
+              </span>
+            </div>
+            <p>Status ini terpisah dari <code>ACTIVE</code>/<code>SUSPENDED</code>. URL HTTPS yang valid belum berarti endpoint menerima callback CGS Pay.</p>
+            {!webhookUrlMatchesSaved
+              ? <p className="webhook-verification-warning">URL yang diedit belum disimpan. Simpan perubahan untuk menghapus hasil verifikasi lama dan mengetes URL baru.</p>
+              : visibleWebhookVerificationStatus === 'UNVERIFIED'
+                ? <p className="webhook-verification-muted">Belum ada challenge test yang berhasil untuk URL tersimpan.</p>
+                : null}
+            {webhookUrlMatchesSaved && selectedApplication.webhook_last_tested_at && <div className="webhook-verification-meta">
+              <span>Tes terakhir · {formatDate(selectedApplication.webhook_last_tested_at)}</span>
+              <span>HTTP {selectedApplication.webhook_last_test_http_status ?? '—'} · {selectedApplication.webhook_last_test_latency_ms ?? '—'} ms</span>
+            </div>}
+            {webhookUrlMatchesSaved && selectedApplication.webhook_last_test_error && <p className="webhook-verification-error" role="alert">{selectedApplication.webhook_last_test_error}</p>}
+            <div className="webhook-verification-actions">
+              <span>Challenge bertanda tangan <code>webhook.test</code>; tidak membuat payment atau donasi.</span>
+              <button className="button button--secondary" type="button" onClick={() => void verifySelectedWebhook()} disabled={!connected || checkingWebhook || savingApplication || deletingApplication || !webhookUrlMatchesSaved || !applicationDraft.webhook_url.trim()}>
+                {checkingWebhook ? <RefreshCw size={15} className="spin" /> : visibleWebhookVerificationStatus === 'VERIFIED' ? <CheckCircle2 size={15} /> : <Webhook size={15} />}
+                {checkingWebhook ? 'Menguji endpoint…' : 'Tes webhook'}
+              </button>
+            </div>
+          </div>
           <label>Status aplikasi<select value={applicationDraft.status} onChange={(event) => setApplicationDraft((draft) => ({ ...draft, status: event.target.value as AppStatus }))}><option value="ACTIVE">ACTIVE</option><option value="SUSPENDED">SUSPENDED</option></select></label>
           <div className="form-hint"><ShieldCheck size={15} /><span>Relay keluar menggunakan HMAC-SHA256 <code>X-CGS-Signature</code> dengan <code>whSecret</code> spesifik aplikasi. Secret ingress Trakteer <code>X-Webhook-Token</code> terpisah dan tidak dipakai oleh relay ini.</span></div>
-          <button className="button button--primary" type="submit" disabled={!connected || savingApplication || deletingApplication}>{savingApplication ? <RefreshCw size={15} className="spin" /> : <Save size={15} />}{savingApplication ? 'Menyimpan…' : 'Simpan perubahan'}</button>
+          <button className="button button--primary" type="submit" disabled={!connected || savingApplication || checkingWebhook || deletingApplication}>{savingApplication ? <RefreshCw size={15} className="spin" /> : <Save size={15} />}{savingApplication ? 'Menyimpan…' : 'Simpan perubahan'}</button>
         </form>
         <div className="application-danger-zone">
           <div className="application-danger-copy"><strong>Hapus aplikasi</strong><p>{selectedApplication.status !== 'SUSPENDED'
@@ -866,7 +971,7 @@ function App() {
             : applicationHasHistory(selectedApplication)
               ? `Aplikasi memiliki ${selectedApplication.order_count} order, ${selectedApplication.payment_count} payment, dan ${selectedApplication.delivery_count} relay. Riwayat finansial dipertahankan; aplikasi hanya dapat ditangguhkan.`
               : 'Aplikasi ini belum memiliki riwayat order/payment/relay. Penghapusan permanen juga mencabut credential aktif.'}</p></div>
-          <button className="button button--danger" type="button" onClick={() => void deleteSelectedApplication()} disabled={!connected || deletingApplication || savingApplication || selectedApplication.status !== 'SUSPENDED' || applicationHasHistory(selectedApplication)}>
+          <button className="button button--danger" type="button" onClick={() => void deleteSelectedApplication()} disabled={!connected || deletingApplication || savingApplication || checkingWebhook || selectedApplication.status !== 'SUSPENDED' || applicationHasHistory(selectedApplication)}>
             {deletingApplication ? <RefreshCw className="spin" size={15} /> : <Trash2 size={15} />}{deletingApplication ? 'Menghapus…' : 'Hapus aplikasi'}
           </button>
         </div>

@@ -10,6 +10,8 @@ function applicationEnv(options: {
   existingApplication?: boolean;
   existingPrefix?: string | null;
   existingStatus?: string;
+  existingWebhookUrl?: string | null;
+  webhookVerificationStatus?: string;
   history?: { order_count?: number; payment_count?: number; delivery_count?: number };
   deleteChanges?: number;
 } = {}) {
@@ -30,14 +32,20 @@ function applicationEnv(options: {
             if (sql.includes('SELECT id, display_name, status FROM admin_users')) {
               return { id: 'adm_test', display_name: 'CGS Admin', status: 'ACTIVE' } as T;
             }
-            if (sql.includes('SELECT id, prefix, name, description, webhook_url, status FROM applications')) {
+            if (sql.includes('SELECT id, prefix, name, description, webhook_url, status')) {
               return options.existingApplication ? {
                 id: 'app_test',
                 prefix: options.existingPrefix ?? 'LEG',
                 name: 'Quran Digital',
                 description: null,
-                webhook_url: 'https://quran.cgs.my.id/api/payment-webhook',
+                webhook_url: options.existingWebhookUrl === undefined ? 'https://quran.cgs.my.id/api/payment-webhook' : options.existingWebhookUrl,
                 status: options.existingStatus ?? 'ACTIVE',
+                webhook_verification_status: options.webhookVerificationStatus ?? 'UNVERIFIED',
+                webhook_last_tested_at: null,
+                webhook_verified_at: null,
+                webhook_last_test_http_status: null,
+                webhook_last_test_latency_ms: null,
+                webhook_last_test_error: null,
               } as T : null;
             }
             if (sql.includes('SELECT id, slug, prefix, name, status FROM applications WHERE id = ?')) {
@@ -153,6 +161,52 @@ describe('application registration', () => {
     )).rejects.toMatchObject({ code: 'prefix_conflict' });
 
     expect(queries.some(({ sql }) => sql.includes('prefix = ? COLLATE NOCASE AND id != ?'))).toBe(true);
+  });
+
+  it('invalidates endpoint verification when the saved webhook URL changes', async () => {
+    const { env, queries } = applicationEnv({
+      existingApplication: true,
+      webhookVerificationStatus: 'VERIFIED',
+    });
+    const response = await updateApplication(
+      new Request('https://pay.cgs.my.id/api/v1/admin/applications/app_test', {
+        method: 'PUT',
+        headers: { 'x-admin-key': adminKey, 'content-type': 'application/json' },
+        body: JSON.stringify({ webhook_url: 'https://quran.cgs.my.id/new-payment-webhook' }),
+      }),
+      env,
+      'app_test',
+      'req_change_webhook_url',
+    );
+    const update = queries.find(({ sql }) => sql.includes('UPDATE applications'));
+    const payload = await response.json() as { application: { webhook_verification_status: string; webhook_verified_at: string | null } };
+
+    expect(payload.application).toMatchObject({ webhook_verification_status: 'UNVERIFIED', webhook_verified_at: null });
+    expect(update?.bindings[3]).toBe('https://quran.cgs.my.id/new-payment-webhook');
+    expect(update?.bindings[5]).toBe('UNVERIFIED');
+    expect(update?.bindings[6]).toBeNull();
+    expect(update?.bindings[7]).toBeNull();
+  });
+
+  it('keeps endpoint verification independent from ACTIVE/SUSPENDED lifecycle', async () => {
+    const { env, queries } = applicationEnv({
+      existingApplication: true,
+      webhookVerificationStatus: 'VERIFIED',
+    });
+    await updateApplication(
+      new Request('https://pay.cgs.my.id/api/v1/admin/applications/app_test', {
+        method: 'PUT',
+        headers: { 'x-admin-key': adminKey, 'content-type': 'application/json' },
+        body: JSON.stringify({ status: 'SUSPENDED' }),
+      }),
+      env,
+      'app_test',
+      'req_suspend_verified_app',
+    );
+    const update = queries.find(({ sql }) => sql.includes('UPDATE applications'));
+
+    expect(update?.bindings[4]).toBe('SUSPENDED');
+    expect(update?.bindings[5]).toBe('VERIFIED');
   });
 
   it('deletes a suspended unused application and audits the action', async () => {
