@@ -846,8 +846,8 @@ function App() {
       <form className="form-stack" onSubmit={saveConnector}>
         <label>Nama koneksi<input value={connectorName} onChange={(event) => setConnectorName(event.target.value)} maxLength={100} placeholder="Trakteer Primary" /></label>
         <label>Creator user ID<input value={creatorUserId} onChange={(event) => setCreatorUserId(event.target.value)} maxLength={100} placeholder="ID kreator Trakteer — bukan slug/URL" autoComplete="off" /></label>
-        <label>HMAC secret adapter settlement (opsional)<small>Bukan token Trakteer atau whSecret aplikasi</small><input type="password" value={providerSecret} onChange={(event) => setProviderSecret(event.target.value)} minLength={31} maxLength={256} placeholder={connector?.hmac_secret_configured ? 'Kosongkan untuk mempertahankan secret saat ini' : 'Opsional · minimal 31 karakter jika digunakan'} autoComplete="new-password" /></label>
-        <label>Fallback token ingress Trakteer · <code>X-Webhook-Token</code><small>Disimpan terenkripsi; Worker secret tetap diprioritaskan</small><input type="password" value={providerNativeToken} onChange={(event) => setProviderNativeToken(event.target.value)} maxLength={256} placeholder={connector?.native_webhook_token_configured ? 'Kosongkan untuk mempertahankan token saat ini' : connector?.native_token_source === 'worker_secret' ? 'Opsional selama Worker secret tersedia' : 'Masukkan token Trakteer yang sudah ada'} autoComplete="new-password" /></label>
+        <label>HMAC secret adapter settlement (opsional)<small>Rekomendasi: gunakan HMAC Secret (HEX) 64 karakter, tempel apa adanya sebagai teks UTF-8—jangan decode HEX/Base64. Adapter harus memakai nilai yang sama persis. Bukan token Trakteer atau whSecret aplikasi.</small><input type="password" value={providerSecret} onChange={(event) => setProviderSecret(event.target.value)} minLength={31} maxLength={256} placeholder={connector?.hmac_secret_configured ? 'Kosongkan untuk mempertahankan secret saat ini' : 'Opsional · HMAC Secret (HEX) dari adapter'} autoComplete="new-password" /></label>
+        <label>Token webhook native Trakteer · <code>X-Webhook-Token</code> (fallback)<small>Ya, ini token bersama yang dipakai Trakteer pada header <code>X-Webhook-Token</code> saat mengirim webhook ke CGS. Nilainya harus sama dengan token di konfigurasi webhook Trakteer. Disimpan terenkripsi; Worker secret <code>TRAKTEER_WEBHOOK_TOKEN</code> diprioritaskan.</small><input type="password" value={providerNativeToken} onChange={(event) => setProviderNativeToken(event.target.value)} maxLength={256} placeholder={connector?.native_webhook_token_configured ? 'Kosongkan untuk mempertahankan token saat ini' : connector?.native_token_source === 'worker_secret' ? 'Opsional selama Worker secret tersedia' : 'Masukkan token yang sama dengan konfigurasi Trakteer'} autoComplete="new-password" /></label>
         <div className="form-hint"><LockKeyhole size={15} /><span>Token ingress memvalidasi pembayaran. HMAC adapter opsional; relay keluar memakai <code>X-CGS-Signature</code> dan <code>whSecret</code> per aplikasi.</span></div>
         <button className="button button--primary" type="submit" disabled={!connected || savingConnector}>{savingConnector ? <RefreshCw className="spin" size={15} /> : <Save size={15} />}{savingConnector ? 'Menyimpan…' : connector?.configured ? 'Simpan konfigurasi' : 'Simpan connector'}</button>
       </form>
@@ -1003,7 +1003,7 @@ const CGS_APP_API_KEY = process.env.CGS_APP_API_KEY;
 
 export async function createCgsCheckout(order) {
   if (!CGS_APP_API_KEY) throw new Error('CGS_APP_API_KEY belum dikonfigurasi');
-  const idempotencyKey = 'order-' + String(order.id); // stabil untuk retry order ini
+  const idempotencyKey = 'order-' + String(order.id); // stabil per order; retry dalam retensi 48 jam
 
   const response = await fetch(CGS_BASE_URL + '/api/v1/payments/create', {
     method: 'POST',
@@ -1097,7 +1097,7 @@ bubblewrap build
               <li><CheckCircle2 size={16} /><span><strong>Security & mobile web:</strong> secret terenkripsi/hash, checkout token ter-hash, API tidak di-cache, PWA shell offline, endpoint Digital Asset Links.</span></li>
             </ul>
             <div className="docs-limit-note"><AlertTriangle size={16} /><span><strong>Belum tersedia:</strong> Login/Register tenant, dasbor Owner/Tenant, ledger/top-up credit white-label, dan APK Android bawaan repository. Untuk onboarding saat ini, Owner membuat aplikasi dan kredensial melalui admin. Fitur tenant lanjutan masih berupa rancangan.</span></div>
-            <p className="docs-small-note">Catatan source branch: matcher nominal menerima kecocokan tepat pada <code>amount</code>, <code>price</code>, atau <code>net_amount</code>. Jangan menganggap perubahan pada branch ini sudah ada di production sampai dirilis dan payload Trakteer live dikonfirmasi.</p>
+            <p className="docs-small-note">Catatan source branch: settlement memakai gross <code>price</code> bila tersedia; jika tidak, parser menerima alias gross <code>amount</code>, <code>paid_amount</code>, atau <code>support_amount</code> (di root atau <code>data</code>) dan mencocokkannya secara persis dengan nominal tagihan. <code>net_amount</code> hanya dicatat untuk audit, bukan dasar settlement. Jangan menganggap perubahan pada branch ini sudah ada di production sampai dirilis dan payload Trakteer live dikonfirmasi.</p>
           </div>
         </details>
 
@@ -1106,7 +1106,7 @@ bubblewrap build
           <div className="docs-section-body">
             <p className="docs-callout">Gunakan API key aplikasi melalui <code>Authorization: Bearer …</code> dari backend. Body menentukan amount dalam IDR; <code>app_id</code> opsional dan bila dikirim harus cocok dengan API key.</p>
             <DocBlock method="GET" path="/api/v1/payment-methods" note="Ambil metode Trakteer yang tersedia saat ini sebelum menampilkan pilihan pembayaran." code={`curl --fail-with-body https://pay.cgs.my.id/api/v1/payment-methods`} onCopy={copy} copied={copied} />
-            <DocBlock method="POST" path="/api/v1/payments/create" note="Buat intent dan checkout URL CGS. Idempotency-Key stabil per order (8–128 karakter ASCII tanpa spasi). amount harus IDR integer; rounding hanya menerima nilai up." code={`curl --fail-with-body -X POST https://pay.cgs.my.id/api/v1/payments/create \\
+            <DocBlock method="POST" path="/api/v1/payments/create" note="Buat intent dan checkout URL CGS. Idempotency-Key stabil per order (8–128 karakter ASCII tanpa spasi) dan berlaku 48 jam; retry harus memakai key + body yang sama. external_reference non-null tetap unik per app. amount harus IDR integer; rounding hanya menerima nilai up." code={`curl --fail-with-body -X POST https://pay.cgs.my.id/api/v1/payments/create \\
   -H 'Authorization: Bearer <CGS_APP_API_KEY>' \\
   -H 'Idempotency-Key: order-INV-2026-0042' \\
   -H 'Content-Type: application/json' \\

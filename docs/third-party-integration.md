@@ -17,6 +17,8 @@ Trakteer → webhook native terautentikasi → D1: PAID
 D1 outbox → webhook aplikasi bertanda tangan HMAC-SHA256
 ```
 
+> **Batas implementasi:** aplikasi memiliki nama, prefix, API key, URL webhook, dan `whSecret` masing-masing, tetapi checkout tetap memakai brand/domain bersama CGS dan hanya menampilkan nama aplikasi sebagai penerima. Semua aplikasi memakai satu konfigurasi Trakteer utama. Belum ada logo/tema/domain checkout per aplikasi, akun provider per aplikasi, atau portal tenant mandiri; jadi sistem saat ini adalah multi-app dengan checkout bersama, bukan white-label penuh. Detailnya ada di [ringkasan platform](cgs-pay-platform-overview.md).
+
 API key aplikasi hanya untuk backend server-to-server. Jangan taruh API key atau `whSecret` di browser, PWA, APK, atau repository publik.
 
 ## 2. Fitur yang saat ini ada dan fungsinya
@@ -40,7 +42,7 @@ Koneksi dashboard memakai admin key hanya saat autentikasi awal. Worker menerbit
 ### Pembayaran, checkout, dan settlement
 
 - Aplikasi terautentikasi membuat payment intent IDR dan menerima CGS checkout URL.
-- `Idempotency-Key` wajib; penggunaan ulang key dengan payload sama mengembalikan intent yang sama, sedangkan payload berbeda menghasilkan konflik.
+- `Idempotency-Key` wajib dan disimpan selama 48 jam sejak dibuat. Dalam jendela itu, key + payload sama mengembalikan intent yang sama, sedangkan payload berbeda menghasilkan konflik. Setelah expiry, key dapat dipakai untuk request baru; `external_reference` non-null tetap unik per app, jadi nilai lama tetap ditolak.
 - Harga unit minimum dan langkah pembulatan mengikuti harga unit kreator Trakteer yang aktif, bukan angka tetap. Pembulatan ke atas harus diminta secara eksplisit dengan `rounding: "up"`; `requested_amount` dan amount tagihan disimpan terpisah.
 - Checkout pelanggan bersifat publik, token-scoped, tetap di `pay.cgs.my.id`, dan menampilkan QR/instruksi inline. Hub tidak mengirim URL checkout Trakteer ke browser. Jika instruksi QR inline tidak tersedia, pembuatan payment gagal dengan aman.
 - Payment normal kedaluwarsa setelah 30 menit. Cron memproses payment pending yang kedaluwarsa.
@@ -49,7 +51,7 @@ Koneksi dashboard memakai admin key hanya saat autentikasi awal. Worker menerbit
 ### Webhook dan retry
 
 - **Ingress:** Trakteer → CGS memakai header native `X-Webhook-Token`. Kontrak yang didokumentasikan Trakteer ada di [Panduan Webhook resmi](https://help.trakteer.id/help-center/articles/70/panduan-webhook): payload tip memakai `transaction_id`, `type`, `created_at`, `supporter_message`, `price` (total harga unit), dan `net_amount` (hasil bersih setelah potongan). Contoh resmi tidak menyertakan `currency` atau `status`; untuk webhook native yang terautentikasi, CGS menganggap mata uangnya IDR dan menggunakan `created_at` jika `paid_at` tidak ada.
-- Settlement mencocokkan nominal gross `price` (atau alias `amount`), bukan `net_amount`. `net_amount` hanya disimpan untuk audit karena dokumentasi Trakteer mendefinisikannya sebagai nilai setelah potongan. CGS tidak memberi toleransi nominal.
+- Settlement memprioritaskan nominal gross `price`; bila tidak ada, parser menerima alias `amount`, `paid_amount`, atau `support_amount` pada root atau di dalam `data`. Nilai gross terpilih harus sama persis dengan tagihan. `net_amount` hanya disimpan untuk audit karena dokumentasi Trakteer mendefinisikannya sebagai nilai setelah potongan; CGS tidak memberi toleransi nominal.
 - Tombol **Send Webhook Test** mengirim event sintetis (contoh resmi memakai `transaction_id` berawalan `test-`), bukan pembayaran CGS. CGS membalas HTTP 200 dengan `accepted:false`, `disposition: EVENT_IGNORED`, dan `reason_code: trakteer_test_event`; artinya delivery diterima tetapi tidak ada payment yang disettlement. Event autentik lain yang tidak membawa referensi CGS mendapat `payment_reference_required`. Trakteer menyatakan respons HTTP `>=300` dianggap gagal, dicoba ulang hingga tiga kali, lalu webhook dapat dimatikan.
 - JSR [`@fomnn/trakteer@0.0.3`](https://jsr.io/@fomnn/trakteer/0.0.3) dipakai sebagai referensi client untuk lookup metode dan pembuatan sesi. JSR menyebut client/payment endpoints itu unofficial dan dapat berubah; jangan menganggapnya kontrak resmi Trakteer. `TrakteerPublicApi` di package tersebut adalah jalur terpisah.
 - **Egress:** CGS → aplikasi memakai `X-CGS-Signature` dengan `whSecret` khusus aplikasi.
@@ -77,7 +79,7 @@ Koneksi dashboard memakai admin key hanya saat autentikasi awal. Worker menerbit
 | `src/worker/admin.ts`, `src/worker/auth.ts` | API admin, app/connector management, admin key/session, overview, ledger, dan audit query. |
 | `src/client/App.tsx`, `src/client/styles.css` | Admin PWA modules, API Docs, responsive UI, dashboard session behavior. |
 | `public/manifest.webmanifest`, `public/service-worker.js`, `src/worker/assetlinks.ts` | PWA manifest/cache policy dan Digital Asset Links untuk TWA. |
-| `migrations/0001`–`0003` | D1 tables, idempotency, provider events, audit/outbox, settlement guards, checkout, and application prefixes. |
+| `migrations/0001`–`0004` | D1 tables, idempotency, provider events, audit/outbox, settlement guards, checkout, application prefixes, and outgoing webhook endpoint verification. |
 
 ### Fitur lanjutan yang belum tersedia
 
@@ -120,7 +122,7 @@ Respons berbentuk `{ "data": [...] }`; daftar metode dapat berubah mengikuti sta
 
 ### 4.2 Buat payment dan checkout
 
-Endpoint `POST /api/v1/payments/create` (alias `POST /api/v1/intents`). Header `Idempotency-Key` wajib, panjang 8–128 karakter ASCII tanpa spasi. Gunakan key yang stabil dan unik per order bisnis.
+Endpoint `POST /api/v1/payments/create` (alias `POST /api/v1/intents`). Header `Idempotency-Key` wajib, panjang 8–128 karakter ASCII tanpa spasi. Gunakan key stabil dan unik per order bisnis; record key dipertahankan 48 jam, dan retry dengan key/payload sama hanya mengembalikan intent lama dalam jendela itu. Sesudahnya, reuse dapat membuat request baru, tetapi `external_reference` non-null tetap unik per app.
 
 ```bash
 curl --fail-with-body -X POST https://pay.cgs.my.id/api/v1/payments/create \
@@ -184,7 +186,7 @@ const CGS_APP_API_KEY = process.env.CGS_APP_API_KEY;
 export async function createCgsCheckout(order) {
   if (!CGS_APP_API_KEY) throw new Error('CGS_APP_API_KEY belum dikonfigurasi');
 
-  // Stable per order: retry request pakai key dan payload yang sama.
+  // Stable per order: retry dengan key + payload yang sama dalam retensi 48 jam.
   const idempotencyKey = `order-${order.id}`;
   const response = await fetch(`${CGS_BASE_URL}/api/v1/payments/create`, {
     method: 'POST',
@@ -350,6 +352,8 @@ Jangan mempercayai event hanya karena JSON berisi `status: "PAID"`; verifikasi s
 
 ### Receiver PHP minimal
 
+Contoh ini sengaja mengembalikan non-2xx sampai fungsi `processEventOnce()` diimplementasikan. Jangan balas `204` sebelum deduplikasi event dan update order dipersistenkan secara atomik.
+
 ```php
 <?php
 $rawBody = file_get_contents('php://input');
@@ -373,9 +377,16 @@ if (!is_array($event) || ($event['id'] ?? null) !== $eventId ||
     http_response_code(400); exit;
 }
 
-// TODO: in one DB transaction, insert $eventId with a UNIQUE constraint and
-// apply the business update only if this event ID was newly inserted.
-http_response_code(204);
+try {
+    // Implement this function in your application. In one DB transaction, it must
+    // insert $eventId with a UNIQUE constraint and update the order only for a new ID.
+    processEventOnce($eventId, $event['data']);
+    http_response_code(204);
+} catch (Throwable $error) {
+    // An unimplemented/failed handler must not acknowledge and lose the event.
+    error_log('CGS webhook processing failed: ' . $error->getMessage());
+    http_response_code(500);
+}
 ```
 
 ## 6. Install website sebagai PWA

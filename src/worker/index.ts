@@ -4,7 +4,7 @@ import { HttpError } from './errors';
 import { getAssetLinks } from './assetlinks';
 import { errorResponse, jsonResponse, requestId as getRequestId, withSecurityHeaders } from './http';
 import { createPayment, getCheckoutInfo, getOrderStatus, getPayment, listAppPayments } from './payments';
-import { expirePendingPayments, processPendingDeliveries } from './outbox';
+import { cleanupExpiredIdempotencyRecords, expirePendingPayments, processPendingDeliveries } from './outbox';
 import { handleTrakteerWebhook, replayWebhookDelivery } from './webhooks';
 import { listTrakteerPaymentMethods } from './trakteer';
 import { verifyApplicationWebhook } from './webhook-verification';
@@ -41,6 +41,7 @@ function scheduleRequestMaintenance(env: Env, executionContext: ExecutionContext
     try {
       await expirePendingPayments(env);
       await processPendingDeliveries(env, 20);
+      await cleanupExpiredIdempotencyRecords(env);
     } catch {
       lastRequestMaintenanceAt = 0;
       console.error('CGS Payment Hub request-driven maintenance failed');
@@ -175,6 +176,7 @@ const worker = {
     executionContext.waitUntil((async () => {
       await expirePendingPayments(env);
       await processPendingDeliveries(env, 20);
+      await cleanupExpiredIdempotencyRecords(env);
     })());
   },
 };

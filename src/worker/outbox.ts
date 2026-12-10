@@ -141,3 +141,18 @@ export async function expirePendingPayments(env: Env): Promise<void> {
     ).bind(now),
   ]);
 }
+
+const IDEMPOTENCY_CLEANUP_BATCH_SIZE = 500;
+
+export async function cleanupExpiredIdempotencyRecords(env: Env): Promise<void> {
+  const now = new Date().toISOString();
+  await env['bin-pay'].prepare(
+    `DELETE FROM idempotency_records
+     WHERE rowid IN (
+       SELECT rowid FROM idempotency_records
+       WHERE expires_at <= ?
+       ORDER BY expires_at ASC
+       LIMIT ?
+     )`,
+  ).bind(now, IDEMPOTENCY_CLEANUP_BATCH_SIZE).run();
+}

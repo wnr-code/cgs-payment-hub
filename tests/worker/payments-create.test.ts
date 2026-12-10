@@ -26,7 +26,7 @@ const method = { id: 'qris', label: 'QRIS', min_price: 1000, max_price: null };
 function paymentCreationEnv() {
   const queries: Array<{ sql: string; bindings: unknown[] }> = [];
   const state: {
-    idempotency: { request_hash: string; order_id: string; payment_id: string } | null;
+    idempotency: { request_hash: string; order_id: string; payment_id: string; created_at: string; expires_at: string } | null;
     order: Record<string, unknown> | null;
     payment: Record<string, unknown> | null;
   } = { idempotency: null, order: null, payment: null };
@@ -45,9 +45,14 @@ function paymentCreationEnv() {
             return { credential_id: 'cred_test', app_id: 'app_test', app_name: 'Quran Digital' } as T;
           }
           if (sql.includes('SELECT request_hash, order_id, payment_id FROM idempotency_records')) {
-            return state.idempotency as T | null;
+            return state.idempotency && state.idempotency.expires_at > String(bindings[2])
+              ? state.idempotency as T
+              : null;
           }
-          if (sql.includes('SELECT id FROM orders WHERE app_id = ? AND external_reference')) return null;
+          if (sql.includes('SELECT id FROM orders WHERE app_id = ? AND external_reference')) {
+            const matches = state.order?.app_id === bindings[0] && state.order?.external_reference === bindings[1];
+            return matches ? { id: state.order?.id } as T : null;
+          }
           if (sql.includes('FROM provider_accounts p')) {
             return {
               id: 'prov_trakteer_primary',
@@ -67,11 +72,16 @@ function paymentCreationEnv() {
         async run() {
           queries.push({ sql, bindings });
           if (sql.includes('INSERT INTO idempotency_records')) {
-            state.idempotency ??= {
+            const insertedRecord = {
               request_hash: String(bindings[2]),
               order_id: String(bindings[3]),
               payment_id: String(bindings[4]),
+              created_at: String(bindings[5]),
+              expires_at: String(bindings[6]),
             };
+            if (!state.idempotency || state.idempotency.expires_at <= insertedRecord.created_at) {
+              state.idempotency = insertedRecord;
+            }
           } else if (sql.includes('INSERT INTO orders')) {
             state.order = {
               id: bindings[0], app_id: bindings[1], external_reference: bindings[2],
@@ -110,6 +120,23 @@ function paymentCreationEnv() {
   return { env, queries, state };
 }
 
+function paymentRequest(idempotencyKey: string, amount: number, externalReference?: string): Request {
+  return new Request('https://pay.cgs.my.id/api/v1/payments/create', {
+    method: 'POST',
+    headers: {
+      authorization: `Bearer ${apiKey}`,
+      'idempotency-key': idempotencyKey,
+      'content-type': 'application/json',
+    },
+    body: JSON.stringify({
+      amount,
+      currency: 'IDR',
+      payment_method: 'qris',
+      ...(externalReference ? { external_reference: externalReference } : {}),
+    }),
+  });
+}
+
 describe('payment creation and explicit rounding', () => {
   beforeEach(() => {
     vi.clearAllMocks();
@@ -127,6 +154,54 @@ describe('payment creation and explicit rounding', () => {
       checkout_url: null,
       qr_string: '000201synthetic-qr',
     });
+  });
+
+  it('replays identical requests and conflicts on changed payloads during the retention window', async () => {
+    const { env } = paymentCreationEnv();
+    const first = await createPayment(paymentRequest('idem-replay-key-1', 1000), env);
+    const retry = await createPayment(paymentRequest('idem-replay-key-1', 1000), env);
+    const firstPayload = await first.json() as Record<string, unknown>;
+    const retryPayload = await retry.json() as Record<string, unknown>;
+
+    expect(first.status).toBe(201);
+    expect(retry.status).toBe(200);
+    expect(retryPayload.payment_id).toBe(firstPayload.payment_id);
+    await expect(createPayment(paymentRequest('idem-replay-key-1', 2000), env))
+      .rejects.toMatchObject({ code: 'idempotency_conflict' });
+    expect(trakteerMocks.createTrakteerSession).toHaveBeenCalledTimes(1);
+  });
+
+  it('reclaims an idempotency key after its 48-hour expiry', async () => {
+    const { env, state } = paymentCreationEnv();
+    const first = await createPayment(paymentRequest('idem-expired-key-1', 1000), env);
+    const firstPayload = await first.json() as Record<string, unknown>;
+    expect(first.status).toBe(201);
+
+    if (!state.idempotency) throw new Error('Expected the first idempotency record to be stored.');
+    const originalHash = state.idempotency.request_hash;
+    expect(Date.parse(state.idempotency.expires_at) - Date.parse(state.idempotency.created_at))
+      .toBe(48 * 60 * 60 * 1000);
+    state.idempotency.expires_at = new Date(Date.now() - 1000).toISOString();
+    const replacement = await createPayment(paymentRequest('idem-expired-key-1', 2000), env);
+    const replacementPayload = await replacement.json() as Record<string, unknown>;
+
+    expect(replacement.status).toBe(201);
+    expect(replacementPayload.payment_id).not.toBe(firstPayload.payment_id);
+    expect(state.idempotency?.request_hash).not.toBe(originalHash);
+    expect(Date.parse(state.idempotency?.expires_at ?? '')).toBeGreaterThan(Date.now());
+    expect(trakteerMocks.createTrakteerSession).toHaveBeenCalledTimes(2);
+  });
+
+  it('keeps external references unique after an idempotency key expires', async () => {
+    const { env, state } = paymentCreationEnv();
+    const first = await createPayment(paymentRequest('idem-external-key-1', 1000, 'merchant-order-1'), env);
+    expect(first.status).toBe(201);
+    if (!state.idempotency) throw new Error('Expected the first idempotency record to be stored.');
+    state.idempotency.expires_at = new Date(Date.now() - 1000).toISOString();
+
+    await expect(createPayment(paymentRequest('idem-external-key-1', 2000, 'merchant-order-1'), env))
+      .rejects.toMatchObject({ code: 'external_reference_conflict' });
+    expect(trakteerMocks.createTrakteerSession).toHaveBeenCalledTimes(1);
   });
 
   it('rounds Rp500 only to Rp1,000, records both amounts, and returns CGS checkout only', async () => {

@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { encryptSecret, hmacHex } from '../../src/worker/crypto';
-import { processPendingDeliveries } from '../../src/worker/outbox';
+import { cleanupExpiredIdempotencyRecords, processPendingDeliveries } from '../../src/worker/outbox';
 import type { Env } from '../../src/worker/types';
 
 const encryptionKey = btoa(String.fromCharCode(...new Uint8Array(32).fill(13)));
@@ -144,5 +144,39 @@ describe('outgoing per-app webhook outbox', () => {
     expect(state.attemptCount).toBe(10);
     expect(state.lastHttpStatus).toBe(503);
     expect(state.auditActions).toContain('webhook.delivery_failed');
+  });
+
+  it('issues a bounded cleanup query for records whose 48-hour retention has expired', async () => {
+    const statements: Array<{ sql: string; bindings: unknown[] }> = [];
+    const database = {
+      prepare(sql: string) {
+        let bindings: unknown[] = [];
+        const statement = {
+          bind(...values: unknown[]) {
+            bindings = values;
+            return statement;
+          },
+          async run() {
+            statements.push({ sql, bindings });
+            return { success: true, meta: { changes: 1 } };
+          },
+        };
+        return statement;
+      },
+    } as unknown as D1Database;
+    const env = { 'bin-pay': database } as unknown as Env;
+    vi.useFakeTimers();
+    vi.setSystemTime(new Date('2026-12-10T00:00:00.000Z'));
+    try {
+      await cleanupExpiredIdempotencyRecords(env);
+    } finally {
+      vi.useRealTimers();
+    }
+
+    expect(statements).toHaveLength(1);
+    expect(statements[0]?.sql).toContain('DELETE FROM idempotency_records');
+    expect(statements[0]?.sql).toContain('WHERE expires_at <= ?');
+    expect(statements[0]?.sql).toContain('LIMIT ?');
+    expect(statements[0]?.bindings).toEqual(['2026-12-10T00:00:00.000Z', 500]);
   });
 });
