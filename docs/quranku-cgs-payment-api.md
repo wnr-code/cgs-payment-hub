@@ -2,7 +2,7 @@
 
 Panduan API generik untuk menghubungkan backend aplikasi ke CGS Payment Hub. Contoh receiver menggunakan **Node.js + Express**.
 
-> **Untuk source QuranKu saat ini:** implementasinya menggunakan Cloudflare Worker + D1, bukan Express. Gunakan [panduan khusus Cloudflare Worker](quranku-cgs-payment-cloudflare-worker.md) untuk route same-origin, penyimpanan D1, dan verifikasi callback di Worker.
+> **Untuk source QuranKu saat ini:** implementasinya menggunakan Cloudflare Worker + D1, bukan Express. Gunakan [panduan khusus Cloudflare Worker](quranku-cgs-payment-cloudflare-worker.md) untuk route web/Capacitor, penyimpanan D1, idempotensi, dan verifikasi callback di Worker.
 >
 > **Penting:** Jangan menaruh `CGS_APP_API_KEY` atau `CGS_WH_SECRET` di browser, aplikasi Android, source publik, atau chat. Keduanya hanya untuk server QuranKu.
 
@@ -17,7 +17,7 @@ Panduan API generik untuk menghubungkan backend aplikasi ke CGS Payment Hub. Con
 
 ## 2. Siapkan kredensial dan URL webhook
 
-Di admin CGS, buka aplikasi yang khusus untuk QuranKu dan siapkan:
+Di admin CGS, buka aplikasi QuranKu yang sudah terdaftar (jangan membuat app duplikat) dan siapkan:
 
 - `CGS_APP_API_KEY` — API key aplikasi QuranKu.
 - `CGS_WH_SECRET` — `whSecret` aplikasi untuk memverifikasi callback keluar CGS.

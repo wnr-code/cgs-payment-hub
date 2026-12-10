@@ -2,7 +2,7 @@
 
 Panduan ini khusus untuk source QuranKu yang memakai Cloudflare Worker dan D1—bukan contoh Node.js/Express. Pemeriksaan source mengacu ke branch `main` repo `wnr-code/quran-cgs` pada commit [`17c46f8de8e2065e0c43584ea43325ae36b4d8f0`](https://github.com/wnr-code/quran-cgs/commit/17c46f8de8e2065e0c43584ea43325ae36b4d8f0).
 
-> **Cakupan:** ini panduan implementasi, bukan perubahan atau deploy ke repo QuranKu. Flow INFAQ yang ada sekarang membuka Trakteer di dalam `iframe`; halaman tersebut tidak memakai klien `/api/infaq/*` lama. Endpoint lama tetap dirutekan oleh Worker, jadi jangan menimpanya tanpa sengaja. Untuk rollout awal, tambahkan CGS Pay sebagai metode terpisah dan biarkan Trakteer tetap tersedia sampai transaksi uji berhasil.
+> **Cakupan:** panduan ini untuk **migrasi** dari checkout Trakteer langsung di QuranKu ke checkout CGS Pay—bukan menambah tombol metode kedua secara default. Source QuranKu saat ini membuka Trakteer di dalam `iframe`; halaman itu tidak memakai klien `/api/infaq/*` lama, meskipun rute lama masih aktif. Gunakan aplikasi QuranKu yang **sudah terdaftar** di CGS Pay; jangan buat aplikasi CGS duplikat. Pertahankan rute lama sementara untuk pembayaran lama/rollback, lalu matikan alur langsung setelah cutover dan masa transisi selesai. Pekerjaan audit ini hanya mengubah dokumentasi di repo CGS Payment Hub; repo/Worker QuranKu tidak diubah atau dideploy.
 
 > **Keamanan:** `CGS_APP_API_KEY` dan `CGS_WH_SECRET` adalah rahasia server. Jangan pernah memasukkannya ke Vite/browser, `localStorage`, APK, `wrangler.toml`, repo publik, URL, atau log.
 
@@ -10,7 +10,7 @@ Panduan ini khusus untuk source QuranKu yang memakai Cloudflare Worker dan D1—
 
 ```text
 Halaman INFAQ QuranKu
-  └─ POST /api/cgs/infaq/create (same-origin, tanpa secret)
+  └─ POST /api/cgs/infaq/create (website same-origin; Android Capacitor memakai origin API QuranKu, tanpa secret)
        └─ Cloudflare Worker ── API key ──> https://pay.cgs.my.id/api/v1/payments/create
             └─ simpan attempt + ID CGS di D1
                  └─ browser membuka checkout_url CGS sebagai halaman penuh
@@ -23,33 +23,36 @@ CGS ── callback bertanda tangan HMAC ──> POST /api/cgs/webhook
 
 Callback adalah notifikasi utama. Redirect kembali ke QuranKu, parameter browser, atau tertutupnya halaman checkout **bukan** bukti pembayaran. Checkout CGS berada di origin lain dan dilindungi kebijakan anti-iframe; arahkan pengguna ke halaman checkout CGS, jangan mencoba menanamkannya dalam `iframe`.
 
-CGS Payment Hub saat ini membuat checkout melalui provider yang dikonfigurasi di CGS (saat ini Trakteer). Minimum nominal, harga unit, metode yang tersedia, dan biaya mengikuti konfigurasi provider CGS—jangan menganggapnya sama dengan secret atau `INFAQ_UNIT_PRICE` Trakteer yang tersimpan di Worker QuranKu. Token `X-Webhook-Token` untuk Trakteer → CGS berbeda dari `CGS_WH_SECRET` untuk CGS → QuranKu.
+CGS Pay adalah lapisan gateway/orkestrasi, bukan provider penyelesaian pembayaran yang independen. Pada source CGS yang diaudit, provider yang diimplementasikan adalah Trakteer; verifikasi konfigurasi connector di lingkungan produksi sebelum cutover. Migrasi QuranKu mengubah jalur integrasi dari panggilan Trakteer langsung menjadi API CGS dan checkout CGS, tetapi **tidak otomatis mengganti provider di belakangnya**. Karena itu, jangan menganggap rekening/kreator, settlement, biaya, atau persyaratan provider ikut berubah. Minimum nominal, harga unit, metode, dan biaya mengikuti konfigurasi provider CGS—jangan menganggapnya sama dengan secret atau `INFAQ_UNIT_PRICE` Trakteer yang tersimpan di Worker QuranKu. Token `X-Webhook-Token` untuk Trakteer → CGS berbeda dari `CGS_WH_SECRET` untuk CGS → QuranKu.
 
 ## 2. Kondisi QuranKu yang perlu dipertahankan
 
 Berdasarkan source yang ditinjau:
 
-- `src/pages/infaq.js` saat ini membuka modal Trakteer (`/v1/lanteraku/tip/embed/modal`) dan memuat Papan Kebaikan dari endpoint donatur.
+- `src/pages/infaq.js` saat ini membuka modal Trakteer (`/v1/lanteraku/tip/embed/modal`) dan memuat Papan Kebaikan dari endpoint donatur. Form aktif menyerahkan input nominal/nama/pesan ke Trakteer; halaman QuranKu belum memiliki form CGS dengan `selectedAmount`/`optionalMessage` seperti contoh di bawah.
 - `src/api/infaq-api.js` dan rute Worker `/api/infaq/*` masih ada, tetapi bukan API yang dipanggil halaman INFAQ aktif tersebut.
 - Konfirmasi dan papan donasi saat ini bersumber dari webhook/Public API Trakteer. Skema `donations` sudah dibuat otomatis oleh `ensureSchema()` di `functions/lib/db.js` dan memiliki kolom `source`, `message`, `amount`, dan `created_at`.
 - `GET /api/donors` hanya membuka hitungan dan pesan/doa anonim, bukan nama atau nominal donatur.
 
-Karena itu, implementasi CGS sebaiknya menggunakan rute baru—misalnya `/api/cgs/infaq/create`, `/api/cgs/infaq/status`, dan `/api/cgs/webhook`—bukan memakai ulang `/api/trakteer-webhook` atau menganggap endpoint `/api/infaq/create` lama sebagai flow aktif. Contoh di bawah tetap mencatat pembayaran CGS yang terverifikasi ke tabel `donations`, sehingga Papan Kebaikan dapat tetap dipakai.
+Karena itu, migrasi harus menambahkan rute baru—misalnya `/api/cgs/infaq/create`, `/api/cgs/infaq/status`, dan `/api/cgs/webhook`—bukan memakai ulang `/api/trakteer-webhook` atau menganggap endpoint `/api/infaq/create` lama sebagai flow aktif. **Penting untuk cutover:** `worker/index.js` QuranKu masih menjalankan cron `syncSupports` (bila `TRAKTEER_API_KEY` tersedia), dan `/api/trakteer-webhook` juga menulis ke `donations`. Karena provider di belakang CGS saat ini tetap Trakteer, dukungan yang sama bisa masuk lagi lewat salah satu jalur itu setelah callback CGS mencatatnya—baris CGS memakai ID berbeda sehingga deduplikasi ID biasa tidak cukup. Contoh callback di bawah menganggap callback CGS adalah satu-satunya penulis `donations` untuk pembayaran baru. Setelah transaksi langsung lama selesai, gate/nonaktifkan sinkronisasi `syncSupports` dan ingest Trakteer langsung untuk pembayaran mode CGS; jangan sekadar menghapus secret tanpa memeriksa pemakaian legacy. Alternatifnya, pertahankan jalur Trakteer sebagai satu-satunya penulis papan dan hapus INSERT `donations` dari callback CGS. Jika kedua jalur harus tetap aktif, bangun deduplikasi memakai ID transaksi provider yang stabil dan unique constraint—jangan mengandalkan kemiripan nama/nominal/waktu.
 
-## 3. Daftarkan QuranKu sebagai aplikasi di CGS
+## 3. Gunakan aplikasi QuranKu yang sudah terdaftar di CGS Pay
 
-1. Buka dashboard admin CGS Payment Hub, lalu buat satu aplikasi khusus QuranKu.
-2. Atur nama aplikasi, prefix korelasi unik 2–5 karakter, dan URL webhook HTTPS publik:
+Karena aplikasi QuranKu sudah didaftarkan, **jangan membuat aplikasi CGS kedua**. Di dashboard admin CGS:
+
+1. Buka aplikasi QuranKu yang sudah ada; pastikan pemilik/identitas app dan status `ACTIVE` benar, serta periksa apakah app ini dipakai integrasi lain.
+2. Siapkan API key aplikasi yang sudah diberikan (`cgs_live_…`) dan `whSecret` yang bersesuaian. Simpan keduanya di secret manager/Cloudflare Worker, jangan di frontend atau chat. API key dan `whSecret` berbeda fungsinya; jangan memakai admin key CGS.
+3. Setelah endpoint `POST /api/cgs/webhook` sudah benar-benar terpasang di Worker QuranKu, pastikan URL webhook pada aplikasi CGS menunjuk ke:
 
    ```text
-   https://quranku.cgs.my.id/api/cgs/webhook
+   https://quran.cgs.my.id/api/cgs/webhook
    ```
 
-3. Simpan API key aplikasi (`cgs_live_…`) dan `whSecret` ketika ditampilkan. Nilainya tidak boleh dikirim ke frontend.
-4. Atur URL webhook yang sama pada konfigurasi aplikasi di CGS. Jangan memakai admin key CGS sebagai API key aplikasi.
-5. Gunakan base URL produksi `https://pay.cgs.my.id`. `app_id` tidak perlu dikirim; API key menentukan aplikasi.
+   Gunakan hostname kanonis QuranKu yang tercantum di source (`https://quran.cgs.my.id`); `quranku.cgs.my.id` tidak ada di allowlist CORS saat ini dan belum diverifikasi sebagai alias. Sebelum menyimpan, cek URL webhook saat ini dan pastikan tidak ada consumer lain yang bergantung padanya—perubahan berlaku untuk callback app tersebut. Jangan ubah URL webhook ke endpoint yang belum dideploy dan diuji; callback yang mendapat non-2xx akan masuk antrean retry CGS.
+4. Catat prefix 2–5 karakter yang sudah ada pada aplikasi tersebut. Jangan menggantinya jika tidak perlu.
+5. Gunakan base URL produksi `https://pay.cgs.my.id`. `app_id` tidak perlu dikirim; API key aplikasi menentukan aplikasi.
 
-Kalau URL produksi QuranKu berubah atau endpoint berada di Worker lain, sesuaikan URL webhook dan `return_url` sebelum membuat transaksi.
+Jika API key atau `whSecret` lama hilang, jangan membuat app duplikat atau mengirim secret lewat chat. Minta admin CGS membantu melalui prosedur penggantian/rotasi kredensial yang aman. Kalau domain QuranKu berubah, sesuaikan URL webhook dan `return_url`.
 
 ## 4. Simpan secret di Cloudflare Worker QuranKu
 
@@ -137,7 +140,7 @@ const cgs = {
 if (cgs) return await cgs({ ...base, params: {} })
 ```
 
-Browser dan Worker QuranKu menggunakan origin yang sama, jadi pemanggilan `/api/cgs/infaq/*` memakai URL relatif dan tidak perlu CORS lintas-domain. Callback CGS adalah server-to-server, bukan request browser.
+Website QuranKu dapat memakai URL relatif `/api/cgs/infaq/*`. **Di Android Capacitor jangan memakai URL relatif:** WebView berasal dari `https://localhost`, sehingga relative fetch akan menuju localhost, bukan Worker QuranKu. Untuk native, kirim request ke `APP.origin` (`https://quran.cgs.my.id`) dengan CORS; source `worker/index.js` saat ini mengizinkan origin `https://localhost` dan header `Content-Type`. Karena itu, kirim **kunci idempotensi lokal di body JSON** (`client_request_key`), bukan custom header dari browser. Header `Idempotency-Key` tetap dipakai oleh Worker saat memanggil CGS server-to-server. Terapkan URL absolut yang sama untuk endpoint status. Jika origin native/web berubah, perbarui allowlist CORS sebelum rilis. Callback CGS adalah server-to-server, bukan request browser.
 
 Terapkan validasi input, batas ukuran request, dan rate limit yang sama ketatnya dengan endpoint pembuatan infaq yang sudah ada. Jangan membuka endpoint create sebagai proxy URL bebas.
 
@@ -149,7 +152,7 @@ Contoh berikut adalah pola Worker untuk endpoint `functions/api/cgs-infaq-create
 import { cleanText, ensureSchema, json } from '../lib/db.js'
 
 const CGS_BASE = 'https://pay.cgs.my.id'
-const RETURN_URL = 'https://quranku.cgs.my.id/infaq'
+const RETURN_URL = 'https://quran.cgs.my.id/infaq'
 const MAX_IDR = 10_000_000 // batas API CGS saat panduan ini ditulis
 const encoder = new TextEncoder()
 
@@ -163,30 +166,68 @@ async function findAttempt(db, requestKey) {
     .bind(requestKey).first()
 }
 
+async function readJsonBody(request, maxBytes = 8192) {
+  const declaredLength = Number(request.headers.get('content-length') || 0)
+  if (declaredLength > maxBytes) throw new Error('too_large')
+  if (!request.body) throw new Error('bad_json')
+
+  const reader = request.body.getReader()
+  const chunks = []
+  let total = 0
+  try {
+    while (true) {
+      const { done, value } = await reader.read()
+      if (done) break
+      total += value.byteLength
+      if (total > maxBytes) {
+        try { await reader.cancel() } catch {}
+        throw new Error('too_large')
+      }
+      chunks.push(value)
+    }
+  } finally {
+    reader.releaseLock()
+  }
+
+  const bytes = new Uint8Array(total)
+  let offset = 0
+  for (const chunk of chunks) {
+    bytes.set(chunk, offset)
+    offset += chunk.byteLength
+  }
+  let raw
+  try {
+    raw = new TextDecoder('utf-8', { fatal: true }).decode(bytes)
+    return JSON.parse(raw)
+  } catch {
+    throw new Error('bad_json')
+  }
+}
+
 export async function onRequestPost({ request, env }) {
   if (!env.DB || !env.CGS_APP_API_KEY) {
     return json({ ok: false, error: 'not_configured' }, 503)
   }
 
-  const requestKey = request.headers.get('Idempotency-Key') || ''
-  if (!/^[\x21-\x7e]{8,128}$/.test(requestKey)) {
-    return json({ ok: false, error: 'idempotency_key_required' }, 400)
-  }
-
   let body
   try {
-    const raw = await request.text()
-    if (encoder.encode(raw).byteLength > 8192) return json({ ok: false, error: 'too_large' }, 413)
-    body = JSON.parse(raw)
-  } catch {
-    return json({ ok: false, error: 'bad_json' }, 400)
+    body = await readJsonBody(request)
+  } catch (error) {
+    return json({ ok: false, error: error?.message === 'too_large' ? 'too_large' : 'bad_json' },
+      error?.message === 'too_large' ? 413 : 400)
+  }
+
+  const requestKey = typeof body?.client_request_key === 'string' ? body.client_request_key : ''
+  if (!/^[A-Za-z0-9_-]{16,128}$/.test(requestKey)) {
+    return json({ ok: false, error: 'idempotency_key_required' }, 400)
   }
 
   // QuranKu adalah infaq sukarela: nominal berasal dari pilihan pengguna,
   // lalu divalidasi oleh Worker. Jangan menerima order_id/amount dari klien
   // sebagai bukti lunas atau sebagai produk/harga dari toko.
-  const requestedAmount = Number(body?.amount)
-  if (!Number.isSafeInteger(requestedAmount) || requestedAmount <= 0 || requestedAmount > MAX_IDR) {
+  const requestedAmount = body?.amount
+  if (typeof requestedAmount !== 'number' || !Number.isSafeInteger(requestedAmount) ||
+      requestedAmount <= 0 || requestedAmount > MAX_IDR) {
     return json({ ok: false, error: 'invalid_amount' }, 400)
   }
 
@@ -207,6 +248,9 @@ export async function onRequestPost({ request, env }) {
   let attempt = await findAttempt(env.DB, requestKey)
   if (attempt && attempt.request_hash !== requestHash) {
     return json({ ok: false, error: 'idempotency_conflict' }, 409)
+  }
+  if (attempt && (attempt.status === 'FAILED' || attempt.status === 'EXPIRED')) {
+    return json({ ok: false, error: 'attempt_terminal', attempt_id: attempt.attempt_id }, 409)
   }
 
   if (!attempt) {
@@ -290,9 +334,38 @@ export async function onRequestPost({ request, env }) {
 
   if (!upstream.ok) {
     const code = data?.error?.code || 'cgs_api_error'
-    // Contoh: amount_requires_rounding. Untuk nominal baru/pembulatan yang
-    // disetujui pengguna, buat request_key baru; jangan ubah payload di key lama.
-    return json({ ok: false, error: code }, upstream.status)
+    // Error 4xx selain timeout/rate limit bersifat terminal untuk payload ini.
+    // Untuk nominal baru/pembulatan yang disetujui pengguna, buat attempt/key baru.
+    if (upstream.status >= 400 && upstream.status < 500 &&
+        upstream.status !== 408 && upstream.status !== 429) {
+      await env.DB.prepare(`
+        UPDATE cgs_payment_attempts SET status = 'FAILED', updated_at = ?
+         WHERE attempt_id = ? AND status = 'CREATING'
+      `).bind(Date.now(), attemptId).run()
+    }
+    return json({ ok: false, error: code, attempt_id: attemptId }, upstream.status)
+  }
+
+  if (typeof data.payment_id !== 'string' || typeof data.order_id !== 'string' ||
+      !['PENDING', 'PAID', 'FAILED', 'EXPIRED', 'CANCELLED'].includes(data.status) ||
+      data.currency !== 'IDR' || typeof data.amount !== 'number' ||
+      !Number.isSafeInteger(data.amount) || data.amount <= 0) {
+    return json({ ok: false, error: 'invalid_cgs_response' }, 502)
+  }
+
+  if (['FAILED', 'EXPIRED', 'CANCELLED'].includes(data.status)) {
+    const localStatus = data.status === 'EXPIRED' ? 'EXPIRED' : 'FAILED'
+    const now = Date.now()
+    await env.DB.prepare(`
+      UPDATE cgs_payment_attempts
+         SET cgs_payment_id = ?, cgs_order_id = ?, amount = ?, status = ?,
+             provider_checkout_ready = 0, checkout_url = NULL,
+             expires_at = ?, updated_at = ?
+       WHERE attempt_id = ? AND request_hash = ? AND status <> 'PAID'
+    `).bind(data.payment_id, data.order_id, Number(data.amount), localStatus,
+      typeof data.expires_at === 'string' ? data.expires_at : null,
+      now, attemptId, requestHash).run()
+    return json({ ok: false, error: 'payment_terminal', attempt_id: attemptId, status: localStatus }, 409)
   }
 
   let checkout
@@ -304,17 +377,13 @@ export async function onRequestPost({ request, env }) {
   if (checkout.origin !== CGS_BASE || !checkout.pathname.startsWith('/checkout/')) {
     return json({ ok: false, error: 'invalid_cgs_checkout_url' }, 502)
   }
-  if (typeof data.payment_id !== 'string' || typeof data.order_id !== 'string' ||
-      data.currency !== 'IDR' || !Number.isSafeInteger(Number(data.amount)) || Number(data.amount) <= 0) {
-    return json({ ok: false, error: 'invalid_cgs_response' }, 502)
-  }
 
   const ready = data.provider_checkout_ready === true
   const now = Date.now()
   await env.DB.prepare(`
     UPDATE cgs_payment_attempts
        SET cgs_payment_id = ?, cgs_order_id = ?, amount = ?,
-           status = CASE WHEN status = 'PAID' THEN 'PAID' ELSE 'PENDING' END,
+           status = CASE WHEN status IN ('PAID', 'EXPIRED', 'FAILED') THEN status ELSE 'PENDING' END,
            checkout_url = ?, provider_checkout_ready = ?, expires_at = ?, updated_at = ?
      WHERE attempt_id = ? AND request_hash = ?
   `).bind(data.payment_id, data.order_id, Number(data.amount), checkout.href,
@@ -322,7 +391,12 @@ export async function onRequestPost({ request, env }) {
     now, attemptId, requestHash).run()
 
   const saved = await findAttempt(env.DB, requestKey)
-  const status = saved?.status === 'PAID' ? 'PAID' : 'PENDING'
+  if (!saved) return json({ ok: false, error: 'attempt_not_saved' }, 500)
+  const status = saved.status
+  if (status === 'FAILED' || status === 'EXPIRED') {
+    return json({ ok: false, error: 'attempt_terminal', attempt_id: attemptId, status }, 409)
+  }
+  const checkoutReady = Boolean(saved.provider_checkout_ready)
   return json({
     ok: true,
     attempt_id: attemptId,
@@ -331,25 +405,25 @@ export async function onRequestPost({ request, env }) {
     status,
     requested_amount: Number(data.requested_amount ?? requestedAmount),
     amount: Number(data.amount),
-    provider_checkout_ready: ready,
-    checkout_url: ready && status !== 'PAID' ? checkout.href : null,
+    provider_checkout_ready: checkoutReady,
+    checkout_url: checkoutReady && status !== 'PAID' ? checkout.href : null,
     expires_at: data.expires_at || null
-  }, status === 'PAID' ? 200 : ready ? 201 : 202)
+  }, status === 'PAID' ? 200 : checkoutReady ? 201 : 202)
 }
 ```
 
 Catatan untuk contoh create:
 
-- `Idempotency-Key` lokal dibuat frontend sekali per klik bayar dan dikirim pada header. Retry jaringan memakai **key dan body yang sama**. Key baru berarti attempt infaq baru. Simpan key dalam state untuk seluruh retry; jika perlu memulihkan request setelah reload, simpan sementara di `sessionStorage` (key ini bukan secret) dan hapus setelah checkout berhasil dibuat atau attempt dibatalkan.
+- Kunci idempotensi lokal dibuat frontend sekali per **logical payment attempt** (misalnya `crypto.randomUUID()`) dan dikirim sebagai `client_request_key` di body JSON, bukan header. Worker meneruskan idempotensi ke CGS lewat header `Idempotency-Key` server-to-server. Retry jaringan atau submit ulang saat request yang sama belum selesai harus memakai **key dan body yang sama**; disable tombol selama proses agar tap ganda tidak membuat dua pembayaran. Key baru berarti attempt infaq baru. Simpan key dalam state untuk seluruh retry; jika perlu memulihkan request setelah reload, simpan sementara di `sessionStorage` (key ini bukan secret) dan hapus setelah checkout berhasil dibuat atau attempt dibatalkan.
 - Worker membuat ID attempt dan `external_reference` stabil sebelum memanggil CGS. `external_reference` harus unik untuk setiap attempt.
-- Jumlah final CGS dapat berbeda bila `rounding: "up"` disetujui. Selalu tampilkan `requested_amount` dan `amount` dari respons sebelum pelanggan melanjutkan.
-- Jika respons `202` atau `provider_checkout_ready: false`, tampilkan status “menyiapkan pembayaran” dan retry request yang sama setelah jeda singkat. Jangan buat attempt baru. Jangan arahkan browser ke URL Trakteer; gunakan checkout CGS hanya setelah siap.
+- Jumlah final CGS dapat berbeda bila `rounding: "up"` disetujui. Tampilkan `requested_amount` dan `amount` dari respons lalu minta persetujuan atas nominal final **sebelum membuka checkout**. Jika pengguna menolak, jangan navigasikan ke checkout; biarkan attempt tidak terbayar/kedaluwarsa dan gunakan key baru bila ia mengajukan nominal lain.
+- Jika respons `202` atau `provider_checkout_ready: false`, tampilkan status “menyiapkan pembayaran” dan polling endpoint QuranKu `/api/cgs/infaq/status?attempt_id=...`; Worker status memeriksa kesiapan lewat `GET /api/v1/payments/{payment_id}` server-to-server. Jika request create timeout sebelum ID CGS tersimpan, retry create dengan key dan body lokal yang sama untuk memulihkan attempt—jangan buat attempt baru. Jangan arahkan browser ke URL Trakteer; gunakan checkout CGS hanya setelah siap.
 - Endpoint API CGS menerima metode yang aktif dari `GET https://pay.cgs.my.id/api/v1/payment-methods`. Contoh ini sengaja membatasi ke QRIS untuk rollout awal.
 - Batas maksimum API create adalah Rp10.000.000. Minimum dan langkah unit Trakteer mengikuti konfigurasi kreator CGS dan dapat menimbulkan `amount_requires_rounding`. Jangan menebak harga unit atau membulatkan diam-diam.
 
 ## 8. Poll status lokal dan tampilkan halaman checkout
 
-Buat `functions/api/cgs-infaq-status.js` sebagai endpoint same-origin yang mencari `attempt_id` acak dari D1 dan hanya mengembalikan field publik, misalnya:
+Buat `functions/api/cgs-infaq-status.js` sebagai endpoint QuranKu yang mencari `attempt_id` acak dari D1 dan hanya mengembalikan field publik. Pada Android, panggil melalui `quranApiUrl()` di atas. Jika attempt masih `PENDING`, sudah memiliki `cgs_payment_id`, tetapi instruksi provider belum siap, Worker boleh polling `GET /api/v1/payments/{payment_id}` memakai `CGS_APP_API_KEY`; sebelum menyimpan hasil, cocokkan `payment_id`, `order_id`, `amount`, dan `currency` dengan baris D1. Perbarui readiness/expiry dan status terminal `FAILED`/`EXPIRED` dari respons itu—status lokal `PAID` tetap berasal dari webhook terverifikasi. Kembalikan `checkout_url` hanya setelah provider siap. Contoh respons publik:
 
 ```json
 {
@@ -358,48 +432,91 @@ Buat `functions/api/cgs-infaq-status.js` sebagai endpoint same-origin yang menca
   "status": "PENDING",
   "requested_amount": 15000,
   "amount": 15000,
+  "provider_checkout_ready": false,
+  "checkout_url": null,
   "expires_at": "<ISO-8601>"
 }
 ```
 
 Jangan mengembalikan API key, `whSecret`, raw webhook, nama, atau pesan donatur. Frontend dapat polling endpoint lokal ini setelah kembali dari checkout. Status berubah menjadi `PAID` hanya setelah handler webhook yang terverifikasi memperbarui D1. Setelah status paid, muat ulang `/api/donors` untuk memperbarui Papan Kebaikan.
 
-Link tombol “Bayar dengan CGS Pay” harus membuka `checkout_url` sebagai navigasi halaman penuh atau tab baru yang dibuka langsung dari aksi pengguna. Jangan gunakan `iframe` untuk checkout CGS. Simpan `attempt_id` untuk pengecekan setelah kembali; parameter `cgs_attempt` di `return_url` contoh di atas bersifat acak dan bukan credential.
+Link tombol “Bayar dengan CGS Pay” harus membuka `checkout_url` sebagai navigasi halaman penuh atau tab baru yang dibuka langsung dari aksi pengguna. Jangan gunakan `iframe` untuk checkout CGS. Checkout CGS saat ini menampilkan link `return_url` setelah statusnya `PAID`, jadi jangan mengandalkan tombol kembali untuk kasus batal/kedaluwarsa. Pada Android Capacitor, `location.assign()` dan URL HTTPS return tidak otomatis menjamin pengguna kembali ke aplikasi native; uji alurnya, dan jika harus membuka ulang app, siapkan Android App Links/deep-link yang sesuai. Simpan `attempt_id` untuk pengecekan setelah kembali; parameter `cgs_attempt` di `return_url` contoh di atas bersifat acak dan bukan credential.
 
-Contoh klien QuranKu mengirim request **same-origin**. Jangan menambahkan CGS API key ke JavaScript browser:
+Contoh klien berikut dapat dipakai dari halaman INFAQ dengan penyesuaian UI. `Capacitor` dan `APP` sudah tersedia di `src/pages/infaq.js`; jika kodenya dipindah, impor dari `@capacitor/core` dan `../config.js`. Pada web, request memakai origin halaman; pada Android, ia memakai host Worker publik. Jangan menambahkan CGS API key ke JavaScript browser:
 
 ```js
-async function beginCgsInfaq({ selectedAmount, optionalMessage, requestKey }) {
-  // requestKey dibuat satu kali saat submit; panggil ulang fungsi ini dengan
-  // key dan payload yang sama jika perlu meneruskan retry yang tertunda.
-  const payload = { amount: selectedAmount, message: optionalMessage }
-  for (let retry = 0; retry < 4; retry++) {
-    const response = await fetch('/api/cgs/infaq/create', {
-      method: 'POST',
-      headers: {
-        'content-type': 'application/json',
-        'idempotency-key': requestKey
-      },
-      body: JSON.stringify(payload)
-    })
-    const result = await response.json()
+function quranApiUrl(path) {
+  const origin = Capacitor.isNativePlatform() ? APP.origin : location.origin
+  return new URL(path, origin).href
+}
 
-    if (response.status === 202 && result.provider_checkout_ready === false) {
-      await new Promise((resolve) => setTimeout(resolve, 800 * (retry + 1)))
-      continue // ulangi key dan body yang sama
-    }
-    if (!response.ok) throw new Error(result.error || 'Pembayaran belum dapat dibuat')
-    if (!result.checkout_url) throw new Error('Checkout belum siap; coba lagi sebentar')
+async function getCgsAttemptStatus(attemptId) {
+  const path = `/api/cgs/infaq/status?attempt_id=${encodeURIComponent(attemptId)}`
+  const response = await fetch(quranApiUrl(path))
+  const result = await response.json()
+  if (!response.ok) throw new Error(result.error || 'Status pembayaran belum dapat dibaca')
+  return result
+}
 
-    // Navigasi satu halaman; CGS checkout tidak di-embed dalam iframe.
+async function confirmFinalAmountIfNeeded(state, confirmFinalAmount) {
+  const requestedAmount = Number(state.requested_amount)
+  const amount = Number(state.amount)
+  if (requestedAmount !== amount) {
+    const approved = typeof confirmFinalAmount === 'function' &&
+      await confirmFinalAmount({ requestedAmount, amount })
+    if (!approved) throw new Error('Nominal akhir belum disetujui; checkout tidak dibuka.')
+  }
+}
+
+async function beginCgsInfaq({
+  selectedAmount, optionalMessage, requestKey, rounding = null, roundingConsent = false,
+  confirmFinalAmount
+}) {
+  // requestKey dibuat satu kali untuk logical attempt. Jika create timeout,
+  // ulangi dengan key dan payload yang sama; jangan buat attempt baru.
+  const payload = {
+    amount: selectedAmount,
+    message: optionalMessage,
+    client_request_key: requestKey,
+    ...(rounding ? { rounding, rounding_consent: roundingConsent } : {})
+  }
+  const response = await fetch(quranApiUrl('/api/cgs/infaq/create'), {
+    method: 'POST',
+    headers: { 'content-type': 'application/json' },
+    body: JSON.stringify(payload)
+  })
+  const result = await response.json()
+  if (!response.ok) throw new Error(result.error || 'Pembayaran belum dapat dibuat')
+  if (typeof result.attempt_id !== 'string') throw new Error('ID pembayaran tidak valid')
+
+  if (result.status === 'PAID') return result.attempt_id
+  if (result.provider_checkout_ready && result.checkout_url) {
+    await confirmFinalAmountIfNeeded(result, confirmFinalAmount)
+    // Navigasi satu halaman; checkout CGS tidak di-embed dalam iframe.
     location.assign(result.checkout_url)
     return result.attempt_id
   }
-  throw new Error('Checkout masih disiapkan. Coba lagi tanpa membuat attempt baru.')
+
+  // HTTP 202: poll status provider melalui endpoint QuranKu, bukan POST create
+  // berulang. Buat POST ulang hanya bila request create sebelumnya timeout.
+  for (let retry = 0; retry < 6; retry++) {
+    await new Promise((resolve) => setTimeout(resolve, 1000 * (retry + 1)))
+    const status = await getCgsAttemptStatus(result.attempt_id)
+    if (status.status === 'PAID') return result.attempt_id
+    if (status.status === 'FAILED' || status.status === 'EXPIRED') {
+      throw new Error('Attempt pembayaran berakhir. Mulai attempt baru jika ingin mencoba lagi.')
+    }
+    if (status.provider_checkout_ready && status.checkout_url) {
+      await confirmFinalAmountIfNeeded(status, confirmFinalAmount)
+      location.assign(status.checkout_url)
+      return result.attempt_id
+    }
+  }
+  throw new Error('Checkout masih disiapkan. Coba periksa status lagi tanpa membuat attempt baru.')
 }
 ```
 
-`requestKey` dan `payload` harus tetap sama pada retry otomatis. Jika pengguna mengubah nominal/persetujuan rounding, buat key baru dan attempt baru. Saat kembali ke `/infaq?cgs_attempt=...`, polling status endpoint lokal; jangan menandai lunas hanya karena `location.assign()` kembali.
+`confirmFinalAmount` harus menampilkan nominal yang diminta dan nominal tagihan final lalu mengembalikan `true` hanya setelah pengguna setuju; jika ditolak, jangan buka checkout dan biarkan attempt kedaluwarsa. `requestKey` dan `payload` harus tetap sama pada retry otomatis. Jika pengguna mengubah nominal/persetujuan rounding atau mencoba lagi setelah attempt terminal, buat key baru dan attempt baru. Saat kembali ke `/infaq?cgs_attempt=...`, polling status endpoint lokal; jangan menandai lunas hanya karena `location.assign()` kembali.
 
 Jika callback terlambat/hilang, Worker dapat melakukan rekonsiliasi server-to-server dengan API CGS menggunakan `CGS_APP_API_KEY`:
 
@@ -436,8 +553,8 @@ Contoh payload `payment.paid`:
   "data": {
     "payment_id": "pay_example",
     "order_id": "ord_example",
-    "reference_code": "QK-ABC123",
-    "external_reference": "QK-ABC123",
+    "reference_code": "QK-ABC123DEFG",
+    "external_reference": "QK-00112233445566778899AABBCCDDEEFF",
     "amount": 15000,
     "requested_amount": 15000,
     "currency": "IDR",
@@ -660,37 +777,88 @@ Sifat penting handler:
 
 ## 10. Endpoint status minimal untuk frontend
 
-Handler `GET /api/cgs/infaq/status?attempt_id=...` cukup membaca attempt yang ID-nya acak dari D1. Batasi output, jangan expose field internal:
+Handler `GET /api/cgs/infaq/status?attempt_id=...` membaca attempt acak dari D1. Untuk respons `202` yang belum siap, ia juga dapat memeriksa payment ID yang tersimpan melalui endpoint status CGS; autentikasi dan validasi ID/nominal harus tetap server-side. Batasi output publik:
 
 ```js
 import { ensureSchema, json } from '../lib/db.js'
+
+const CGS_BASE = 'https://pay.cgs.my.id'
 
 export async function onRequestGet({ request, env }) {
   if (!env.DB) return json({ ok: false, error: 'not_configured' }, 503)
   await ensureSchema(env.DB)
   const id = new URL(request.url).searchParams.get('attempt_id') || ''
   if (!/^[a-f0-9]{32}$/.test(id)) return json({ ok: false, error: 'invalid_attempt' }, 400)
-  const row = await env.DB.prepare(`
-    SELECT attempt_id, status, requested_amount, amount, currency, expires_at, paid_at
+
+  const load = () => env.DB.prepare(`
+    SELECT attempt_id, cgs_payment_id, cgs_order_id, status, requested_amount,
+           amount, currency, provider_checkout_ready, checkout_url, expires_at, paid_at
       FROM cgs_payment_attempts WHERE attempt_id = ? LIMIT 1
   `).bind(id).first()
+  let row = await load()
   if (!row) return json({ ok: false, error: 'not_found' }, 404)
-  return json({ ok: true, ...row })
+
+  if (row.status === 'PENDING' && row.cgs_payment_id && !row.provider_checkout_ready && env.CGS_APP_API_KEY) {
+    try {
+      const response = await fetch(`${CGS_BASE}/api/v1/payments/${encodeURIComponent(row.cgs_payment_id)}`, {
+        headers: { authorization: `Bearer ${env.CGS_APP_API_KEY}` },
+        signal: AbortSignal.timeout(8000)
+      })
+      if (response.ok) {
+        const cgs = await response.json()
+        if (cgs.payment_id !== row.cgs_payment_id || cgs.order_id !== row.cgs_order_id ||
+            Number(cgs.amount) !== Number(row.amount) || cgs.currency !== row.currency) {
+          return json({ ok: false, error: 'payment_mismatch' }, 502)
+        }
+        const now = Date.now()
+        if (['FAILED', 'EXPIRED', 'CANCELLED'].includes(cgs.status)) {
+          const localStatus = cgs.status === 'EXPIRED' ? 'EXPIRED' : 'FAILED'
+          await env.DB.prepare(`
+            UPDATE cgs_payment_attempts SET status = ?, updated_at = ?
+             WHERE attempt_id = ? AND status = 'PENDING'
+          `).bind(localStatus, now, id).run()
+        } else if (cgs.provider_checkout_ready === true) {
+          await env.DB.prepare(`
+            UPDATE cgs_payment_attempts
+               SET provider_checkout_ready = 1,
+                   expires_at = COALESCE(?, expires_at), updated_at = ?
+             WHERE attempt_id = ? AND status = 'PENDING'
+          `).bind(typeof cgs.expires_at === 'string' ? cgs.expires_at : null, now, id).run()
+        }
+        row = await load()
+      }
+    } catch {
+      // Gangguan sementara: kembalikan status tersimpan agar frontend dapat polling lagi.
+    }
+  }
+
+  return json({
+    ok: true,
+    attempt_id: row.attempt_id,
+    status: row.status,
+    requested_amount: Number(row.requested_amount),
+    amount: row.amount === null ? null : Number(row.amount),
+    currency: row.currency,
+    provider_checkout_ready: Boolean(row.provider_checkout_ready),
+    checkout_url: row.status === 'PENDING' && row.provider_checkout_ready ? row.checkout_url : null,
+    expires_at: row.expires_at,
+    paid_at: row.paid_at
+  })
 }
 ```
 
-Status endpoint ini hanya membaca D1; untuk rekonsiliasi gunakan CGS API dari Worker/scheduled task dengan key server-side. Jangan menerima parameter `status=PAID` dari browser.
+Jika request create timeout sebelum `cgs_payment_id` tersimpan, retry `POST /api/cgs/infaq/create` dengan `client_request_key` dan body yang sama untuk memulihkan respons idempoten. Setelah ID tersimpan, polling status QuranKu akan melakukan `GET /api/v1/payments/{payment_id}`. Jangan menandai attempt `PAID` dari data browser atau hanya dari `return_url`; transisi `PAID` dan penulisan donasi tetap menunggu webhook HMAC yang terverifikasi. Jangan mengembalikan API key, `whSecret`, instruksi QR, raw webhook, nama, atau pesan donatur.
 
 ## 11. Uji dan rollout bertahap
 
 1. Jalankan test/unit dan build QuranKu, lalu uji handler dengan `wrangler dev` dan D1 lokal. Mock panggilan create CGS dan callback bertanda tangan untuk menguji kasus `PAID`, signature salah, timestamp kedaluwarsa, nominal beda, event duplikat, dan D1 error.
 2. Pastikan endpoint callback publik bisa menerima HTTPS `POST` dan path yang disetel di admin CGS persis sama.
 3. Uji API create dengan satu metode yang tersedia. Verifikasi API key berada di Worker saja, `checkout_url` host-nya `pay.cgs.my.id`, jumlah final tampil jelas, dan retry memakai attempt serta idempotency key yang sama.
-4. Setelah disetujui, lakukan satu transaksi nominal kecil yang sesuai konfigurasi provider. Periksa callback di Worker logs, baris `cgs_payment_attempts`, `cgs_webhook_events`, dan satu baris `donations` saja.
+4. Setelah disetujui, lakukan satu transaksi nominal kecil yang sesuai konfigurasi provider. Periksa callback di Worker logs, baris `cgs_payment_attempts`, `cgs_webhook_events`, dan tepat satu baris `donations`; periksa lagi setelah jadwal `syncSupports` berikutnya jika jalur itu masih aktif di lingkungan uji.
 5. Pastikan Papan Kebaikan menampilkan pesan (jika diisi) tanpa nama/nominal publik, dan pembayaran baru hanya tampil setelah callback/status terverifikasi. Sebelum transaksi live, perbarui teks halaman, akad, dan kebijakan privasi agar menjelaskan opsi CGS, provider/biaya, serta retensi pesan; teks sekarang menyebut Trakteer secara langsung.
-6. Mulai dengan tombol CGS Pay terpisah dari Trakteer. Setelah beberapa uji sukses dan pemilik QuranKu memilih migrasi, barulah ubah UI `src/pages/infaq.js` untuk mengganti/menghapus tombol Trakteer. Jangan menghapus endpoint lama sebelum memastikan tidak dipakai app build/Android atau klien lain.
+6. Setelah uji internal dan transaksi kecil lulus, lakukan cutover UI QuranKu: ganti tombol/iframe Trakteer di `src/pages/infaq.js` dengan flow CGS—jangan menjadikan dua tombol sebagai metode permanen/default. Pertahankan route lama untuk transaksi langsung yang masih berjalan dan rollback sementara, tetapi cegah route/cron Trakteer menghitung pembayaran CGS yang sama. Verifikasi juga request API serta alur kembali pada website dan Android Capacitor secara terpisah.
 
-CGS menyediakan callback retry at-least-once. Jika endpoint mengembalikan non-2xx karena gangguan sementara, delivery akan dicoba lagi; deduplikasi `X-CGS-Event-Id` tetap wajib. Untuk status `202`/checkout belum siap, retry create menggunakan key dan payload sama. Untuk `409 idempotency_conflict`, jangan pakai ulang key dengan body yang berubah.
+CGS mengirim callback at-least-once. Jika endpoint mengembalikan non-2xx karena gangguan sementara, delivery akan dicoba lagi; deduplikasi `X-CGS-Event-Id` tetap wajib. Untuk HTTP `202`/checkout belum siap, polling status endpoint QuranKu yang memeriksa ID payment CGS server-to-server. Jika POST create timeout sebelum ID tersimpan, ulangi create dengan key dan payload lokal yang sama. Untuk `409 idempotency_conflict` atau attempt `FAILED`/`EXPIRED`, jangan pakai ulang attempt dengan payload berubah—buat attempt/key baru setelah penyebabnya ditangani.
 
 ## 12. Error yang umum
 
@@ -699,7 +867,9 @@ CGS menyediakan callback retry at-least-once. Jika endpoint mengembalikan non-2x
 | `401 unauthorized` dari create | Pastikan secret API key milik aplikasi QuranKu, tidak dicabut, dan tersimpan di Worker yang benar. |
 | `400 unsupported_payment_method` | Ambil ulang `GET /api/v1/payment-methods`; metode bisa berubah. |
 | `400 amount_requires_rounding` | Jangan membulatkan diam-diam. Tawarkan nominal akhir kepada pengguna; hanya kirim `rounding: "up"` setelah ada persetujuan dan buat attempt/key baru. |
-| `202` atau `provider_checkout_ready: false` | Tunggu sebentar lalu retry create dengan key + body yang sama. Jangan bikin payment baru. |
+| `409 idempotency_conflict` | Key lokal yang sama sudah terikat ke payload berbeda. Jangan gunakan ulang key; periksa alur UI lalu buat attempt/key baru. |
+| `409 payment_terminal` / `attempt_terminal` | Payment/attempt sudah `FAILED`, `EXPIRED`, atau `CANCELLED`. Jangan gunakan ulang attempt; tangani statusnya dan buat key baru bila pengguna ingin mencoba lagi. |
+| `202` atau `provider_checkout_ready: false` | Poll status endpoint QuranKu; Worker memeriksa `GET /api/v1/payments/{payment_id}` dengan API key server-side. Jika create timeout sebelum ID CGS tersimpan, retry create dengan key + body yang sama. |
 | Webhook `401` | Bandingkan raw body, timestamp, `CGS_WH_SECRET`, dan header `X-CGS-Signature`. Jangan gunakan secret/token webhook Trakteer. |
 | Webhook `409` | Periksa payment/order/reference/nominal di D1 dan payload yang ditandatangani. Jangan paksa status jadi `PAID`. |
 | Status tetap `PENDING` | Periksa URL webhook di admin CGS, delivery/retry logs, Worker logs, lalu rekonsiliasi server-to-server dengan GET payment CGS. |
