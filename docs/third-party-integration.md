@@ -312,7 +312,21 @@ app.post('/webhooks/cgs', express.raw({ type: 'application/json', limit: '64kb' 
   } catch {
     return res.sendStatus(400);
   }
-  if (event?.id !== eventId || event?.event !== 'payment.paid' || event?.data?.status !== 'PAID') {
+  if (event?.id !== eventId) return res.sendStatus(400);
+
+  // CGS endpoint verification is a signed, non-financial challenge.
+  // Echo it without inserting an event or applying any business/payment change.
+  if (event?.event === 'webhook.test') {
+    const challenge = typeof event?.data?.challenge === 'string' ? event.data.challenge : '';
+    if (!challenge || challenge.length > 200) return res.sendStatus(400);
+    return res.status(200).json({
+      event: 'webhook.test',
+      challenge,
+      message: 'Webhook test berhasil. Tidak ada pembayaran yang diproses.'
+    });
+  }
+
+  if (event?.event !== 'payment.paid' || event?.data?.status !== 'PAID') {
     return res.sendStatus(400);
   }
 

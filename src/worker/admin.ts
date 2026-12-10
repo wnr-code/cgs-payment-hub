@@ -94,6 +94,8 @@ export async function listApplications(request: Request, env: Env): Promise<Resp
   await admin(request, env);
   const rows = await env['bin-pay'].prepare(
     `SELECT a.id, a.slug, a.prefix, a.name, a.description, a.webhook_url, a.status, a.created_at, a.updated_at,
+            a.webhook_verification_status, a.webhook_last_tested_at, a.webhook_verified_at,
+            a.webhook_last_test_http_status, a.webhook_last_test_latency_ms, a.webhook_last_test_error,
             (SELECT COUNT(*) FROM application_credentials c WHERE c.app_id = a.id AND c.revoked_at IS NULL) AS active_credentials,
             (SELECT COUNT(*) FROM orders o WHERE o.app_id = a.id) AS order_count,
             (SELECT COUNT(*) FROM payments p WHERE p.app_id = a.id) AS payment_count,
@@ -179,7 +181,11 @@ export async function createApplication(request: Request, env: Env, requestId: s
     requestId,
   });
   return jsonResponse({
-    application: { id: appId, slug, prefix, name, description, webhook_url: webhookUrl, status: 'ACTIVE' },
+    application: {
+      id: appId, slug, prefix, name, description, webhook_url: webhookUrl, status: 'ACTIVE',
+      webhook_verification_status: 'UNVERIFIED', webhook_last_tested_at: null, webhook_verified_at: null,
+      webhook_last_test_http_status: null, webhook_last_test_latency_ms: null, webhook_last_test_error: null,
+    },
     credentials: {
       api_key: apiKey,
       webhook_secret: webhookSecret,
@@ -190,8 +196,25 @@ export async function createApplication(request: Request, env: Env, requestId: s
 
 export async function updateApplication(request: Request, env: Env, appId: string, requestId: string): Promise<Response> {
   const actor = await admin(request, env);
-  const existing = await env['bin-pay'].prepare('SELECT id, prefix, name, description, webhook_url, status FROM applications WHERE id = ? LIMIT 1')
-    .bind(appId).first<{ id: string; prefix: string | null; name: string; description: string | null; webhook_url: string | null; status: string }>();
+  const existing = await env['bin-pay'].prepare(
+    `SELECT id, prefix, name, description, webhook_url, status,
+            webhook_verification_status, webhook_last_tested_at, webhook_verified_at,
+            webhook_last_test_http_status, webhook_last_test_latency_ms, webhook_last_test_error
+     FROM applications WHERE id = ? LIMIT 1`,
+  ).bind(appId).first<{
+    id: string;
+    prefix: string | null;
+    name: string;
+    description: string | null;
+    webhook_url: string | null;
+    status: string;
+    webhook_verification_status: string;
+    webhook_last_tested_at: string | null;
+    webhook_verified_at: string | null;
+    webhook_last_test_http_status: number | null;
+    webhook_last_test_latency_ms: number | null;
+    webhook_last_test_error: string | null;
+  }>();
   if (!existing) throw new HttpError(404, 'application_not_found', 'Aplikasi tidak ditemukan.');
   const { value } = await readJson(request);
   const body = asRecord(value);
@@ -213,18 +236,50 @@ export async function updateApplication(request: Request, env: Env, appId: strin
     throw new HttpError(400, 'webhook_url_required', 'Aplikasi aktif memerlukan URL webhook HTTPS publik untuk menerima relay PAID.');
   }
   const now = new Date().toISOString();
+  const webhookUrlChanged = webhookUrl !== existing.webhook_url;
+  const verificationStatus = webhookUrlChanged ? 'UNVERIFIED' : existing.webhook_verification_status;
+  const verificationTest = webhookUrlChanged
+    ? { testedAt: null, verifiedAt: null, httpStatus: null, latencyMs: null, error: null }
+    : {
+      testedAt: existing.webhook_last_tested_at,
+      verifiedAt: existing.webhook_verified_at,
+      httpStatus: existing.webhook_last_test_http_status,
+      latencyMs: existing.webhook_last_test_latency_ms,
+      error: existing.webhook_last_test_error,
+    };
   await env['bin-pay'].prepare(
-    'UPDATE applications SET prefix = ?, name = ?, description = ?, webhook_url = ?, status = ?, updated_at = ? WHERE id = ?',
-  ).bind(prefix, name, description, webhookUrl, statusValue, now, appId).run();
+    `UPDATE applications
+     SET prefix = ?, name = ?, description = ?, webhook_url = ?, status = ?,
+         webhook_verification_status = ?, webhook_last_tested_at = ?, webhook_verified_at = ?,
+         webhook_last_test_http_status = ?, webhook_last_test_latency_ms = ?, webhook_last_test_error = ?,
+         updated_at = ?
+     WHERE id = ?`,
+  ).bind(prefix, name, description, webhookUrl, statusValue, verificationStatus,
+    verificationTest.testedAt, verificationTest.verifiedAt, verificationTest.httpStatus,
+    verificationTest.latencyMs, verificationTest.error, now, appId).run();
   await writeAudit(env, {
     actor,
     action: 'application.updated',
     targetType: 'application',
     targetId: appId,
-    metadata: { prefix, status: statusValue, webhook_configured: Boolean(webhookUrl) },
+    metadata: {
+      prefix,
+      status: statusValue,
+      webhook_configured: Boolean(webhookUrl),
+      webhook_url_changed: webhookUrlChanged,
+      webhook_verification_status: verificationStatus,
+    },
     requestId,
   });
-  return jsonResponse({ application: { id: appId, prefix, name, description, webhook_url: webhookUrl, status: statusValue } });
+  return jsonResponse({ application: {
+    id: appId, prefix, name, description, webhook_url: webhookUrl, status: statusValue,
+    webhook_verification_status: verificationStatus,
+    webhook_last_tested_at: verificationTest.testedAt,
+    webhook_verified_at: verificationTest.verifiedAt,
+    webhook_last_test_http_status: verificationTest.httpStatus,
+    webhook_last_test_latency_ms: verificationTest.latencyMs,
+    webhook_last_test_error: verificationTest.error,
+  } });
 }
 
 export async function deleteApplication(request: Request, env: Env, appId: string, requestId: string): Promise<Response> {

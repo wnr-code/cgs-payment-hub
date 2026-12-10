@@ -452,8 +452,20 @@ html, body { overflow-x: hidden; }
 .application-metrics strong { overflow: hidden; color: #dce8f3; font-size: 12px; text-overflow: ellipsis; white-space: nowrap; }
 .application-edit-form { grid-template-columns: repeat(2, minmax(0, 1fr)); align-items: start; }
 .application-edit-form label { min-width: 0; font-size: 11px; }
-.application-edit-form .form-hint, .application-edit-form > button { grid-column: 1 / -1; }
+.application-edit-form .form-hint, .application-edit-form > button, .application-edit-form > .webhook-verification { grid-column: 1 / -1; }
 .application-edit-form select { appearance: none; }
+.webhook-verification { min-width: 0; padding: 14px; border: 1px solid rgba(151, 170, 191, .16); border-radius: 14px; background: rgba(148, 163, 184, .035); }
+.webhook-verification--verified { border-color: rgba(52, 211, 153, .23); background: rgba(52, 211, 153, .045); }
+.webhook-verification--failed { border-color: rgba(242, 120, 138, .23); background: rgba(242, 120, 138, .045); }
+.webhook-verification-heading { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
+.webhook-verification-heading strong { display: block; margin-top: 5px; color: #dbe7f2; font-size: 12px; }
+.webhook-verification > p { margin: 9px 0 0; color: #91a4b7; font-size: 10px; line-height: 1.55; }
+.webhook-verification > p code, .webhook-verification-actions code { color: #b8d9f2; }
+.webhook-verification .webhook-verification-warning { color: #f5cd7a; }
+.webhook-verification .webhook-verification-error { padding: 9px 10px; border: 1px solid rgba(242, 120, 138, .18); border-radius: 9px; background: rgba(242, 120, 138, .06); color: #f4a4b1; overflow-wrap: anywhere; }
+.webhook-verification-meta { display: flex; flex-wrap: wrap; gap: 7px 14px; margin-top: 10px; color: #8599ad; font: 9px var(--mono); }
+.webhook-verification-actions { display: flex; align-items: center; justify-content: space-between; gap: 12px; margin-top: 12px; padding-top: 11px; border-top: 1px solid var(--line); }
+.webhook-verification-actions > span { min-width: 0; color: #7f94a9; font-size: 9px; line-height: 1.5; }
 .application-danger-zone { display: flex; align-items: center; justify-content: space-between; gap: 16px; margin-top: 20px; padding: 14px; border: 1px solid rgba(242, 120, 138, .2); border-radius: 14px; background: rgba(242, 120, 138, .045); }
 .application-danger-copy { min-width: 0; }
 .application-danger-copy strong { color: #f4a4b1; font-size: 12px; }
@@ -590,6 +602,17 @@ html, body { overflow-x: hidden; }
 .app-shell[data-theme="light"] .application-metrics > div { border-color: rgba(36, 55, 77, .1); background: #f7fafc; }
 .app-shell[data-theme="light"] .application-metrics small { color: #63788d; }
 .app-shell[data-theme="light"] .application-metrics strong { color: #263c51; }
+.app-shell[data-theme="light"] .webhook-verification { border-color: rgba(36, 55, 77, .13); background: #f7fafc; }
+.app-shell[data-theme="light"] .webhook-verification--verified { border-color: rgba(4, 120, 87, .21); background: #f0fdf7; }
+.app-shell[data-theme="light"] .webhook-verification--failed { border-color: rgba(190, 18, 60, .19); background: #fff5f6; }
+.app-shell[data-theme="light"] .webhook-verification-heading strong { color: #263c51; }
+.app-shell[data-theme="light"] .webhook-verification > p,
+.app-shell[data-theme="light"] .webhook-verification-actions > span,
+.app-shell[data-theme="light"] .webhook-verification-meta { color: #5c7186; }
+.app-shell[data-theme="light"] .webhook-verification > p code,
+.app-shell[data-theme="light"] .webhook-verification-actions code { color: #075985; }
+.app-shell[data-theme="light"] .webhook-verification .webhook-verification-warning { color: #854d0e; }
+.app-shell[data-theme="light"] .webhook-verification .webhook-verification-error { border-color: rgba(190, 18, 60, .16); background: #fff1f2; color: #9f1239; }
 .app-shell[data-theme="light"] .application-danger-zone { border-color: rgba(190, 18, 60, .2); background: #fff5f6; }
 .app-shell[data-theme="light"] .application-danger-copy strong { color: #9f1239; }
 .app-shell[data-theme="light"] .application-danger-copy p { color: #6b4651; }

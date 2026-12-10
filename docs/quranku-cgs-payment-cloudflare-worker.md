@@ -26,6 +26,8 @@ Render pilihan dari `data[]` pada daftar metode dan simpan `id` yang dipilih di 
 
 Callback adalah notifikasi utama. Redirect kembali ke QuranKu, parameter browser, atau tertutupnya halaman checkout **bukan** bukti pembayaran. Checkout CGS berada di origin lain dan dilindungi kebijakan anti-iframe; arahkan pengguna ke halaman checkout CGS, jangan mencoba menanamkannya dalam `iframe`.
 
+CGS Pay memiliki tes endpoint webhook yang mengirim event bertanda tangan `webhook.test`—bukan `payment.paid` palsu—dan mengharuskan QuranKu membalas dengan HTTP 2xx serta JSON yang menggemakan `event` dan `challenge`. Tes ini tidak membuat attempt, payment, event settlement, atau donasi. URL yang baru lolos validasi format tetap berstatus **belum terverifikasi** sampai challenge berhasil.
+
 CGS Pay adalah lapisan orkestrasi pembayaran, bukan provider settlement yang independen. Pada metode CGS saat ini, `provider: "trakteer"` mengidentifikasi adapter/orchestrator; field `gateway` pada daftar metode mengidentifikasi Xendit atau Midtrans yang menangani metode terpilih. URL checkout upstream juga dapat berasal dari host partner. Jangan menebak host checkout dari field `provider`: CGS memvalidasi URL dengan allowlist host HTTPS yang exact, tidak membuka URL partner di browser, dan checkout saat ini hanya menampilkan QR inline. Verifikasi konfigurasi connector di lingkungan produksi sebelum cutover. Migrasi QuranKu mengubah jalur integrasi menjadi API dan checkout CGS, tetapi **tidak otomatis mengganti akun kreator, settlement, biaya, atau persyaratan provider**. Minimum nominal, harga unit, metode, dan biaya mengikuti konfigurasi CGS—jangan menganggapnya sama dengan secret atau `INFAQ_UNIT_PRICE` Trakteer di Worker QuranKu. Token `X-Webhook-Token` untuk Trakteer → CGS berbeda dari `CGS_WH_SECRET` untuk CGS → QuranKu.
 
 ## 2. Kondisi QuranKu yang perlu dipertahankan
@@ -669,7 +671,33 @@ Contoh payload `payment.paid`:
 }
 ```
 
-Contoh `functions/api/cgs-webhook.js` berikut memakai Web Crypto yang tersedia di Cloudflare Workers. Penyimpanan event, perubahan status, dan pencatatan donasi dilakukan dalam satu `D1.batch()` agar tidak ada status lunas tanpa event yang tersimpan.
+### Challenge endpoint test (tanpa payment)
+
+Sebelum menolak event non-payment, handler harus menerima challenge ini **setelah** memverifikasi signature/timestamp dan kecocokan `event.id` dengan header. Challenge dipantulkan kembali agar CGS memastikan route yang dikonfigurasi benar-benar memahami protokol tes:
+
+```json
+{
+  "id": "cgs_test_evt_example",
+  "event": "webhook.test",
+  "data": {
+    "challenge": "challenge_example",
+    "application_id": "app_example",
+    "tested_at": "2026-12-09T12:00:00.000Z"
+  }
+}
+```
+
+Balas `200 application/json` seperti berikut. Jangan membuat/memperbarui attempt, menyimpan payment event, atau menambahkan donasi untuk challenge ini:
+
+```json
+{
+  "event": "webhook.test",
+  "challenge": "challenge_example",
+  "message": "Webhook test berhasil. Tidak ada pembayaran yang diproses."
+}
+```
+
+Contoh `functions/api/cgs-webhook.js` berikut memakai Web Crypto yang tersedia di Cloudflare Workers. Penyimpanan event, perubahan status, dan pencatatan donasi untuk `payment.paid` dilakukan dalam satu `D1.batch()` agar tidak ada status lunas tanpa event yang tersimpan.
 
 ```js
 import { cleanText, ensureSchema, json } from '../lib/db.js'
@@ -770,7 +798,23 @@ export async function onRequestPost({ request, env }) {
   } catch {
     return json({ ok: false, error: 'bad_json' }, 400)
   }
-  if (event?.id !== eventId || event?.event !== 'payment.paid' || event?.data?.status !== 'PAID') {
+  if (event?.id !== eventId) return json({ ok: false, error: 'event_id_mismatch' }, 400)
+
+  // Endpoint verification is deliberately non-financial: authenticate the
+  // request, echo the random challenge, and never touch D1/payment tables.
+  if (event?.event === 'webhook.test') {
+    const challenge = typeof event?.data?.challenge === 'string' ? event.data.challenge : ''
+    if (!challenge || challenge.length > 200) {
+      return json({ ok: false, error: 'invalid_webhook_test_challenge' }, 400)
+    }
+    return json({
+      event: 'webhook.test',
+      challenge,
+      message: 'Webhook test berhasil. Tidak ada pembayaran yang diproses.'
+    }, 200)
+  }
+
+  if (event?.event !== 'payment.paid' || event?.data?.status !== 'PAID') {
     return json({ ok: false, error: 'unsupported_event' }, 400)
   }
 
@@ -954,11 +998,12 @@ Jika request create timeout sebelum `cgs_payment_id` tersimpan, retry `POST /api
 
 ## 11. Uji dan rollout bertahap
 
-1. Jalankan test/unit dan build QuranKu, lalu uji handler dengan `wrangler dev` dan D1 lokal. Mock panggilan create CGS dan callback bertanda tangan untuk menguji kasus `PAID`, signature salah, timestamp kedaluwarsa, nominal beda, event duplikat, dan D1 error.
-2. Pastikan endpoint callback publik bisa menerima HTTPS `POST` dan path yang disetel di admin CGS persis sama.
-3. Uji API create memakai ID dari daftar metode terbaru. Jika daftar menyediakan metode non-QRIS yang bisa dirender sebagai QR inline, uji sekurangnya satu pilihan tersebut juga; verifikasi label/metode, batas nominal, field tambahan bila diminta, API key tetap di Worker, `checkout_url` host-nya `pay.cgs.my.id`, jumlah final tampil jelas, dan retry memakai attempt serta idempotency key yang sama. Jangan klaim metode non-QRIS aktif bila tidak tersedia atau tidak lolos uji.
-4. Setelah disetujui, lakukan satu transaksi nominal kecil yang sesuai konfigurasi provider. Periksa callback di Worker logs, baris `cgs_payment_attempts`, `cgs_webhook_events`, dan tepat satu baris `donations`; periksa lagi setelah jadwal `syncSupports` berikutnya jika jalur itu masih aktif di lingkungan uji.
-5. Pastikan Papan Kebaikan menampilkan pesan (jika diisi) tanpa nama/nominal publik, dan pembayaran baru hanya tampil setelah callback/status terverifikasi. Sebelum transaksi live, perbarui teks halaman, akad, dan kebijakan privasi agar menjelaskan opsi CGS, provider/biaya, serta retensi pesan; teks sekarang menyebut Trakteer secara langsung.
+1. Terapkan dukungan challenge `webhook.test` pada handler QuranKu, lalu jalankan **Tes webhook** di CGS Pay. Lanjutkan hanya jika challenge ditandai hijau/terverifikasi; jika muncul `HTTP 400 unsupported_event`, receiver belum diperbarui. Pastikan challenge tidak membuat baris attempt, payment event, atau donasi.
+2. Jalankan test/unit dan build QuranKu, lalu uji handler dengan `wrangler dev` dan D1 lokal. Mock panggilan create CGS dan callback bertanda tangan untuk menguji kasus `PAID`, signature salah, timestamp kedaluwarsa, nominal beda, event duplikat, dan D1 error.
+3. Pastikan endpoint callback publik bisa menerima HTTPS `POST` dan path yang disetel di admin CGS persis sama.
+4. Uji API create memakai ID dari daftar metode terbaru. Jika daftar menyediakan metode non-QRIS yang bisa dirender sebagai QR inline, uji sekurangnya satu pilihan tersebut juga; verifikasi label/metode, batas nominal, field tambahan bila diminta, API key tetap di Worker, `checkout_url` host-nya `pay.cgs.my.id`, jumlah final tampil jelas, dan retry memakai attempt serta idempotency key yang sama. Jangan klaim metode non-QRIS aktif bila tidak tersedia atau tidak lolos uji.
+5. Setelah disetujui, lakukan satu transaksi nominal kecil yang sesuai konfigurasi provider. Periksa callback di Worker logs, baris `cgs_payment_attempts`, `cgs_webhook_events`, dan tepat satu baris `donations`; periksa lagi setelah jadwal `syncSupports` berikutnya jika jalur itu masih aktif di lingkungan uji.
+6. Pastikan Papan Kebaikan menampilkan pesan (jika diisi) tanpa nama/nominal publik, dan pembayaran baru hanya tampil setelah callback/status terverifikasi. Sebelum transaksi live, perbarui teks halaman, akad, dan kebijakan privasi agar menjelaskan opsi CGS, provider/biaya, serta retensi pesan; teks sekarang menyebut Trakteer secara langsung.
 6. Setelah uji internal dan transaksi kecil lulus, lakukan cutover UI QuranKu: ganti tombol/iframe Trakteer di `src/pages/infaq.js` dengan flow CGS—jangan menjadikan dua tombol sebagai metode permanen/default. Pertahankan route lama untuk transaksi langsung yang masih berjalan dan rollback sementara, tetapi cegah route/cron Trakteer menghitung pembayaran CGS yang sama. Verifikasi juga request API serta alur kembali pada website dan Android Capacitor secara terpisah.
 
 CGS mengirim callback at-least-once. Jika endpoint mengembalikan non-2xx karena gangguan sementara, delivery akan dicoba lagi; deduplikasi `X-CGS-Event-Id` tetap wajib. Untuk HTTP `202`/checkout belum siap, polling status endpoint QuranKu yang memeriksa ID payment CGS server-to-server. Jika POST create timeout sebelum ID tersimpan, ulangi create dengan key dan payload lokal yang sama. Untuk `409 idempotency_conflict` atau attempt `FAILED`/`EXPIRED`, jangan pakai ulang attempt dengan payload berubah—buat attempt/key baru setelah penyebabnya ditangani.

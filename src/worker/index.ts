@@ -7,6 +7,7 @@ import { createPayment, getCheckoutInfo, getOrderStatus, getPayment, listAppPaym
 import { expirePendingPayments, processPendingDeliveries } from './outbox';
 import { handleTrakteerWebhook, replayWebhookDelivery } from './webhooks';
 import { listTrakteerPaymentMethods } from './trakteer';
+import { verifyApplicationWebhook } from './webhook-verification';
 import type { Env } from './types';
 
 async function serveAsset(request: Request, env: Env, pathname?: string): Promise<Response> {
@@ -131,6 +132,11 @@ async function route(request: Request, env: Env, executionContext: ExecutionCont
     throw new HttpError(405, 'method_not_allowed', 'Gunakan GET atau POST.');
   }
   if (path === '/api/v1/admin/payments' && method === 'GET') return listAdminPayments(request, env);
+  const applicationVerificationMatch = path.match(/^\/api\/v1\/admin\/applications\/([^/]+)\/webhook-verification$/);
+  if (applicationVerificationMatch) {
+    if (method !== 'POST') throw new HttpError(405, 'method_not_allowed', 'Gunakan POST.');
+    return verifyApplicationWebhook(request, env, decodePathSegment(applicationVerificationMatch[1]), reqId);
+  }
   const applicationMatch = path.match(/^\/api\/v1\/admin\/applications\/([^/]+)$/);
   if (applicationMatch) {
     const appId = decodePathSegment(applicationMatch[1]);
