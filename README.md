@@ -14,7 +14,8 @@ Cloudflare Workers + D1 payment orchestration for `pay.cgs.my.id`. The repositor
 - `migrations/0001_initial_schema.sql` through `migrations/0003_trakteer_token_settlement_and_checkout.sql` — D1 schema and upgrades for applications, provider credentials, checkout sessions, authenticated events, deliveries, idempotency, return URLs, app prefixes, and settlement guards.
 - `vendor/fomnn-trakteer/` — MIT-licensed source snapshot of `@fomnn/trakteer@0.0.3`; see `UPSTREAM.md` for the pinned upstream commit and the local cache adaptation.
 - `docs/third-party-integration.md` — source-code feature audit, API/HMAC integration examples, and PWA/APK/TWA installation guide.
-- `docs/quranku-cgs-payment-api.md` — copyable QuranKu quickstart for CGS API, checkout flow, status polling, and HMAC callback.
+- `docs/quranku-cgs-payment-cloudflare-worker.md` — QuranKu-specific integration guide for the active Cloudflare Worker + D1 architecture; includes same-origin routes, D1 tables, checkout creation, HMAC callback verification, and anonymous donation-board handling.
+- `docs/quranku-cgs-payment-api.md` — generic CGS API quickstart with Node.js/Express examples; for the current QuranKu source, use the Cloudflare Worker guide above.
 - `docs/feature-flow-reference-white-label.md` — reference for planned tenant Login/Register, owner/tenant dashboards, and credit-based white-label features.
 
 ## Local setup
