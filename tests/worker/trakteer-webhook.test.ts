@@ -59,6 +59,25 @@ describe('Trakteer webhook authentication and settlement policy', () => {
     )).rejects.toMatchObject({ code: 'provider_auth_required' });
   });
 
+  it('prefers the Worker TRAKTEER_WEBHOOK_TOKEN for native ingress and does not need a D1 lookup', async () => {
+    const token = 'n'.repeat(31);
+    const database = {
+      prepare() {
+        throw new Error('Worker-secret ingress should not read D1.');
+      },
+    } as unknown as D1Database;
+    const env = { 'bin-pay': database, TRAKTEER_WEBHOOK_TOKEN: token } as unknown as Env;
+
+    const response = await handleTrakteerWebhook(
+      nativeTestRequest(token), env, {} as ExecutionContext, 'req_worker_secret',
+    );
+
+    expect(response.status).toBe(202);
+    await expect(handleTrakteerWebhook(
+      nativeTestRequest('wrong-token'), env, {} as ExecutionContext, 'req_bad_worker_secret',
+    )).rejects.toMatchObject({ code: 'invalid_provider_token' });
+  });
+
   it('accepts only the configured native token for acknowledgment, without settling or writing events', async () => {
     const secrets: TrakteerConnectorSecrets = {
       hmacSecret: 'h'.repeat(31),

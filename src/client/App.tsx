@@ -86,6 +86,7 @@ interface ConnectorData {
     is_active?: number;
     hmac_secret_configured?: boolean;
     native_webhook_token_configured?: boolean;
+    native_token_source?: 'worker_secret' | 'encrypted_connector' | 'unconfigured';
     updated_at?: string;
     endpoint?: string;
   };
@@ -101,6 +102,8 @@ interface SettingsData {
   admin_key_configured: boolean;
   trakteer_configured: boolean;
   trakteer_checkout_ready: boolean;
+  trakteer_webhook_token_configured: boolean;
+  trakteer_webhook_token_source: string;
   webhook_policy: string;
   updated_at: string | null;
 }
@@ -271,11 +274,11 @@ function App() {
       return;
     }
     if (!connector?.configured && !providerSecret.trim()) {
-      setError('Masukkan HMAC signing secret saat pertama kali mengonfigurasi connector.');
+      setError('Masukkan secret HMAC trusted settlement adapter saat pertama kali mengonfigurasi connector.');
       return;
     }
     if (providerSecret.trim() && providerSecret.trim().length < 31) {
-      setError('HMAC signing secret Trakteer harus memiliki minimal 31 karakter.');
+      setError('Secret HMAC trusted settlement adapter harus memiliki minimal 31 karakter.');
       return;
     }
     setSavingConnector(true);
@@ -289,6 +292,7 @@ function App() {
         display_name: string;
         hmac_secret_configured: boolean;
         native_webhook_token_configured: boolean;
+        native_token_source: 'worker_secret' | 'encrypted_connector';
       }>('/api/v1/admin/providers/trakteer', adminKey, {
         method: 'PUT',
         body: JSON.stringify({
@@ -307,6 +311,7 @@ function App() {
         display_name: result.display_name,
         hmac_secret_configured: result.hmac_secret_configured,
         native_webhook_token_configured: result.native_webhook_token_configured,
+        native_token_source: result.native_token_source,
         is_active: 1,
         endpoint: '/api/v1/webhooks/trakteer',
       });
@@ -385,29 +390,29 @@ function App() {
           <button className="button button--secondary button--full" onClick={() => openModule('connector')}>Konfigurasi connector <ArrowUpRight size={14} /></button>
         </section>
       </div>
-      <div className="policy-note"><ShieldCheck size={17} /><span><strong>Aturan status:</strong> `PAID` hanya ditetapkan setelah event webhook memiliki signature HMAC valid, referensi cocok, serta nominal dan currency sama persis. Header native <code>X-Webhook-Token</code> hanya mendapat acknowledgment, bukan pelunasan.</span></div>
+      <div className="policy-note"><ShieldCheck size={17} /><span><strong>Arah webhook:</strong> ingress Trakteer memakai token statis <code>X-Webhook-Token</code>; relay keluar ke aplikasi memakai HMAC per-app <code>X-CGS-Signature</code> dengan <code>whSecret</code> aplikasi. Token ingress native hanya mendapat acknowledgment; status <code>PAID</code> tetap mensyaratkan event settlement terverifikasi dan kecocokan referensi, nominal, serta currency.</span></div>
     </>;
   };
 
   const renderConnector = () => <div className="content-grid content-grid--connector">
     <section className="panel">
       <div className="panel-heading"><div><span className="eyebrow">PROVIDER INGRESS</span><h3>Trakteer Connector</h3></div><span className={statusClass(connector?.configured ? 'ACTIVE' : 'PENDING')}>{connector?.configured ? 'ACTIVE' : 'NOT CONFIGURED'}</span></div>
-      <p className="panel-intro">Creator user ID dipakai untuk membuat sesi pembayaran. HMAC signing secret dan token native Trakteer disimpan terenkripsi secara terpisah; token native hanya untuk acknowledgment dan tidak dapat melunasi pembayaran.</p>
+      <p className="panel-intro">Ingress Trakteer memakai token statis <code>X-Webhook-Token</code>, bukan HMAC dari Trakteer. Token Worker <code>TRAKTEER_WEBHOOK_TOKEN</code> menjadi sumber utama; jika belum disetel, token terenkripsi di connector dipakai sebagai fallback.</p>
       {connector?.configured && <div className="connected-banner"><CheckCircle2 size={17} /><span>Webhook terpasang sebagai <strong>{connector.display_name}</strong><small>{connector.checkout_ready ? 'Checkout siap' : 'Isi Creator user ID untuk mengaktifkan pembuatan checkout'} · diperbarui {formatDate(connector.updated_at)}</small></span></div>}
       <form className="form-stack" onSubmit={saveConnector}>
         <label>Nama koneksi<input value={connectorName} onChange={(event) => setConnectorName(event.target.value)} maxLength={100} placeholder="Trakteer Primary" /></label>
         <label>Creator user ID<input value={creatorUserId} onChange={(event) => setCreatorUserId(event.target.value)} maxLength={100} placeholder="ID kreator Trakteer — bukan slug/URL" autoComplete="off" /></label>
-        <label>HMAC signing secret<input type="password" value={providerSecret} onChange={(event) => setProviderSecret(event.target.value)} minLength={31} maxLength={256} placeholder={connector?.hmac_secret_configured ? 'Kosongkan untuk mempertahankan secret saat ini' : 'Minimal 31 karakter'} autoComplete="new-password" /></label>
-        <label>Token native X-Webhook-Token<input type="password" value={providerNativeToken} onChange={(event) => setProviderNativeToken(event.target.value)} maxLength={256} placeholder={connector?.native_webhook_token_configured ? 'Kosongkan untuk mempertahankan token saat ini' : 'Masukkan token yang sudah ada di Trakteer'} autoComplete="new-password" /></label>
-        <div className="form-hint"><LockKeyhole size={15} /><span>Masukkan token yang sudah tersimpan di dashboard Trakteer; token tidak dirotasi di sana. Kosongkan field pada penyimpanan berikutnya untuk mempertahankan nilai. Kredensial dienkripsi AES-GCM di D1; HMAC secret dipakai trusted adapter untuk menandatangani raw body.</span></div>
+        <label>HMAC secret trusted settlement adapter (bukan token native Trakteer)<input type="password" value={providerSecret} onChange={(event) => setProviderSecret(event.target.value)} minLength={31} maxLength={256} placeholder={connector?.hmac_secret_configured ? 'Kosongkan untuk mempertahankan secret saat ini' : 'Minimal 31 karakter'} autoComplete="new-password" /></label>
+        {connector?.native_token_source === 'worker_secret' ? <div className="form-hint"><LockKeyhole size={15} /><span>Token ingress aktif berasal dari Worker secret <code>TRAKTEER_WEBHOOK_TOKEN</code>; token dari D1 tidak dipakai selama secret Worker tersedia.</span></div> : <label>Token ingress Trakteer · <code>X-Webhook-Token</code><input type="password" value={providerNativeToken} onChange={(event) => setProviderNativeToken(event.target.value)} maxLength={256} placeholder={connector?.native_webhook_token_configured ? 'Kosongkan untuk mempertahankan token saat ini' : 'Masukkan token Trakteer yang sudah ada'} autoComplete="new-password" /></label>}
+        <div className="form-hint"><LockKeyhole size={15} /><span>Ingress native memakai <code>X-Webhook-Token</code> statis. HMAC secret di atas hanya untuk trusted settlement adapter—bukan signature dari Trakteer. Callback keluar memakai <code>X-CGS-Signature</code> dengan <code>whSecret</code> masing-masing aplikasi; semua secret itu berbeda.</span></div>
         <button className="button button--primary" type="submit" disabled={!connected || savingConnector}>{savingConnector ? <RefreshCw className="spin" size={15} /> : <Save size={15} />}{savingConnector ? 'Menyimpan…' : connector?.configured ? 'Simpan konfigurasi' : 'Simpan connector'}</button>
       </form>
     </section>
     <section className="panel panel--dark">
-      <span className="eyebrow">INGRESS CONTRACT</span><h3>Verifikasi pembayaran</h3>
-      <p>Webhook native Trakteer harus cocok dengan token yang disimpan terpisah dan hanya mendapat acknowledgment. Transisi PAID mensyaratkan event ternormalisasi dengan HMAC valid, referensi unik, nominal, dan currency yang cocok persis.</p>
+      <span className="eyebrow">AUTHENTICATION BY DIRECTION</span><h3>Ingress vs outgoing relay</h3>
+      <p>Token ingress Trakteer dan signature callback aplikasi adalah kredensial terpisah. Jangan menyalin token Trakteer ke konfigurasi HMAC aplikasi.</p>
       <div className="endpoint-card"><span>POST</span><code>https://pay.cgs.my.id/api/v1/webhooks/trakteer</code><button aria-label="Salin endpoint" onClick={() => void copy('endpoint', 'https://pay.cgs.my.id/api/v1/webhooks/trakteer')}>{copied === 'endpoint' ? <CheckCircle2 size={15} /> : <Copy size={15} />}</button></div>
-      <ul className="check-list"><li><CheckCircle2 size={15} /> Native <code>X-Webhook-Token</code> divalidasi dengan token terpisah; token yang cocok mendapat <code>202 SIGNATURE_REQUIRED</code> dan payment tetap pending.</li><li><CheckCircle2 size={15} /> Settlement hanya menerima HMAC-SHA256 atas raw JSON yang persis sama di header <code>X-Trakteer-Signature</code>.</li><li><CheckCircle2 size={15} /> Trusted adapter wajib memvalidasi transaksi Trakteer, lalu meneruskan event ternormalisasi dengan referensi CGS dan jumlah/currency yang cocok persis.</li><li><AlertTriangle size={15} /> Paket komunitas hanya membuat checkout; endpoint Trakteer tidak resmi dapat berubah. Event yang format atau arti nominalnya berbeda ditolak, bukan ditandai PAID.</li></ul>
+      <ul className="check-list"><li><CheckCircle2 size={15} /> <strong>Trakteer → CGS:</strong> statis <code>X-Webhook-Token</code>, diperiksa terhadap Worker secret <code>TRAKTEER_WEBHOOK_TOKEN</code> atau fallback terenkripsi D1. Token valid mendapat acknowledgment <code>202</code>; native event tidak mengubah status payment.</li><li><CheckCircle2 size={15} /> <strong>CGS → aplikasi:</strong> HMAC-SHA256 <code>X-CGS-Signature</code> menggunakan <code>whSecret</code> milik aplikasi tujuan, misalnya Quran Digital atau Buku Tamu.</li><li><CheckCircle2 size={15} /> Settlement tetap hanya menerima event ternormalisasi dari trusted adapter dengan HMAC valid, referensi, nominal, dan currency yang cocok persis. Header adapter ini bukan signature yang dikirim Trakteer.</li><li><AlertTriangle size={15} /> Token ingress, secret HMAC adapter, dan whSecret aplikasi memiliki fungsi berbeda; jangan gunakan sebagai pengganti satu sama lain.</li></ul>
     </section>
   </div>;
 
@@ -442,10 +447,10 @@ function App() {
   -H 'Content-Type: application/json' \\
   -d '{"delivery_id":"whd_<id>"}'`} onCopy={copy} copied={copied} />
     </section>
-    <aside className="panel panel--dark docs-aside"><span className="eyebrow">WEBHOOK SIGNATURE</span><h3>Verifikasi relay di app Anda</h3><p>Header timestamp dan signature ditandatangani sebagai <code>HMAC_SHA256(secret, timestamp + "." + rawBody)</code>. Terapkan toleransi waktu dan deduplikasi berdasarkan event id.</p><div className="code-card"><pre>{`const raw = await request.text();
+    <aside className="panel panel--dark docs-aside"><span className="eyebrow">OUTBOUND APP RELAY</span><h3>HMAC Outgoing Relay · X-CGS-Signature</h3><p>CGS menandatangani callback keluar memakai <code>whSecret</code> khusus aplikasi tujuan. Secret ini berbeda dari token ingress Trakteer <code>X-Webhook-Token</code>; secret aplikasi ditampilkan sekali saat kredensial aplikasi dibuat.</p><p>Verifikasi timestamp dan signature sebagai <code>HMAC_SHA256(whSecret, timestamp + "." + rawBody)</code>, gunakan perbandingan constant-time, dan terapkan deduplikasi event.</p><div className="code-card"><pre>{`const raw = await request.text();
 const ts = request.headers.get('x-cgs-timestamp');
 const sig = request.headers.get('x-cgs-signature');
-// HMAC_SHA256(webhookSecret, ts + '.' + raw)
+// HMAC_SHA256(appWhSecret, ts + '.' + raw)
 // Bandingkan constant-time; proses idempotently.`}</pre></div><div className="security-callout"><ShieldCheck size={16} /><span>Event ID stabil di seluruh retry. Simpan processed event ID agar efek bisnis tidak terulang.</span></div></aside>
   </div>;
 
@@ -458,7 +463,7 @@ const sig = request.headers.get('x-cgs-signature');
         <SettingRow title="Database binding" value={settings.d1_binding} ok={settings.d1_ready} />
         <SettingRow title="Credential encryption" value={settings.encryption_key_configured ? 'Configured · AES-GCM' : 'Missing'} ok={settings.encryption_key_configured} />
         <SettingRow title="Checkout token secret" value={settings.checkout_token_secret_configured ? 'Configured' : 'Missing'} ok={settings.checkout_token_secret_configured} />
-        <SettingRow title="Trakteer webhook" value={settings.trakteer_configured ? 'Active' : 'Not configured'} ok={settings.trakteer_configured} />
+        <SettingRow title="Trakteer ingress token · X-Webhook-Token" value={settings.trakteer_webhook_token_source} ok={settings.trakteer_webhook_token_configured} />
         <SettingRow title="Trakteer checkout" value={settings.trakteer_checkout_ready ? 'Ready · @fomnn/trakteer 0.0.3' : 'Creator user ID missing'} ok={settings.trakteer_checkout_ready} />
         <SettingRow title="Admin key" value={settings.admin_key_configured ? 'Configured · memory-only in UI' : 'Missing'} ok={settings.admin_key_configured} />
       </div>}
@@ -467,6 +472,8 @@ const sig = request.headers.get('x-cgs-signature');
       <span className="eyebrow">SESSION SECURITY</span><h3>Kunci admin</h3>
       <p>Kunci admin hanya berada di memori tab aktif; UI tidak memakai localStorage atau cookie untuk menyimpannya.</p>
       <div className="session-card"><KeyRound size={17} /><span>{connected ? 'Admin session aktif pada tab ini.' : 'Belum terhubung.'}</span><button className="button button--secondary" onClick={connected ? disconnect : () => document.getElementById('admin-key')?.focus()}>{connected ? 'Putuskan' : 'Masukkan key'}</button></div>
+      <div className="security-callout"><ShieldCheck size={16} /><span><strong>Ingress Trakteer:</strong> <code>X-Webhook-Token</code> statis; sumber aktif: {settings?.trakteer_webhook_token_source ?? 'Worker secret atau fallback connector terenkripsi'}. Ini bukan HMAC Trakteer.</span></div>
+      <div className="security-callout"><Webhook size={16} /><span><strong>Outgoing relay:</strong> <code>X-CGS-Signature</code> HMAC memakai <code>whSecret</code> terpisah untuk tiap aplikasi tujuan.</span></div>
       <div className="security-callout"><AlertTriangle size={16} /><span>Batasi endpoint admin dengan Cloudflare Access atau kebijakan jaringan. Jangan menanam admin key ke kode frontend.</span></div>
     </section>
   </div>;

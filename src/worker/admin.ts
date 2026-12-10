@@ -170,9 +170,18 @@ export async function getTrakteerConnector(request: Request, env: Env): Promise<
       configured: Boolean(row.is_active),
       checkout_ready: Boolean(row.is_active && row.creator_user_id),
       hmac_secret_configured: Boolean(row.is_active),
-      native_webhook_token_configured: Boolean(row.is_active),
+      native_webhook_token_configured: Boolean(env.TRAKTEER_WEBHOOK_TOKEN || row.is_active),
+      native_token_source: env.TRAKTEER_WEBHOOK_TOKEN ? 'worker_secret' : row.is_active ? 'encrypted_connector' : 'unconfigured',
       endpoint: '/api/v1/webhooks/trakteer',
-    } : { configured: false, checkout_ready: false, hmac_secret_configured: false, native_webhook_token_configured: false, provider: 'trakteer', endpoint: '/api/v1/webhooks/trakteer' },
+    } : {
+      configured: false,
+      checkout_ready: false,
+      hmac_secret_configured: false,
+      native_webhook_token_configured: Boolean(env.TRAKTEER_WEBHOOK_TOKEN),
+      native_token_source: env.TRAKTEER_WEBHOOK_TOKEN ? 'worker_secret' : 'unconfigured',
+      provider: 'trakteer',
+      endpoint: '/api/v1/webhooks/trakteer',
+    },
   });
 }
 
@@ -242,6 +251,7 @@ export async function configureTrakteerConnector(request: Request, env: Env, req
     display_name: displayName,
     hmac_secret_configured: true,
     native_webhook_token_configured: true,
+    native_token_source: env.TRAKTEER_WEBHOOK_TOKEN ? 'worker_secret' : 'encrypted_connector',
     endpoint: '/api/v1/webhooks/trakteer',
   });
 }
@@ -291,7 +301,11 @@ export async function getAdminSettings(request: Request, env: Env): Promise<Resp
     admin_key_configured: Boolean(env.ADMIN_API_KEY && env.ADMIN_API_KEY.length >= 32),
     trakteer_configured: Boolean(provider?.is_active),
     trakteer_checkout_ready: Boolean(provider?.is_active && provider.creator_user_id),
-    webhook_policy: 'Only an accepted normalized raw-body HMAC event with exact reference, amount, and currency can mark PAID; a separately configured native shared token can only receive acknowledgment.',
+    trakteer_webhook_token_configured: Boolean(env.TRAKTEER_WEBHOOK_TOKEN || provider?.is_active),
+    trakteer_webhook_token_source: env.TRAKTEER_WEBHOOK_TOKEN
+      ? 'Worker secret TRAKTEER_WEBHOOK_TOKEN'
+      : provider?.is_active ? 'Encrypted connector fallback' : 'Not configured',
+    webhook_policy: 'Trakteer ingress authenticates X-Webhook-Token; outgoing application relays use per-app X-CGS-Signature. PAID still requires an accepted normalized HMAC event with exact reference, amount, and currency.',
     updated_at: provider?.updated_at ?? null,
   });
 }

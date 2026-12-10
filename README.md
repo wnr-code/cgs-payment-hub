@@ -37,9 +37,11 @@ Cloudflare Workers + D1 payment orchestration for `pay.cgs.my.id`. The repositor
    ADMIN_API_KEY=<at-least-32-random-characters>
    CHECKOUT_TOKEN_SECRET=<at-least-32-random-characters>
    CREDENTIALS_ENCRYPTION_KEY=<base64-encoded-32-byte-key>
+   # Optional; otherwise use the encrypted token saved in the Trakteer Connector.
+   TRAKTEER_WEBHOOK_TOKEN=<existing-Trakteer-token>
    ```
 
-   For example, generate values with `openssl rand -hex 32` and `openssl rand -base64 32`. Do not use the example values in production.
+   For example, generate values with `openssl rand -hex 32` and `openssl rand -base64 32`. Do not use the example values in production. The Trakteer token is provider-issued; do not replace it with a generated value.
 
 5. Build and start the Worker preview:
 
@@ -56,8 +58,8 @@ Cloudflare Workers + D1 payment orchestration for `pay.cgs.my.id`. The repositor
 - Attach the Cloudflare custom domain `pay.cgs.my.id` to this Worker (or add the matching custom-domain route) and verify DNS/TLS before sharing checkout URLs.
 - This account has reached the Workers Free limit of five Cron Triggers, so `wrangler.toml` does not request a cron. Successful authenticated API/webhook requests and valid checkout reads opportunistically run expiration and outbox retry work at most once per active isolate per minute. During idle periods, retries and expiration are delayed until traffic resumes. Restore a cron only after an account-level slot is available.
 - Confirm the `bin-pay` binding in `wrangler.toml` targets the intended D1 database, then run `npm run db:migrate:remote` to apply the schema. Alternatively, use the manual **Migrate Cloudflare D1** GitHub Actions workflow with `confirm_apply=yes` and the `CLOUDFLARE_API_TOKEN` Actions secret. That workflow only inspects/applies D1 migrations; it does not deploy or delete a Worker. It must be present on the repository's default branch before GitHub allows manual dispatch.
-- Upload secrets with `wrangler secret put`, or use the manual GitHub Actions workflow at `.github/workflows/sync-cloudflare-worker-secrets.yml`. For the workflow, add `CLOUDFLARE_API_TOKEN`, `ADMIN_API_KEY`, `CHECKOUT_TOKEN_SECRET`, and `CREDENTIALS_ENCRYPTION_KEY` as repository Actions secrets, and `CLOUDFLARE_ACCOUNT_ID` as an Actions variable. The target Worker must already exist. This workflow only uploads and lists secret names; it does not deploy the Worker or migrate D1.
-- After the D1 migration, open **Trakteer Connector** in the admin dashboard and configure the creator **user ID** (not the page slug), HMAC signing secret, and the existing Trakteer native token in its separate field. Do not rotate the token in Trakteer; leave a credential field blank to preserve its stored value. Set Trakteer's webhook URL to `https://pay.cgs.my.id/api/v1/webhooks/trakteer`. Native `X-Webhook-Token` values are checked against the separately encrypted token and can only receive an acknowledgment, never settle a payment. A trusted adapter uses the HMAC signing secret to sign normalized raw JSON with `X-Trakteer-Signature`.
+- Upload secrets with `wrangler secret put`, or use the manual GitHub Actions workflow at `.github/workflows/sync-cloudflare-worker-secrets.yml`. For the workflow, add `CLOUDFLARE_API_TOKEN`, `ADMIN_API_KEY`, `CHECKOUT_TOKEN_SECRET`, and `CREDENTIALS_ENCRYPTION_KEY` as repository Actions secrets, and `CLOUDFLARE_ACCOUNT_ID` as an Actions variable. `TRAKTEER_WEBHOOK_TOKEN` is an optional Actions secret; when present, the workflow syncs it as a Worker secret. The target Worker must already exist. This workflow only uploads and lists secret names; it does not deploy the Worker, migrate D1, or delete the Worker.
+- After the D1 migration, open **Trakteer Connector** in the admin dashboard and configure the creator **user ID** (not the page slug) and the existing Trakteer native token as a fallback. Prefer the Worker secret `TRAKTEER_WEBHOOK_TOKEN` for ingress; the secret-sync workflow can upload it without deploying or migrating. Do not rotate the token in Trakteer; keep the existing value. Set Trakteer's webhook URL to `https://pay.cgs.my.id/api/v1/webhooks/trakteer`. Trakteer ingress authenticates the static `X-Webhook-Token`, not an HMAC signature from Trakteer. A valid native request receives acknowledgment only and cannot settle a payment.
 - Build and deploy with `npm run deploy`.
 - Put the admin UI and `/api/v1/admin/*` behind Cloudflare Access or an equivalent trusted access policy. The admin key is held only in page memory by the dashboard, but same-origin XSS prevention and network access restrictions remain important.
 - Keep `CREDENTIALS_ENCRYPTION_KEY` stable and backed up. Rotating it requires re-encrypting stored provider and application webhook secrets before the old key is discarded.
@@ -85,7 +87,7 @@ POST /api/v1/webhooks/trakteer
 X-Webhook-Token: <existing Trakteer token>
 ```
 
-The native token is stored separately from the HMAC signing secret and checked in constant time. A mismatch returns HTTP `401 invalid_provider_token`; a matching token receives HTTP `202 SIGNATURE_REQUIRED`. That acknowledgment does not normalize or record the event and never changes payment/order status. Trakteer native tokens may be 31 characters; the native-token field accepts them without a 32-character minimum. In the admin connector form, enter the token that is already configured in Trakteer; this does not rotate or replace the provider token. Leave the field blank on later saves to preserve it. The Trakteer HMAC signing secret also accepts 31 characters; other application/runtime secrets retain their separate validation. Older installations continue using their original shared secret for both credentials until they are explicitly separated; no D1 schema migration is needed.
+Ingress checks the static `X-Webhook-Token` in constant time. The Worker secret `TRAKTEER_WEBHOOK_TOKEN` takes precedence; if it is absent, the encrypted Trakteer Connector token in D1 is the backward-compatible fallback. A mismatch returns HTTP `401 invalid_provider_token`; a match receives HTTP `202 SIGNATURE_REQUIRED`. This acknowledgment does not normalize or record the event and never changes payment/order status. The native token may be 31 characters and is accepted as-is; it is not an HMAC secret. The optional `X-Trakteer-Signature` path is for a trusted settlement adapter, not a signature sent by Trakteer. Separately, outgoing app callbacks use `X-CGS-Signature` with each app's own `whSecret`.
 
 Settlement requires a trusted adapter to validate the Trakteer transaction, normalize it to the event shape below, and sign the **exact raw JSON body** with HMAC-SHA256 using the configured HMAC signing secret:
 
@@ -113,9 +115,9 @@ The normalized event shape is:
 
 Provide either `payment_id` or `reference_code` (both may be present). Supported normalized event types are `payment.verified`, `tip.verified`, and `donation.settled`; `data.status` must be `PAID`, `SUCCESS`, `SETTLED`, or `VERIFIED`. The configured secret is encrypted at rest. The event ledger records signature verification, authentication method, provider event id, and body hash. Invalid tokens/signatures, shared-token-only events, mismatched reference/amount/currency, replayed IDs with changed bodies, expired orders, and already-processed payments never create a new PAID transition.
 
-### Outbound app webhook
+### Outbound app webhook — `CGS Payment Hub → application`
 
-The Worker sends `POST` with stable `X-CGS-Event-Id`, unique `X-CGS-Delivery-Id`, `X-CGS-Timestamp`, and:
+The Worker signs this direction with the destination application's own `whSecret` (`webhook_secret` returned once when the application is created). This is not the Trakteer ingress token. The Worker sends `POST` with stable `X-CGS-Event-Id`, unique `X-CGS-Delivery-Id`, `X-CGS-Timestamp`, and:
 
 ```text
 X-CGS-Signature: sha256=HMAC_SHA256(webhook_secret, timestamp + "." + raw_body)
