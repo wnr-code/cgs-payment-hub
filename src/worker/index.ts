@@ -1,5 +1,5 @@
 import { authenticateAdmin } from './auth';
-import { createApplication, configureTrakteerConnector, getAdminOverview, getAdminSettings, getTrakteerConnector, listApplications, listAuditLogs, listPaymentEvents, listWebhookDeliveries, updateApplication } from './admin';
+import { createApplication, configureTrakteerConnector, getAdminOverview, getAdminSettings, getTrakteerConnector, listAdminPayments, listApplications, listAuditLogs, listPaymentEvents, listWebhookDeliveries, updateApplication } from './admin';
 import { HttpError } from './errors';
 import { errorResponse, jsonResponse, requestId as getRequestId, withSecurityHeaders } from './http';
 import { createPayment, getCheckoutInfo, getOrderStatus, getPayment, listAppPayments } from './payments';
@@ -120,6 +120,7 @@ async function route(request: Request, env: Env, executionContext: ExecutionCont
     if (method === 'POST') return createApplication(request, env, reqId);
     throw new HttpError(405, 'method_not_allowed', 'Gunakan GET atau POST.');
   }
+  if (path === '/api/v1/admin/payments' && method === 'GET') return listAdminPayments(request, env);
   const applicationMatch = path.match(/^\/api\/v1\/admin\/applications\/([^/]+)$/);
   if (applicationMatch) {
     if (method !== 'PUT') throw new HttpError(405, 'method_not_allowed', 'Gunakan PUT.');

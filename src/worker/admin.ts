@@ -84,6 +84,39 @@ export async function listApplications(request: Request, env: Env): Promise<Resp
   return jsonResponse({ applications: rows.results ?? [] });
 }
 
+export async function listAdminPayments(request: Request, env: Env): Promise<Response> {
+  await admin(request, env);
+  const params = new URL(request.url).searchParams;
+  const status = params.get('status')?.trim().toUpperCase();
+  const allowedStatuses = ['PENDING', 'PAID', 'EXPIRED', 'CANCELLED', 'FAILED'];
+  if (status && !allowedStatuses.includes(status)) {
+    throw new HttpError(400, 'invalid_payment_status', 'Filter status payment tidak valid.');
+  }
+  const appId = params.get('app_id')?.trim();
+  const filters: string[] = [];
+  const bindings: string[] = [];
+  if (status) {
+    filters.push('p.status = ?');
+    bindings.push(status);
+  }
+  if (appId) {
+    filters.push('p.app_id = ?');
+    bindings.push(appId);
+  }
+  const where = filters.length ? `WHERE ${filters.join(' AND ')}` : '';
+  const rows = await env['bin-pay'].prepare(
+    `SELECT p.id, p.app_id, a.name AS app_name, a.slug AS app_slug,
+            o.external_reference, p.reference_code, p.amount, p.currency, p.status,
+            p.provider_reference, p.expires_at, p.created_at, p.updated_at, p.paid_at
+     FROM payments p
+     JOIN applications a ON a.id = p.app_id
+     JOIN orders o ON o.id = p.order_id
+     ${where}
+     ORDER BY p.created_at DESC LIMIT ?`,
+  ).bind(...bindings, queryLimit(request, 100)).all<Record<string, unknown>>();
+  return jsonResponse({ payments: rows.results ?? [] });
+}
+
 export async function createApplication(request: Request, env: Env, requestId: string): Promise<Response> {
   const actor = await admin(request, env);
   if (!env.CREDENTIALS_ENCRYPTION_KEY) throw new HttpError(503, 'encryption_not_configured', 'CREDENTIALS_ENCRYPTION_KEY belum dikonfigurasi.');
