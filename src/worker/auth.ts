@@ -1,6 +1,56 @@
 import { HttpError } from './errors';
-import { constantTimeEqual, sha256Hex } from './crypto';
+import { constantTimeEqual, constantTimeHexEqual, hmacHex, randomToken, sha256Hex } from './crypto';
+import { jsonResponse } from './http';
 import type { AdminAuth, AppAuth, Env } from './types';
+
+const ADMIN_SESSION_COOKIE = '__Host-cgs-admin';
+const ADMIN_SESSION_TTL_SECONDS = 8 * 60 * 60;
+const ADMIN_SESSION_CSRF_HEADER = 'x-cgs-admin-session';
+
+type AdminSession = { expiresAt: string };
+
+function sessionCookieValue(request: Request): string | null {
+  const prefix = `${ADMIN_SESSION_COOKIE}=`;
+  for (const part of (request.headers.get('cookie') ?? '').split(';')) {
+    const cookie = part.trim();
+    if (cookie.startsWith(prefix)) return cookie.slice(prefix.length) || null;
+  }
+  return null;
+}
+
+function sameOriginSessionRequest(request: Request): boolean {
+  if (request.headers.get(ADMIN_SESSION_CSRF_HEADER) !== '1') return false;
+  const origin = request.headers.get('origin');
+  if (origin && origin !== new URL(request.url).origin) return false;
+  const fetchSite = request.headers.get('sec-fetch-site');
+  if (fetchSite && fetchSite !== 'same-origin' && fetchSite !== 'none') return false;
+  return true;
+}
+
+async function readAdminSession(request: Request, env: Env): Promise<AdminSession | null> {
+  const expected = env.ADMIN_API_KEY;
+  const value = sessionCookieValue(request);
+  if (!expected || expected.length < 32 || !value || !sameOriginSessionRequest(request)) return null;
+  const match = /^(\d{10})\.([A-Za-z0-9_-]{32})\.([a-f0-9]{64})$/i.exec(value);
+  if (!match) return null;
+  const expiresAtSeconds = Number(match[1]);
+  const nowSeconds = Math.floor(Date.now() / 1000);
+  if (!Number.isSafeInteger(expiresAtSeconds) || expiresAtSeconds <= nowSeconds ||
+      expiresAtSeconds > nowSeconds + ADMIN_SESSION_TTL_SECONDS) return null;
+  const payload = `${match[1]}.${match[2]}`;
+  let expectedSignature: string;
+  try {
+    expectedSignature = await hmacHex(expected, `cgs-admin-session:v1:${payload}`);
+  } catch {
+    return null;
+  }
+  if (!constantTimeHexEqual(match[3], expectedSignature)) return null;
+  return { expiresAt: new Date(expiresAtSeconds * 1000).toISOString() };
+}
+
+function adminSessionCookie(value: string, maxAgeSeconds: number): string {
+  return `${ADMIN_SESSION_COOKIE}=${value}; Path=/; Max-Age=${maxAgeSeconds}; HttpOnly; Secure; SameSite=Strict`;
+}
 
 function suppliedKey(request: Request): string | null {
   const adminHeader = request.headers.get('x-admin-key');
@@ -37,8 +87,10 @@ export async function authenticateAdmin(request: Request, env: Env): Promise<Adm
   if (!expected || expected.length < 32) {
     throw new HttpError(503, 'admin_auth_not_configured', 'ADMIN_API_KEY belum dikonfigurasi dengan secret minimal 32 karakter.');
   }
-  if (!candidate || !constantTimeEqual(candidate, expected)) {
-    throw new HttpError(401, 'admin_unauthorized', 'Kunci admin tidak valid.');
+  const validKey = Boolean(candidate && constantTimeEqual(candidate, expected));
+  const validSession = candidate ? null : await readAdminSession(request, env);
+  if (!validKey && !validSession) {
+    throw new HttpError(401, 'admin_unauthorized', 'Kunci admin atau sesi admin tidak valid.');
   }
 
   const keyHash = await sha256Hex(expected);
@@ -55,4 +107,34 @@ export async function authenticateAdmin(request: Request, env: Env): Promise<Adm
   if (!row || row.status !== 'ACTIVE') throw new HttpError(403, 'admin_disabled', 'Akses admin telah dinonaktifkan.');
   await env['bin-pay'].prepare('UPDATE admin_users SET last_seen_at = ? WHERE id = ?').bind(now, row.id).run();
   return { id: row.id, displayName: row.display_name };
+}
+
+export async function issueAdminSession(request: Request, env: Env): Promise<Response> {
+  const actor = await authenticateAdmin(request, env);
+  const expiresAtSeconds = Math.floor(Date.now() / 1000) + ADMIN_SESSION_TTL_SECONDS;
+  const expiresAt = new Date(expiresAtSeconds * 1000).toISOString();
+  const payload = `${expiresAtSeconds}.${randomToken(24)}`;
+  const signature = await hmacHex(env.ADMIN_API_KEY || '', `cgs-admin-session:v1:${payload}`);
+  return jsonResponse({ authenticated: true, admin_name: actor.displayName, expires_at: expiresAt }, 200, {
+    'set-cookie': adminSessionCookie(`${payload}.${signature}`, ADMIN_SESSION_TTL_SECONDS),
+  });
+}
+
+export async function getAdminSession(request: Request, env: Env): Promise<Response> {
+  const actor = await authenticateAdmin(request, env);
+  const session = await readAdminSession(request, env);
+  return jsonResponse({
+    authenticated: true,
+    admin_name: actor.displayName,
+    expires_at: session?.expiresAt ?? null,
+  });
+}
+
+export function revokeAdminSession(request: Request): Response {
+  if (!sameOriginSessionRequest(request)) {
+    throw new HttpError(403, 'admin_session_origin_invalid', 'Permintaan sesi admin harus berasal dari aplikasi yang sama.');
+  }
+  return jsonResponse({ authenticated: false }, 200, {
+    'set-cookie': adminSessionCookie('', 0) + '; Expires=Thu, 01 Jan 1970 00:00:00 GMT',
+  });
 }

@@ -94,6 +94,7 @@ function databaseFor(ciphertext: string, payment = makePayment()) {
   const auditActions: string[] = [];
   const state = { payment, orderStatus: 'PENDING', events, deliveries, auditActions };
 
+  let batchTail = Promise.resolve();
   const database = {
     prepare(sql: string) {
       let bindings: unknown[] = [];
@@ -134,8 +135,18 @@ function databaseFor(ciphertext: string, payment = makePayment()) {
             const providerId = String(bindings[1]);
             const providerEventId = String(bindings[2]);
             const eventKey = `${providerId}:${providerEventId}`;
-            if (!events.has(eventKey)) {
-              const disposition = sql.includes("'ACCEPTED'") ? 'ACCEPTED' : String(bindings[11]);
+            const accepted = sql.includes("'ACCEPTED'");
+            const acceptedGuardPassed = !accepted || (
+              state.payment.id === bindings[14] &&
+              state.payment.provider_account_id === bindings[15] &&
+              state.payment.reference_code === bindings[16] &&
+              state.payment.status === 'PENDING' &&
+              state.payment.amount === bindings[17] &&
+              state.payment.currency === bindings[18] &&
+              state.payment.expires_at > String(bindings[19])
+            );
+            if (!events.has(eventKey) && acceptedGuardPassed) {
+              const disposition = accepted ? 'ACCEPTED' : String(bindings[11]);
               events.set(eventKey, {
                 id: bindings[0],
                 provider_account_id: providerId,
@@ -155,8 +166,12 @@ function databaseFor(ciphertext: string, payment = makePayment()) {
             const eventRowId = String(bindings[3]);
             const event = [...events.values()].find((candidate) => candidate.id === eventRowId);
             if (event && state.payment.status === 'PENDING' &&
-                bindings[6] === state.payment.id && bindings[7] === state.payment.amount &&
-                bindings[8] === state.payment.currency) {
+                bindings[6] === state.payment.id &&
+                bindings[7] === state.payment.provider_account_id &&
+                bindings[8] === state.payment.reference_code &&
+                bindings[9] === state.payment.amount &&
+                bindings[10] === state.payment.currency &&
+                state.payment.expires_at > String(bindings[11])) {
               state.payment.status = 'PAID';
               state.payment.provider_reference = String(bindings[1]);
               state.payment.provider_event_id = String(bindings[2]);
@@ -168,7 +183,13 @@ function databaseFor(ciphertext: string, payment = makePayment()) {
           } else if (sql.includes('INSERT INTO webhook_deliveries')) {
             deliveries.push({ id: bindings[0], payment_id: bindings[2], payment_event_id: bindings[3] });
           } else if (sql.includes('INSERT INTO audit_logs')) {
-            auditActions.push(sql.includes("'payment.paid_verified'") ? 'payment.paid_verified' : String(bindings[3]));
+            if (sql.includes("'payment.paid_verified'")) {
+              if (state.payment.status === 'PAID' && state.payment.paid_event_id === String(bindings[6])) {
+                auditActions.push('payment.paid_verified');
+              }
+            } else {
+              auditActions.push(String(bindings[1] ?? bindings[3]));
+            }
           }
           return { success: true, meta: { changes: 1 } };
         },
@@ -176,8 +197,16 @@ function databaseFor(ciphertext: string, payment = makePayment()) {
       return statement;
     },
     async batch(statements: Array<{ run: () => Promise<unknown> }>) {
-      for (const statement of statements) await statement.run();
-      return [];
+      const previousBatch = batchTail;
+      let release: () => void = () => undefined;
+      batchTail = new Promise<void>((resolve) => { release = resolve; });
+      await previousBatch;
+      try {
+        for (const statement of statements) await statement.run();
+        return [];
+      } finally {
+        release();
+      }
     },
   } as unknown as D1Database;
 
@@ -407,6 +436,34 @@ describe('Trakteer webhook authentication and settlement policy', () => {
     expect(await changed.json()).toMatchObject({ accepted: false, disposition: 'IDEMPOTENCY_CONFLICT' });
     expect(state.payment.status).toBe('PAID');
     expect(state.events.size).toBe(1);
+  });
+
+  it('does not mark a concurrent second transaction as accepted when another event pays the same order', async () => {
+    const { database, state } = databaseFor('unused', makePayment({ app_webhook_url: null }));
+    const env = { 'bin-pay': database, TRAKTEER_WEBHOOK_TOKEN: nativeToken } as unknown as Env;
+    const responses = await Promise.all([
+      handleTrakteerWebhook(
+        nativeTestRequest(nativeToken, { transaction_id: 'trx-race-1' }),
+        env,
+        executionContext().context,
+        'req_race_one',
+      ),
+      handleTrakteerWebhook(
+        nativeTestRequest(nativeToken, { transaction_id: 'trx-race-2' }),
+        env,
+        executionContext().context,
+        'req_race_two',
+      ),
+    ]);
+    const payloads = await Promise.all(responses.map((response) => response.json() as Promise<Record<string, unknown>>));
+
+    expect(responses.map((response) => response.status)).toEqual([200, 200]);
+    expect(payloads.filter((payload) => payload.status === 'PAID')).toHaveLength(1);
+    expect(payloads.filter((payload) => payload.disposition === 'PAYMENT_NOT_PENDING')).toHaveLength(1);
+    expect(state.payment.status).toBe('PAID');
+    expect([...state.events.values()].map((event) => event.disposition).sort()).toEqual(['ACCEPTED', 'PAYMENT_NOT_PENDING']);
+    expect(state.auditActions.filter((action) => action === 'payment.paid_verified')).toHaveLength(1);
+    expect(state.auditActions).toContain('payment.provider_event.payment_not_pending');
   });
 
   it('rejects an incorrect Worker token and keeps legacy encrypted connector secrets readable', async () => {

@@ -84,6 +84,22 @@ interface AuditLog {
   created_at: string;
 }
 
+interface PaymentEvent {
+  id: string;
+  provider_event_id: string;
+  event_type: string;
+  payment_id: string | null;
+  amount: number | null;
+  currency: string | null;
+  provider_reference: string | null;
+  disposition: string;
+  signature_verified: number;
+  auth_verified: number;
+  auth_method: string;
+  received_at: string;
+  processed_at: string | null;
+}
+
 interface PaymentRecord {
   id: string;
   app_id: string;
@@ -170,16 +186,45 @@ const ADVANCED_MODULES = [
 ];
 
 const ALL_MODULES = [...PRIMARY_MODULES, ...ADVANCED_MODULES];
+const PERSISTED_FILTERS = {
+  'payment-status-filter': ['', 'PENDING', 'PAID', 'EXPIRED', 'CANCELLED', 'FAILED'],
+  'delivery-status-filter': ['', 'PENDING', 'IN_FLIGHT', 'DELIVERED', 'DEAD'],
+} as const;
 
-async function apiRequest<T>(path: string, adminKey: string, init: RequestInit = {}): Promise<T> {
+function readPreference(key: string, allowedValues?: readonly string[]): string {
+  try {
+    const value = window.localStorage.getItem(`cgs-payment-hub-${key}`) ?? '';
+    return allowedValues && !allowedValues.includes(value) ? '' : value;
+  } catch {
+    return '';
+  }
+}
+
+function savePreference(key: string, value: string): void {
+  try {
+    window.localStorage.setItem(`cgs-payment-hub-${key}`, value);
+  } catch {
+    // Preferences are optional; financial data and credentials are never stored here.
+  }
+}
+
+function readActiveModule(): ModuleId {
+  const value = readPreference('active-module');
+  return ALL_MODULES.some((item) => item.id === value) ? value as ModuleId : 'overview';
+}
+
+async function apiRequest<T>(path: string, adminKey = '', init: RequestInit = {}): Promise<T> {
   const headers = new Headers(init.headers);
-  headers.set('x-admin-key', adminKey);
+  if (adminKey) headers.set('x-admin-key', adminKey);
+  headers.set('x-cgs-admin-session', '1');
   if (init.body && !headers.has('content-type')) headers.set('content-type', 'application/json');
-  const response = await fetch(path, { ...init, headers, cache: 'no-store' });
+  const response = await fetch(path, { ...init, headers, cache: 'no-store', credentials: 'same-origin' });
   const data = await response.json().catch(() => ({})) as { error?: { message?: string; code?: string } } & T;
   if (!response.ok) {
     const message = data.error?.message || `Request gagal (${response.status})`;
-    throw new Error(message);
+    const error = new Error(message) as Error & { status: number };
+    error.status = response.status;
+    throw error;
   }
   return data;
 }
@@ -220,7 +265,7 @@ function EmptyState({ title, detail }: { title: string; detail: string }) {
 }
 
 function App() {
-  const [activeModule, setActiveModule] = useState<ModuleId>('overview');
+  const [activeModule, setActiveModule] = useState<ModuleId>(() => readActiveModule());
   const [drawerOpen, setDrawerOpen] = useState(false);
   const [isOnline, setIsOnline] = useState(() => navigator.onLine);
   const [theme, setTheme] = useState<'dark' | 'light'>(() => {
@@ -241,10 +286,11 @@ function App() {
   const [deliveries, setDeliveries] = useState<Delivery[]>([]);
   const [auditLogs, setAuditLogs] = useState<AuditLog[]>([]);
   const [payments, setPayments] = useState<PaymentRecord[]>([]);
-  const [paymentStatusFilter, setPaymentStatusFilter] = useState('');
+  const [paymentEvents, setPaymentEvents] = useState<PaymentEvent[]>([]);
+  const [paymentStatusFilter, setPaymentStatusFilter] = useState(() => readPreference('payment-status-filter', PERSISTED_FILTERS['payment-status-filter']));
   const [applications, setApplications] = useState<Application[]>([]);
-  const [selectedApplicationId, setSelectedApplicationId] = useState('');
-  const [applicationSearch, setApplicationSearch] = useState('');
+  const [selectedApplicationId, setSelectedApplicationId] = useState(() => readPreference('selected-application-id').slice(0, 180));
+  const [applicationSearch, setApplicationSearch] = useState(() => readPreference('application-search').slice(0, 200));
   const [applicationDraft, setApplicationDraft] = useState({ prefix: '', name: '', description: '', webhook_url: '', status: 'ACTIVE' as AppStatus });
   const [createAppOpen, setCreateAppOpen] = useState(false);
   const [newAppName, setNewAppName] = useState('');
@@ -255,7 +301,7 @@ function App() {
   const [savingApplication, setSavingApplication] = useState(false);
   const [createdCredentials, setCreatedCredentials] = useState<ApplicationCredentials | null>(null);
   const [settings, setSettings] = useState<SettingsData | null>(null);
-  const [deliveryFilter, setDeliveryFilter] = useState('');
+  const [deliveryFilter, setDeliveryFilter] = useState(() => readPreference('delivery-status-filter', PERSISTED_FILTERS['delivery-status-filter']));
   const [connectorName, setConnectorName] = useState('Trakteer Primary');
   const [creatorUserId, setCreatorUserId] = useState('');
   const [providerSecret, setProviderSecret] = useState('');
@@ -276,7 +322,7 @@ function App() {
     : payments, [payments, paymentStatusFilter]);
 
   const loadModule = useCallback(async () => {
-    if (!connected || !adminKey) return;
+    if (!connected) return;
     setLoading(true);
     setError('');
     try {
@@ -306,15 +352,24 @@ function App() {
         const result = await apiRequest<{ deliveries: Delivery[] }>(`/api/v1/admin/webhook-deliveries?limit=100${suffix}`, adminKey);
         setDeliveries(result.deliveries);
       } else if (activeModule === 'audit') {
-        const result = await apiRequest<{ audit_logs: AuditLog[] }>('/api/v1/admin/audit-logs?limit=100', adminKey);
-        setAuditLogs(result.audit_logs);
+        const [eventsResult, auditResult] = await Promise.all([
+          apiRequest<{ payment_events: PaymentEvent[] }>('/api/v1/admin/payment-events?limit=100', adminKey),
+          apiRequest<{ audit_logs: AuditLog[] }>('/api/v1/admin/audit-logs?limit=100', adminKey),
+        ]);
+        setPaymentEvents(eventsResult.payment_events);
+        setAuditLogs(auditResult.audit_logs);
       } else if (activeModule === 'settings') {
         const result = await apiRequest<SettingsData>('/api/v1/admin/settings', adminKey);
         setSettings(result);
       }
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Tidak dapat memuat data.');
-      if (activeModule === 'overview') setConnected(false);
+      const status = err instanceof Error ? (err as Error & { status?: number }).status : undefined;
+      if (status === 401 || status === 403) {
+        void apiRequest<{ authenticated: boolean }>('/api/v1/admin/session', '', { method: 'DELETE' }).catch(() => undefined);
+        setConnected(false);
+        setAdminKey('');
+      }
     } finally {
       setLoading(false);
     }
@@ -323,6 +378,20 @@ function App() {
   useEffect(() => {
     void loadModule();
   }, [loadModule]);
+
+  useEffect(() => {
+    let mounted = true;
+    void apiRequest<{ authenticated: boolean }>('/api/v1/admin/session')
+      .then((session) => { if (mounted && session.authenticated) setConnected(true); })
+      .catch(() => { /* A missing/expired cookie simply leaves the dashboard disconnected. */ });
+    return () => { mounted = false; };
+  }, []);
+
+  useEffect(() => savePreference('active-module', activeModule), [activeModule]);
+  useEffect(() => savePreference('payment-status-filter', paymentStatusFilter), [paymentStatusFilter]);
+  useEffect(() => savePreference('delivery-status-filter', deliveryFilter), [deliveryFilter]);
+  useEffect(() => savePreference('application-search', applicationSearch.slice(0, 200)), [applicationSearch]);
+  useEffect(() => savePreference('selected-application-id', selectedApplicationId), [selectedApplicationId]);
 
   useEffect(() => {
     const updateConnectionStatus = () => setIsOnline(navigator.onLine);
@@ -378,13 +447,16 @@ function App() {
     setConnecting(true);
     setError('');
     try {
-      const result = await apiRequest<OverviewData>('/api/v1/admin/overview', adminKey.trim());
-      setAdminKey(adminKey.trim());
+      const submittedKey = adminKey.trim();
+      await apiRequest<{ authenticated: boolean; expires_at: string }>('/api/v1/admin/session', submittedKey, { method: 'POST' });
+      const result = await apiRequest<OverviewData>('/api/v1/admin/overview');
+      setAdminKey('');
       setOverview(result);
       setConnected(true);
-      setNotice('Terhubung ke CGS Payment Hub. Kunci admin hanya disimpan selama tab ini terbuka.');
+      setNotice('Terhubung. Kunci admin dihapus dari memori; sesi HttpOnly berlaku hingga 8 jam.');
     } catch (err) {
       setConnected(false);
+      setAdminKey('');
       setError(err instanceof Error ? err.message : 'Autentikasi admin gagal.');
     } finally {
       setConnecting(false);
@@ -392,18 +464,20 @@ function App() {
   };
 
   const disconnect = () => {
+    void apiRequest<{ authenticated: boolean }>('/api/v1/admin/session', adminKey, { method: 'DELETE' }).catch(() => undefined);
     setConnected(false);
     setAdminKey('');
     setOverview(null);
     setConnector(null);
     setDeliveries([]);
     setAuditLogs([]);
+    setPaymentEvents([]);
     setSettings(null);
     setPayments([]);
     setApplications([]);
     setSelectedApplicationId('');
     setCreatedCredentials(null);
-    setNotice('Kunci admin dibuang dari memori tab ini.');
+    setNotice('Cookie sesi dihapus dari browser dan data operasional dibersihkan dari memori tab.');
   };
 
   const openModule = (id: ModuleId) => {
@@ -682,7 +756,7 @@ function App() {
       <button className="button button--primary" type="submit" disabled={!connected || savingApplication}>{savingApplication ? <RefreshCw className="spin" size={15} /> : <Plus size={15} />}{savingApplication ? 'Membuat…' : 'Buat aplikasi'}</button>
     </form>}
     {!connected ? <ConnectPrompt /> : <>
-      <div className="directory-toolbar"><label className="app-search"><Search size={16} /><span className="sr-only">Cari aplikasi</span><input value={applicationSearch} onChange={(event) => setApplicationSearch(event.target.value)} placeholder="Cari nama atau slug" /></label><span className="directory-count mono">{applications.length} APP{applications.length === 1 ? '' : 'S'}</span></div>
+      <div className="directory-toolbar"><label className="app-search"><Search size={16} /><span className="sr-only">Cari aplikasi</span><input value={applicationSearch} onChange={(event) => setApplicationSearch(event.target.value)} maxLength={200} placeholder="Cari nama atau slug" /></label><span className="directory-count mono">{applications.length} APP{applications.length === 1 ? '' : 'S'}</span></div>
       {filteredApplications.length === 0 ? <EmptyState title={applications.length ? 'Aplikasi tidak ditemukan' : 'Directory masih kosong'} detail={applications.length ? 'Coba kata kunci yang berbeda.' : 'Buat aplikasi pertama untuk mulai menerima payment dan mengirim relay.'} /> : <div className="application-list application-list--full">{filteredApplications.map((application) => <button className="application-list-item" key={application.id} onClick={() => { setSelectedApplicationId(application.id); openModule('application'); }}>
         <span className="application-avatar">{application.name.trim().slice(0, 1).toUpperCase()}</span><span className="application-list-copy"><strong>{application.name}</strong><small className="mono">{application.prefix ? `[${application.prefix}] · ` : ''}/{application.slug}</small><small>{application.payment_count} payment · {application.active_credentials} credential aktif</small></span><span className={statusClass(application.status)}>{application.status}</span><ArrowUpRight size={16} className="application-open-icon" />
       </button>)}</div>}
@@ -692,7 +766,7 @@ function App() {
   const renderApplication = () => <div className="application-workspace">
     <section className="panel application-directory-pane">
       <div className="panel-heading"><div><span className="eyebrow">APP DIRECTORY</span><h3>Aplikasi</h3></div><button className="button button--icon" onClick={() => openModule('apps')} aria-label="Kelola daftar aplikasi"><ArrowUpRight size={15} /></button></div>
-      <label className="app-search"><Search size={16} /><span className="sr-only">Cari aplikasi</span><input value={applicationSearch} onChange={(event) => setApplicationSearch(event.target.value)} placeholder="Cari aplikasi" /></label>
+      <label className="app-search"><Search size={16} /><span className="sr-only">Cari aplikasi</span><input value={applicationSearch} onChange={(event) => setApplicationSearch(event.target.value)} maxLength={200} placeholder="Cari aplikasi" /></label>
       {!connected ? <ConnectPrompt /> : filteredApplications.length === 0 ? <EmptyState title="Belum ada aplikasi" detail="Tambahkan aplikasi melalui Daftar App." /> : <div className="application-list">{filteredApplications.map((application) => <button className={`application-list-item ${selectedApplication?.id === application.id ? 'application-list-item--active' : ''}`} key={application.id} onClick={() => setSelectedApplicationId(application.id)}>
         <span className="application-avatar">{application.name.trim().slice(0, 1).toUpperCase()}</span><span className="application-list-copy"><strong>{application.name}</strong><small className="mono">{application.prefix ? `[${application.prefix}] · ` : ''}/{application.slug}</small><small>{application.payment_count} payment</small></span><span className={`status-light ${application.status === 'ACTIVE' ? 'status-light--on' : ''}`} />
       </button>)}</div>}
@@ -723,9 +797,21 @@ function App() {
   </div>;
 
   const renderAudit = () => <section className="panel">
-    <div className="panel-heading"><div><span className="eyebrow">IMMUTABLE OPERATIONS TRAIL</span><h3>Audit Logs</h3></div><button className="button button--icon" disabled={loading} onClick={() => void loadModule()} aria-label="Refresh audit log"><RefreshCw size={15} className={loading ? 'spin' : ''} /></button></div>
-    <p className="panel-intro">Perubahan connector, aplikasi, transisi pembayaran terverifikasi, dan hasil relay dicatat tanpa menyimpan secret atau raw payload provider.</p>
-    {!connected ? <ConnectPrompt /> : auditLogs.length === 0 ? <EmptyState title="Belum ada aktivitas" detail="Audit log akan muncul setelah ada operasi admin atau event provider." /> : <div className="table-scroll"><table><thead><tr><th>Waktu</th><th>Aktor</th><th>Aksi</th><th>Target</th><th>Ringkasan</th></tr></thead><tbody>{auditLogs.map((log) => <tr key={log.id}><td className="nowrap">{formatDate(log.created_at)}</td><td><span className="actor-pill">{log.actor_name || log.actor_type}</span></td><td><code>{log.action}</code></td><td>{log.target_type}<small className="table-subline">{log.target_id || '—'}</small></td><td className="metadata-cell">{formatMetadata(log.metadata_json)}</td></tr>)}</tbody></table></div>}
+    <div className="panel-heading"><div><span className="eyebrow">IMMUTABLE OPERATIONS TRAIL</span><h3>Audit & Webhook Ingress</h3></div><button className="button button--icon" disabled={loading} onClick={() => void loadModule()} aria-label="Refresh audit dan ingress"><RefreshCw size={15} className={loading ? 'spin' : ''} /></button></div>
+    <p className="panel-intro">Event Trakteer masuk, transisi pembayaran, perubahan admin, dan hasil relay dimuat ulang dari D1. Raw payload dan secret tidak ditampilkan.</p>
+    {!connected ? <ConnectPrompt /> : <>
+      <div className="panel-heading panel-heading--wrap"><div><span className="eyebrow">INBOUND PROVIDER EVENTS</span><h3>Riwayat webhook masuk</h3></div><span className="directory-count mono">{paymentEvents.length} EVENT</span></div>
+      {paymentEvents.length === 0 ? <EmptyState title="Belum ada webhook masuk" detail="Event autentik dan disposition-nya akan tersimpan di D1 saat Trakteer memanggil ingress." /> : <div className="table-scroll"><table><thead><tr><th>Diterima</th><th>Transaction ID</th><th>Payment</th><th>Nominal</th><th>Autentikasi</th><th>Disposition</th></tr></thead><tbody>{paymentEvents.map((event) => <tr key={event.id}>
+        <td className="nowrap">{formatDate(event.received_at)}<small className="table-subline">{event.processed_at ? `Diproses · ${formatDate(event.processed_at)}` : 'Belum diproses'}</small></td>
+        <td><strong>{event.event_type}</strong><small className="table-subline mono">{event.provider_event_id}</small><small className="table-subline">Ref provider · {event.provider_reference || '—'}</small></td>
+        <td><code>{event.payment_id || '—'}</code></td>
+        <td className="mono">{event.amount == null ? '—' : formatCurrency(event.amount)}<small className="table-subline">{event.currency || '—'}</small></td>
+        <td><span className="actor-pill">{event.auth_method}</span><small className="table-subline">Auth {event.auth_verified ? '✓' : '—'} · HMAC {event.signature_verified ? '✓' : '—'}</small></td>
+        <td><span className={statusClass(event.disposition === 'ACCEPTED' ? 'PAID' : event.disposition)}>{event.disposition}</span></td>
+      </tr>)}</tbody></table></div>}
+      <div className="panel-heading panel-heading--wrap"><div><span className="eyebrow">ADMIN / SYSTEM / PROVIDER</span><h3>Audit logs</h3></div><span className="directory-count mono">{auditLogs.length} LOG</span></div>
+      {auditLogs.length === 0 ? <EmptyState title="Belum ada aktivitas audit" detail="Perubahan admin, transisi pembayaran, dan hasil delivery akan tercatat di sini." /> : <div className="table-scroll"><table><thead><tr><th>Waktu</th><th>Aktor</th><th>Aksi</th><th>Target</th><th>Ringkasan</th></tr></thead><tbody>{auditLogs.map((log) => <tr key={log.id}><td className="nowrap">{formatDate(log.created_at)}</td><td><span className="actor-pill">{log.actor_name || log.actor_type}</span></td><td><code>{log.action}</code></td><td>{log.target_type}<small className="table-subline">{log.target_id || '—'}</small></td><td className="metadata-cell">{formatMetadata(log.metadata_json)}</td></tr>)}</tbody></table></div>}
+    </>}
   </section>;
 
   const renderDocs = () => <div className="docs-layout">
@@ -733,7 +819,7 @@ function App() {
       <div className="panel-heading"><div><span className="eyebrow">SERVER-TO-SERVER</span><h3>REST API v1</h3></div><span className="badge badge--blue">Cloudflare Workers</span></div>
       <p className="panel-intro">API key aplikasi hanya boleh digunakan pada backend aplikasi. Jangan letakkan secret di frontend browser, aplikasi mobile, atau repository publik.</p>
       <DocBlock method="GET" path="/api/v1/payment-methods" note="Metode Trakteer yang saat ini tersedia." code={`curl https://pay.cgs.my.id/api/v1/payment-methods`} onCopy={copy} copied={copied} />
-      <DocBlock method="POST" path="/api/v1/payments/create" note="Buat intent IDR dan checkout QR di CGS. Nominal ganjil seperti 1500 memakai rounding:up secara eksplisit; requested_amount dan nominal dibulatkan dicatat terpisah. Wajib Idempotency-Key." code={`curl -X POST https://pay.cgs.my.id/api/v1/payments/create \\
+      <DocBlock method="POST" path="/api/v1/payments/create" note="Buat intent IDR dan checkout QR di CGS. rounding:up mengikuti harga unit kreator; jika Rp1.000/unit, Rp500→Rp1.000 dan Rp1.500→Rp2.000. requested_amount dan nominal akhir dicatat terpisah. Wajib Idempotency-Key." code={`curl -X POST https://pay.cgs.my.id/api/v1/payments/create \\
   -H 'Authorization: Bearer cgs_live_<server-secret>' \\
   -H 'Idempotency-Key: order-2026-001' \\
   -H 'Content-Type: application/json' \\
@@ -767,13 +853,13 @@ const sig = request.headers.get('x-cgs-signature');
         <SettingRow title="Checkout token secret" value={settings.checkout_token_secret_configured ? 'Configured' : 'Missing'} ok={settings.checkout_token_secret_configured} />
         <SettingRow title="Trakteer ingress token · X-Webhook-Token" value={settings.trakteer_webhook_token_source} ok={settings.trakteer_webhook_token_configured} />
         <SettingRow title="Trakteer checkout" value={settings.trakteer_checkout_ready ? 'Ready · @fomnn/trakteer 0.0.3' : 'Creator user ID missing'} ok={settings.trakteer_checkout_ready} />
-        <SettingRow title="Admin key" value={settings.admin_key_configured ? 'Configured · memory-only in UI' : 'Missing'} ok={settings.admin_key_configured} />
+        <SettingRow title="Admin access" value={settings.admin_key_configured ? 'Configured · HttpOnly session (8 hours)' : 'Missing'} ok={settings.admin_key_configured} />
       </div>}
     </section>
     <section className="panel panel--dark">
       <span className="eyebrow">SESSION SECURITY</span><h3>Kunci admin</h3>
-      <p>Kunci admin hanya berada di memori tab aktif; UI tidak memakai localStorage atau cookie untuk menyimpannya.</p>
-      <div className="session-card"><KeyRound size={17} /><span>{connected ? 'Admin session aktif pada tab ini.' : 'Belum terhubung.'}</span><button className="button button--secondary" onClick={connected ? disconnect : () => document.getElementById('admin-key')?.focus()}>{connected ? 'Putuskan' : 'Masukkan key'}</button></div>
+      <p>Kunci admin hanya dipakai saat autentikasi awal lalu dihapus dari memori UI; server menerbitkan cookie host-only HttpOnly, Secure, SameSite=Strict yang berakhir setelah 8 jam. Raw key tidak disimpan di localStorage.</p>
+      <div className="session-card"><KeyRound size={17} /><span>{connected ? 'Sesi admin aman aktif; data dimuat langsung dari D1.' : 'Belum terhubung.'}</span><button className="button button--secondary" onClick={connected ? disconnect : () => document.getElementById('admin-key')?.focus()}>{connected ? 'Putuskan' : 'Masukkan key'}</button></div>
       <div className="security-callout"><ShieldCheck size={16} /><span><strong>Ingress Trakteer:</strong> <code>X-Webhook-Token</code> statis; sumber aktif: {settings?.trakteer_webhook_token_source ?? 'Worker secret atau fallback connector terenkripsi'}. Ini bukan HMAC Trakteer.</span></div>
       <div className="security-callout"><Webhook size={16} /><span><strong>Outgoing relay:</strong> <code>X-CGS-Signature</code> HMAC memakai <code>whSecret</code> terpisah untuk tiap aplikasi tujuan.</span></div>
       <div className="security-callout"><AlertTriangle size={16} /><span>Batasi endpoint admin dengan Cloudflare Access atau kebijakan jaringan. Jangan menanam admin key ke kode frontend.</span></div>
@@ -822,7 +908,7 @@ const sig = request.headers.get('x-cgs-signature');
       <div className="page-content">
         {!isOnline && <div className="offline-banner" role="status"><WifiOff size={17} /><span><strong>Mode offline</strong> Shell dashboard tersimpan; membuat pembayaran, memeriksa status, dan operasi admin memerlukan koneksi internet.</span></div>}
         <div className="page-heading"><div><div className="eyebrow">CGS PAYMENT ORCHESTRATION <span className="heading-divider">/</span> <span className="heading-current">{selectedModule.label.toUpperCase()}</span></div><h1>{activeModule === 'overview' ? 'Payment operations' : selectedModule.label}</h1><p>{activeModule === 'overview' ? 'Ringkasan transaksi, verifikasi provider, dan pengiriman event ke aplikasi.' : selectedModule.description}</p></div><div className="page-heading-meta"><span className="env-pill"><span className="live-indicator" /> {overview?.environment?.toUpperCase() ?? 'WORKER'}</span><button className="button button--icon" aria-label="Refresh data" onClick={() => void loadModule()} disabled={!connected || loading}><RefreshCw size={15} className={loading ? 'spin' : ''} /></button></div></div>
-        {!connected && <div className="connect-strip"><LockKeyhole size={16} /><span>Hubungkan dengan admin key untuk membaca atau mengubah konfigurasi. Key tidak disimpan setelah tab ditutup.</span><button onClick={() => document.getElementById('admin-key')?.focus()}>Masukkan key <ArrowUpRight size={13} /></button></div>}
+        {!connected && <div className="connect-strip"><LockKeyhole size={16} /><span>Hubungkan dengan admin key untuk membaca atau mengubah konfigurasi. Setelahnya, sesi HttpOnly berumur 8 jam dapat dipulihkan saat refresh tanpa menyimpan raw key di localStorage.</span><button onClick={() => document.getElementById('admin-key')?.focus()}>Masukkan key <ArrowUpRight size={13} /></button></div>}
         {content}
         <footer className="app-footer"><span>CGS PAYMENT HUB <i>·</i> WORKER + D1</span><span><ShieldCheck size={13} /> Trust the authenticated provider event, not the client.</span></footer>
       </div>

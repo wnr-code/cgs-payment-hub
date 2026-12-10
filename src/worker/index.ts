@@ -1,6 +1,7 @@
-import { authenticateAdmin } from './auth';
+import { authenticateAdmin, getAdminSession, issueAdminSession, revokeAdminSession } from './auth';
 import { createApplication, configureTrakteerConnector, getAdminOverview, getAdminSettings, getTrakteerConnector, listAdminPayments, listApplications, listAuditLogs, listPaymentEvents, listWebhookDeliveries, updateApplication } from './admin';
 import { HttpError } from './errors';
+import { getAssetLinks } from './assetlinks';
 import { errorResponse, jsonResponse, requestId as getRequestId, withSecurityHeaders } from './http';
 import { createPayment, getCheckoutInfo, getOrderStatus, getPayment, listAppPayments } from './payments';
 import { expirePendingPayments, processPendingDeliveries } from './outbox';
@@ -24,7 +25,7 @@ let lastRequestMaintenanceAt = 0;
 
 function isEligibleForRequestMaintenance(request: Request, response: Response): boolean {
   if (!response.ok) return false;
-  if (['authorization', 'x-admin-key', 'x-webhook-token', 'x-trakteer-signature'].some((name) => request.headers.has(name))) {
+  if (['authorization', 'x-admin-key', 'x-cgs-admin-session', 'x-webhook-token', 'x-trakteer-signature'].some((name) => request.headers.has(name))) {
     return true;
   }
   const path = new URL(request.url).pathname;
@@ -61,8 +62,17 @@ async function route(request: Request, env: Env, executionContext: ExecutionCont
     }
   }
 
+  if (path === '/.well-known/assetlinks.json') return getAssetLinks(request, env);
+  if (path === '/api/v1/admin/session' && method === 'DELETE') return revokeAdminSession(request);
+
   if (!env['bin-pay'] && (path.startsWith('/api/') || path.startsWith('/checkout/'))) {
     throw new HttpError(503, 'preview_database_unavailable', 'D1 sengaja tidak diikat ke Worker Preview agar data produksi tetap terisolasi.');
+  }
+
+  if (path === '/api/v1/admin/session') {
+    if (method === 'GET') return getAdminSession(request, env);
+    if (method === 'POST') return issueAdminSession(request, env);
+    throw new HttpError(405, 'method_not_allowed', 'Gunakan GET atau POST.');
   }
 
   if (path === '/api/v1/payment-methods') {

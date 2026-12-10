@@ -7,6 +7,9 @@ export interface Env {
   CHECKOUT_TOKEN_SECRET?: string;
   CREDENTIALS_ENCRYPTION_KEY?: string;
   TRAKTEER_WEBHOOK_TOKEN?: string;
+  TWA_ANDROID_PACKAGE_NAME?: string;
+  /** Comma- or newline-separated SHA-256 certificate fingerprints. */
+  TWA_ANDROID_SHA256_CERT_FINGERPRINTS?: string;
 }
 
 export interface AppAuth {

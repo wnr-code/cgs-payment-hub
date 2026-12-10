@@ -302,6 +302,29 @@ function rejectedEventResponse(event: ProviderEventInput, disposition: string, p
   });
 }
 
+async function respondToIdempotencyConflict(
+  env: Env,
+  event: ProviderEventInput,
+  existing: { body_hash: string; payment_id: string | null },
+  bodyHash: string,
+  requestId: string,
+): Promise<Response> {
+  await writeAudit(env, {
+    actorType: 'PROVIDER',
+    action: 'payment.provider_event.idempotency_conflict',
+    targetType: 'payment_event',
+    targetId: existing.payment_id,
+    metadata: {
+      provider_event_id: event.providerEventId,
+      previous_body_hash: existing.body_hash,
+      incoming_body_hash: bodyHash,
+      auth_method: event.authMethod,
+    },
+    requestId,
+  });
+  return rejectedEventResponse(event, 'IDEMPOTENCY_CONFLICT', existing.payment_id);
+}
+
 export async function handleTrakteerWebhook(
   request: Request,
   env: Env,
@@ -338,20 +361,7 @@ export async function handleTrakteerWebhook(
   ).bind(provider.id, event.providerEventId).first<{ body_hash: string; payment_id: string | null; disposition: string }>();
   if (existing) {
     if (existing.body_hash !== bodyHash) {
-      await writeAudit(env, {
-        actorType: 'PROVIDER',
-        action: 'payment.provider_event.idempotency_conflict',
-        targetType: 'payment_event',
-        targetId: existing.payment_id,
-        metadata: {
-          provider_event_id: event.providerEventId,
-          previous_body_hash: existing.body_hash,
-          incoming_body_hash: bodyHash,
-          auth_method: event.authMethod,
-        },
-        requestId,
-      });
-      return rejectedEventResponse(event, 'IDEMPOTENCY_CONFLICT', existing.payment_id);
+      return respondToIdempotencyConflict(env, event, existing, bodyHash, requestId);
     }
     return jsonResponse({
       received: true,
@@ -416,16 +426,22 @@ export async function handleTrakteerWebhook(
          (id, provider_account_id, provider_event_id, event_type, payment_id, body_hash,
           signature_verified, auth_verified, auth_method, amount, currency, provider_reference,
           disposition, payload_summary_json, received_at, processed_at)
-       VALUES (?, ?, ?, ?, ?, ?, ?, 1, ?, ?, ?, ?, 'ACCEPTED', ?, ?, ?)
+       SELECT ?, ?, ?, ?, ?, ?, ?, 1, ?, ?, ?, ?, 'ACCEPTED', ?, ?, ?
+       WHERE EXISTS (
+         SELECT 1 FROM payments p
+         WHERE p.id = ? AND p.provider_account_id = ? AND p.reference_code = ? AND p.status = 'PENDING'
+           AND p.amount = ? AND p.currency = ? AND p.expires_at > ?
+       )
        ON CONFLICT(provider_account_id, provider_event_id) DO NOTHING`,
     ).bind(eventRowId, provider.id, event.providerEventId, event.eventType, payment.id, bodyHash,
       event.signatureVerified ? 1 : 0, event.authMethod, event.amount, event.currency, event.providerReference,
-      JSON.stringify(summary), now, now),
+      JSON.stringify(summary), now, now, payment.id, provider.id, event.referenceCode, event.amount, event.currency, now),
     env['bin-pay'].prepare(
       `UPDATE payments
        SET status = 'PAID', provider_account_id = ?, provider_reference = ?, provider_event_id = ?,
            paid_event_id = ?, paid_at = ?, updated_at = ?
-       WHERE id = ? AND status = 'PENDING' AND amount = ? AND currency = ? AND expires_at > ?
+       WHERE id = ? AND provider_account_id = ? AND reference_code = ? AND status = 'PENDING'
+         AND amount = ? AND currency = ? AND expires_at > ?
          AND EXISTS (
            SELECT 1 FROM payment_events e
            WHERE e.id = ? AND e.provider_account_id = ? AND e.provider_event_id = ?
@@ -433,8 +449,8 @@ export async function handleTrakteerWebhook(
              AND e.auth_method = ? AND e.signature_verified = ?
          )`,
     ).bind(provider.id, event.providerReference, event.providerEventId, eventRowId, event.paidAt, now,
-      payment.id, event.amount, event.currency, now, eventRowId, provider.id, event.providerEventId, bodyHash,
-      event.authMethod, event.signatureVerified ? 1 : 0),
+      payment.id, provider.id, event.referenceCode, event.amount, event.currency, now,
+      eventRowId, provider.id, event.providerEventId, bodyHash, event.authMethod, event.signatureVerified ? 1 : 0),
     env['bin-pay'].prepare(
       `UPDATE orders SET status = 'PAID', paid_at = ?, updated_at = ?
        WHERE id = ? AND status = 'PENDING'
@@ -469,10 +485,29 @@ export async function handleTrakteerWebhook(
     .bind(payment.id).first<{ status: string; paid_event_id: string | null }>();
   if (after?.status !== 'PAID' || after.paid_event_id !== eventRowId) {
     const duplicateEvent = await env['bin-pay'].prepare(
-      'SELECT body_hash, payment_id, disposition FROM payment_events WHERE provider_account_id = ? AND provider_event_id = ? LIMIT 1',
-    ).bind(provider.id, event.providerEventId).first<{ body_hash: string; payment_id: string | null; disposition: string }>();
-    if (duplicateEvent?.body_hash === bodyHash && duplicateEvent.payment_id === payment.id) {
-      return jsonResponse({ received: true, duplicate: true, payment_id: payment.id, status: after?.status ?? payment.status });
+      'SELECT id, body_hash, payment_id, disposition FROM payment_events WHERE provider_account_id = ? AND provider_event_id = ? LIMIT 1',
+    ).bind(provider.id, event.providerEventId).first<{ id: string; body_hash: string; payment_id: string | null; disposition: string }>();
+    if (duplicateEvent) {
+      if (duplicateEvent.body_hash !== bodyHash) {
+        return respondToIdempotencyConflict(env, event, duplicateEvent, bodyHash, requestId);
+      }
+      if (duplicateEvent.disposition === 'ACCEPTED') {
+        if (after?.status === 'PAID' && after.paid_event_id === duplicateEvent.id) {
+          return jsonResponse({
+            received: true,
+            duplicate: true,
+            payment_id: duplicateEvent.payment_id,
+            status: after.status,
+            disposition: duplicateEvent.disposition,
+          });
+        }
+        throw new HttpError(409, 'payment_state_conflict', 'Event sudah tercatat, tetapi transisi payment tidak konsisten.');
+      }
+      return rejectedEventResponse(event, duplicateEvent.disposition, duplicateEvent.payment_id);
+    }
+    if (after && (after.status !== 'PENDING' || payment.expires_at <= new Date().toISOString())) {
+      await recordRejectedEvent(env, provider.id, event, bodyHash, payment, 'PAYMENT_NOT_PENDING', requestId);
+      return rejectedEventResponse(event, 'PAYMENT_NOT_PENDING', payment.id);
     }
     throw new HttpError(409, 'payment_state_conflict', 'Payment berubah saat event sedang diproses; tidak ada status PAID baru yang diterapkan.');
   }
