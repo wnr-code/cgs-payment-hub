@@ -743,3 +743,90 @@ html, body { overflow-x: hidden; }
 .offline-banner strong { display: block; margin-bottom: 2px; color: inherit; }
 .app-shell[data-theme="light"] .offline-banner { border-color: rgba(161, 98, 7, .24); background: #fffbeb; color: #713f12; }
 .app-shell[data-theme="light"] .offline-banner > svg { color: #a16207; }
+
+/* Long API docs stay inside their own layout on narrow phone screens. */
+.docs-layout--reference { grid-template-columns: minmax(0, 1.65fr) minmax(250px, .65fr); align-items: start; max-width: 100%; }
+.docs-layout--reference > *, .docs-main, .docs-aside, .docs-section, .docs-section-body, .doc-block, .doc-code-card { min-width: 0; max-width: 100%; box-sizing: border-box; }
+.docs-section { border-top: 1px solid var(--line); }
+.docs-section > summary { min-height: 54px; display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 9px 2px; color: #dce8f3; cursor: pointer; list-style: none; }
+.docs-section > summary::-webkit-details-marker { display: none; }
+.docs-section > summary > span { min-width: 0; display: grid; gap: 4px; }
+.docs-section > summary strong { color: inherit; font-size: 12px; font-weight: 650; }
+.docs-section > summary small { color: #8195a9; font-size: 10px; line-height: 1.4; }
+.docs-section > summary > svg { flex: 0 0 auto; color: var(--cgs-sky); transition: transform .18s ease; }
+.docs-section[open] > summary > svg { transform: rotate(180deg); }
+.docs-section-body { padding: 0 0 13px; color: #9cafc1; font-size: 11px; line-height: 1.65; }
+.docs-section-body p, .docs-aside > p, .docs-aside li, .docs-callout span, .docs-limit-note span { overflow-wrap: anywhere; word-break: normal; }
+.docs-section-body h4 { margin: 15px 0 7px; color: #dce8f3; font: 600 13px var(--display); }
+.docs-feature-list, .docs-check-list, .docs-quick-steps { display: grid; gap: 10px; margin: 8px 0 13px; padding: 0; list-style: none; }
+.docs-feature-list li { display: flex; align-items: flex-start; gap: 9px; color: #a9bbcc; font-size: 10px; line-height: 1.6; }
+.docs-feature-list li > svg { flex: 0 0 16px; margin-top: 2px; color: var(--teal); }
+.docs-feature-list li strong { color: #d9e8f3; }
+.docs-limit-note, .docs-callout { display: flex; align-items: flex-start; gap: 9px; margin: 12px 0; padding: 11px; border: 1px solid rgba(243,188,105,.18); border-radius: 10px; background: rgba(243,188,105,.055); color: #d1bd96; font-size: 10px; line-height: 1.6; }
+.docs-limit-note > svg, .docs-callout > svg { flex: 0 0 16px; margin-top: 2px; color: var(--amber); }
+.docs-limit-note strong { color: #f3d69e; }
+.docs-callout { border-color: rgba(105,191,255,.17); background: rgba(105,191,255,.045); color: #a7c4d9; }
+.docs-callout > svg { color: var(--sky); }
+.docs-callout--warning { border-color: rgba(243,188,105,.18); background: rgba(243,188,105,.055); color: #d1bd96; }
+.docs-callout--warning > svg { color: var(--amber); }
+.docs-small-note { margin: 8px 0 12px; color: #8296aa; font-size: 10px; line-height: 1.6; overflow-wrap: anywhere; }
+.docs-small-note code, .docs-callout code, .docs-limit-note code { overflow-wrap: anywhere; word-break: break-word; }
+.docs-install-guide ol { display: grid; gap: 8px; margin: 8px 0 15px; padding-left: 22px; }
+.docs-install-guide li { padding-left: 2px; color: #a9bbcc; line-height: 1.6; }
+.docs-quick-steps { counter-reset: quick-steps; list-style: none; }
+.docs-quick-steps li { position: relative; padding-left: 28px; color: #a9bbcc; font-size: 10px; line-height: 1.6; counter-increment: quick-steps; }
+.docs-quick-steps li::before { content: counter(quick-steps); position: absolute; top: 0; left: 0; width: 20px; height: 20px; display: grid; place-items: center; border: 1px solid rgba(56,189,248,.2); border-radius: 7px; background: rgba(56,189,248,.08); color: var(--cgs-sky); font: 10px var(--mono); }
+.docs-check-list li { position: relative; padding-left: 24px; color: #a9bbcc; font-size: 10px; line-height: 1.6; overflow-wrap: anywhere; }
+.docs-check-list li::before { content: '✓'; position: absolute; top: 0; left: 2px; color: var(--teal); font-weight: 700; }
+.app-shell[data-theme="light"] .docs-check-list li { color: #40596f; }
+.doc-route { min-width: 0; flex-wrap: wrap; }
+.doc-route code { min-width: 0; flex: 1 1 160px; overflow-wrap: anywhere; word-break: break-word; }
+.copy-button { width: 40px; height: 40px; flex: 0 0 40px; border-radius: 9px; }
+.copy-button:hover, .copy-button:focus-visible { outline: none; background: rgba(56,189,248,.1); color: var(--cgs-sky); }
+.doc-block > p { overflow-wrap: anywhere; line-height: 1.55; }
+.doc-block pre, .code-card pre, .doc-code-card pre { width: 100%; min-width: 0; max-width: 100%; max-height: 420px; box-sizing: border-box; overflow: auto; overscroll-behavior: contain; -webkit-overflow-scrolling: touch; }
+.doc-code-card { margin: 10px 0 14px; overflow: hidden; border: 1px solid rgba(138,164,189,.13); border-radius: 10px; background: rgba(2,10,18,.35); }
+.doc-code-toolbar { min-height: 39px; display: flex; align-items: center; justify-content: space-between; gap: 10px; padding: 4px 7px 4px 11px; border-bottom: 1px solid rgba(138,164,189,.1); color: #7f95aa; font: 9px var(--mono); }
+.doc-copy-button { min-width: 72px; min-height: 34px; display: inline-flex; align-items: center; justify-content: center; gap: 6px; padding: 5px 9px; border: 1px solid rgba(138,164,189,.16); border-radius: 8px; background: rgba(255,255,255,.025); color: #92bdd0; font: 10px var(--display); cursor: pointer; }
+.doc-copy-button:hover, .doc-copy-button:focus-visible { outline: none; border-color: rgba(56,189,248,.34); background: rgba(56,189,248,.1); color: #bae6fd; }
+.doc-code-card pre { margin: 0; border: 0; border-radius: 0; }
+.app-shell[data-theme="light"] .docs-section > summary { color: #263d53; }
+.app-shell[data-theme="light"] .docs-section > summary small, .app-shell[data-theme="light"] .docs-small-note { color: #5e7387; }
+.app-shell[data-theme="light"] .docs-feature-list li, .app-shell[data-theme="light"] .docs-install-guide li, .app-shell[data-theme="light"] .docs-quick-steps li { color: #40596f; }
+.app-shell[data-theme="light"] .docs-feature-list li strong, .app-shell[data-theme="light"] .docs-section-body h4 { color: #20394f; }
+.app-shell[data-theme="light"] .docs-limit-note { border-color: rgba(161,98,7,.18); background: #fffbeb; color: #74551a; }
+.app-shell[data-theme="light"] .docs-limit-note strong { color: #854d0e; }
+.app-shell[data-theme="light"] .docs-callout { border-color: rgba(3,105,161,.16); background: #eff8ff; color: #34576e; }
+.app-shell[data-theme="light"] .docs-callout--warning { border-color: rgba(161,98,7,.18); background: #fffbeb; color: #74551a; }
+.app-shell[data-theme="light"] .doc-code-toolbar { color: #526a80; }
+.app-shell[data-theme="light"] .doc-copy-button { border-color: rgba(36,55,77,.15); background: #f7fafc; color: #075985; }
+.app-shell[data-theme="light"] .doc-code-card { border-color: rgba(36,55,77,.14); background: #f4f8fb; }
+@media (max-width: 900px) {
+  .docs-layout--reference { grid-template-columns: minmax(0, 1fr); }
+}
+@media (max-width: 600px) {
+  .app-shell .docs-layout--reference { width: 100%; min-width: 0; grid-template-columns: minmax(0, 1fr); gap: 10px; }
+  .app-shell .docs-layout--reference > *, .app-shell .docs-main, .app-shell .docs-aside { width: 100%; min-width: 0; max-width: 100%; }
+  .app-shell .docs-main, .app-shell .docs-aside { padding: 15px 12px; }
+  .app-shell .docs-section > summary { min-height: 60px; gap: 9px; }
+  .app-shell .docs-section > summary strong { font-size: 14px; line-height: 1.35; }
+  .app-shell .docs-section > summary small { font-size: 12px; }
+  .app-shell .docs-section-body { font-size: 13px; line-height: 1.65; }
+  .app-shell .docs-feature-list { gap: 12px; }
+  .app-shell .docs-feature-list li, .app-shell .docs-quick-steps li { font-size: 13px; line-height: 1.6; }
+  .app-shell .docs-limit-note, .app-shell .docs-callout { padding: 11px; font-size: 13px; }
+  .app-shell .docs-small-note { font-size: 12px; }
+  .app-shell .docs-install-guide li { font-size: 13px; }
+  .app-shell .doc-route { gap: 7px; }
+  .app-shell .method { min-width: 46px; font-size: 10px; }
+  .app-shell .doc-route code { flex-basis: calc(100% - 102px); font-size: 12px; line-height: 1.5; }
+  .app-shell .doc-block > p { font-size: 12px; line-height: 1.6; }
+  .app-shell .doc-block pre, .app-shell .doc-code-card pre, .app-shell .code-card pre { max-height: 340px; padding: 12px; font-size: 11px; line-height: 1.6; }
+  .app-shell .doc-code-toolbar { min-height: 46px; font-size: 10px; }
+  .app-shell .doc-copy-button { min-height: 38px; min-width: 78px; }
+  .app-shell .copy-button { width: 44px; height: 44px; flex-basis: 44px; }
+  .app-shell .docs-aside > h3 { font-size: 19px; overflow-wrap: anywhere; }
+  .app-shell .docs-aside > p { font-size: 13px; line-height: 1.65; }
+  .app-shell .doc-code-card pre { padding: 12px; color: #9fc8d8; font: 11px/1.6 var(--mono); white-space: pre; }
+}
+.doc-code-card pre { padding: 10px; color: #9fc8d8; font: 9px/1.65 var(--mono); white-space: pre; }
