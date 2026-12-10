@@ -14,6 +14,8 @@ import {
   type TrakteerPaymentInstructions,
 } from './trakteer';
 
+const IDEMPOTENCY_RETENTION_MS = 48 * 60 * 60 * 1000;
+
 interface CreateInput {
   amount: number;
   currency: 'IDR';
@@ -183,10 +185,11 @@ export async function createPayment(request: Request, env: Env, requestId?: stri
     cashtag_fingerprint: cashtagFingerprint,
   })));
 
+  const idempotencyCheckedAt = new Date().toISOString();
   const prior = await env['bin-pay'].prepare(
     `SELECT request_hash, order_id, payment_id FROM idempotency_records
-     WHERE app_id = ? AND idempotency_key = ? LIMIT 1`,
-  ).bind(auth.appId, idemKey).first<{ request_hash: string; order_id: string; payment_id: string }>();
+     WHERE app_id = ? AND idempotency_key = ? AND expires_at > ? LIMIT 1`,
+  ).bind(auth.appId, idemKey, idempotencyCheckedAt).first<{ request_hash: string; order_id: string; payment_id: string }>();
   if (prior) {
     if (prior.request_hash !== requestHash) {
       throw new HttpError(409, 'idempotency_conflict', 'Idempotency-Key ini sudah digunakan untuk payload yang berbeda.');
@@ -240,14 +243,20 @@ export async function createPayment(request: Request, env: Env, requestId?: stri
   const now = new Date();
   const nowIso = now.toISOString();
   const expiresAt = new Date(now.getTime() + 30 * 60 * 1000).toISOString();
-  const idempotencyExpiresAt = new Date(now.getTime() + 48 * 60 * 60 * 1000).toISOString();
+  const idempotencyExpiresAt = new Date(now.getTime() + IDEMPOTENCY_RETENTION_MS).toISOString();
   const metadataJson = input.metadata ? JSON.stringify(input.metadata) : null;
 
   await env['bin-pay'].batch([
     env['bin-pay'].prepare(
       `INSERT INTO idempotency_records (app_id, idempotency_key, request_hash, order_id, payment_id, created_at, expires_at)
        VALUES (?, ?, ?, ?, ?, ?, ?)
-       ON CONFLICT(app_id, idempotency_key) DO NOTHING`,
+       ON CONFLICT(app_id, idempotency_key) DO UPDATE SET
+         request_hash = excluded.request_hash,
+         order_id = excluded.order_id,
+         payment_id = excluded.payment_id,
+         created_at = excluded.created_at,
+         expires_at = excluded.expires_at
+       WHERE idempotency_records.expires_at <= excluded.created_at`,
     ).bind(auth.appId, idemKey, requestHash, orderId, paymentId, nowIso, idempotencyExpiresAt),
     env['bin-pay'].prepare(
       `INSERT INTO orders

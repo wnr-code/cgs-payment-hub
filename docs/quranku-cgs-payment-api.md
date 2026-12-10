@@ -2,9 +2,9 @@
 
 Panduan API generik untuk menghubungkan backend aplikasi ke CGS Payment Hub. Contoh receiver menggunakan **Node.js + Express**.
 
-> **Untuk source QuranKu saat ini:** implementasinya menggunakan Cloudflare Worker + D1, bukan Express. Gunakan [panduan khusus Cloudflare Worker](quranku-cgs-payment-cloudflare-worker.md) untuk route web/Capacitor, penyimpanan D1, idempotensi, dan verifikasi callback di Worker.
+> **Batas repository:** file ini berada di repo `wnr-code/cgs-payment-hub`; source QuranKu berada di repo terpisah, `wnr-code/quran-cgs`. Merge/deploy CGS Pay tidak mengubah atau merilis Worker/UI QuranKu. Contoh Express di halaman ini generik; untuk QuranKu, terapkan instruksi di [panduan Cloudflare Worker](quranku-cgs-payment-cloudflare-worker.md) pada repo QuranKu lalu deploy lewat proses QuranKu sendiri.
 >
-> **Penting:** Jangan menaruh `CGS_APP_API_KEY` atau `CGS_WH_SECRET` di browser, aplikasi Android, source publik, atau chat. Keduanya hanya untuk server QuranKu.
+> **Penting:** Jangan menaruh `CGS_APP_API_KEY` atau `CGS_WH_SECRET` di browser, aplikasi Android, source publik, atau chat. Keduanya hanya untuk server/Worker QuranKu.
 
 ## 1. Alur pembayaran
 
@@ -17,14 +17,13 @@ Panduan API generik untuk menghubungkan backend aplikasi ke CGS Payment Hub. Con
 
 ## 2. Siapkan kredensial dan URL webhook
 
-Di admin CGS, buka aplikasi QuranKu yang sudah terdaftar (jangan membuat app duplikat) dan siapkan:
+Di admin CGS, buka aplikasi QuranKu yang sudah terdaftar (jangan membuat app duplikat). Siapkan kredensial untuk **Worker QuranKu**:
 
-- `CGS_APP_API_KEY` — API key aplikasi QuranKu.
-- `CGS_WH_SECRET` — `whSecret` aplikasi untuk memverifikasi callback keluar CGS.
-- `CGS_WEBHOOK_URL` — endpoint HTTPS publik QuranKu, misalnya `https://quranku.example.id/api/webhooks/cgs`.
-- `CGS_RETURN_URL` — halaman QuranKu setelah checkout, misalnya `https://quranku.example.id/payment/return`.
+- `CGS_APP_API_KEY` — API key aplikasi QuranKu; simpan sebagai Worker secret.
+- `CGS_WH_SECRET` — salin nilai `whSecret` aplikasi persis seperti yang ditampilkan CGS (termasuk prefix `cgs_whsec_`) dan simpan sebagai Worker secret. Gunakan string itu langsung sebagai kunci HMAC UTF-8; jangan di-hex-kan atau di-Base64-decode.
+- `CGS_RETURN_URL` — halaman QuranKu setelah checkout, misalnya `https://quranku.example.id/payment/return`; atur sesuai implementasi Worker.
 
-Atur URL webhook pada konfigurasi aplikasi QuranKu di admin CGS. Setelah handler mendukung challenge `webhook.test`, jalankan **Tes webhook** di CGS Pay; hanya response 2xx yang menggemakan `event` dan `challenge` akan ditandai terverifikasi. Event challenge tidak boleh membuat payment/order lunas atau donasi. Simpan kredensial di secret manager/environment server. `X-Webhook-Token` adalah **token ingress Trakteer → CGS**, bukan `CGS_WH_SECRET`; jangan tertukar.
+Webhook URL bukan secret/environment variable QuranKu: atur URL HTTPS endpoint callback pada **konfigurasi aplikasi di admin CGS Pay**, misalnya `https://quran.cgs.my.id/api/cgs/webhook`. Deploy route penerima di repo QuranKu terlebih dahulu, lalu simpan URL dan jalankan **Tes webhook** dari CGS Pay. Hanya challenge `webhook.test` yang dibalas HTTP 2xx dengan `event` serta `challenge` yang sama persis akan ditandai terverifikasi; challenge tidak boleh membuat payment/order lunas atau donasi. Simpan kredensial di secret manager/Worker QuranKu. `X-Webhook-Token` adalah **token ingress Trakteer → CGS**, bukan `CGS_WH_SECRET`; jangan tertukar.
 
 Contoh environment (ganti domain dan isi secret di server, jangan commit file `.env`):
 
@@ -90,7 +89,7 @@ curl --fail-with-body -X POST https://pay.cgs.my.id/api/v1/payments/create \
 
 Ketentuan penting:
 
-- `Idempotency-Key` wajib, 8–128 karakter ASCII tanpa spasi. Retry untuk attempt yang sama harus memakai key **dan payload yang sama**. Untuk attempt pembayaran baru, buat ID attempt, key, dan `external_reference` baru.
+- `Idempotency-Key` wajib, 8–128 karakter ASCII tanpa spasi, dengan retensi 48 jam. Retry dalam jendela itu harus memakai key **dan payload yang sama**; setelah expiry, key dapat diperlakukan sebagai request baru. Untuk attempt pembayaran baru, buat ID attempt, key, dan `external_reference` baru.
 - `external_reference` maksimal 128 karakter dan unik per aplikasi.
 - `amount` berasal dari order QuranKu di database server, bukan nominal bebas dari browser. Mata uang saat ini `IDR`.
 - `payment_method` sebaiknya selalu dikirim secara eksplisit dan harus sama dengan `id` yang baru dibaca dari `GET /api/v1/payment-methods`. API masih memakai `qris` sebagai default kompatibilitas untuk pemanggil lama; QuranKu jangan mengandalkan fallback itu atau menjadikan QRIS satu-satunya pilihan.
@@ -336,7 +335,7 @@ app.use(express.json()); // middleware JSON umum dipasang setelah route webhook 
 - [ ] Status `PAID` dikonfirmasi dari webhook terverifikasi atau status API, bukan dari redirect.
 - [ ] Uji transaksi kecil yang disetujui sebelum diandalkan untuk produksi.
 
-> Catatan provider: ingress native mengikuti [Panduan Webhook resmi Trakteer](https://help.trakteer.id/help-center/articles/70/panduan-webhook), yang mencantumkan `transaction_id`, `type`, `created_at`, `supporter_message`, `price` (total harga unit), dan `net_amount` (nilai setelah potongan). Contoh resminya tidak memuat `currency` atau `status`; CGS menganggap webhook native IDR, memakai `created_at` bila `paid_at` tidak ada, dan hanya mencocokkan gross `price`/`amount` dengan nominal tagihan. `net_amount` dicatat untuk audit, bukan sebagai bukti nominal tagihan. Tombol **Send Webhook Test** mengirim event sintetis (contoh resmi memakai `transaction_id` berawalan `test-`). CGS membalas HTTP 200 dengan `accepted:false`, `disposition: EVENT_IGNORED`, dan `reason_code: trakteer_test_event` bila event tidak memiliki referensi CGS; itu hanya menguji pengiriman webhook, bukan settlement. Untuk lookup metode dan pembuatan sesi, CGS memakai [`@fomnn/trakteer@0.0.3`](https://jsr.io/@fomnn/trakteer/0.0.3), client komunitas yang menyebut endpoint payment-nya unofficial dan dapat berubah. Uji transaksi kecil yang disetujui sebelum mengandalkan settlement live.
+> Catatan provider: ingress native mengikuti [Panduan Webhook resmi Trakteer](https://help.trakteer.id/help-center/articles/70/panduan-webhook), yang mencantumkan `transaction_id`, `type`, `created_at`, `supporter_message`, `price` (total harga unit), dan `net_amount` (nilai setelah potongan). Contoh resminya tidak memuat `currency` atau `status`; CGS menganggap webhook native IDR, memakai `created_at` bila `paid_at` tidak ada, dan memprioritaskan gross `price`; jika tidak ada, parser menerima alias `amount`, `paid_amount`, atau `support_amount` dari root atau `data`, tetap harus sama persis dengan nominal tagihan. `net_amount` dicatat untuk audit, bukan sebagai bukti nominal tagihan. Tombol **Send Webhook Test** mengirim event sintetis (contoh resmi memakai `transaction_id` berawalan `test-`). CGS membalas HTTP 200 dengan `accepted:false`, `disposition: EVENT_IGNORED`, dan `reason_code: trakteer_test_event` bila event tidak memiliki referensi CGS; itu hanya menguji pengiriman webhook, bukan settlement. Untuk lookup metode dan pembuatan sesi, CGS memakai [`@fomnn/trakteer@0.0.3`](https://jsr.io/@fomnn/trakteer/0.0.3), client komunitas yang menyebut endpoint payment-nya unofficial dan dapat berubah. Uji transaksi kecil yang disetujui sebelum mengandalkan settlement live.
 
 ## 8. Jika QuranKu tidak memakai Node.js
 

@@ -1,6 +1,8 @@
 # Daftar Fitur & Alur Logika — CGS Payment Hub
 
 > Acuan tambahan untuk rancangan white-label/kuota tenant, Login/Register, dan dasbor Owner/Tenant: [feature-flow-reference-white-label.md](feature-flow-reference-white-label.md). Catatan keamanan dan rekonsiliasi status disertakan di dokumen tersebut.
+>
+> **Batas saat ini:** implementasi mendukung banyak aplikasi dengan konfigurasi API/callback per aplikasi, tetapi checkout memakai brand/domain CGS bersama dan satu konfigurasi Trakteer utama. Ini belum white-label penuh; lihat [ringkasan platform](cgs-pay-platform-overview.md).
 
 Acuan proyek: Cloudflare Workers + D1 (`bin-pay` → `paycgs-hub`), satu akun Trakteer untuk multi-aplikasi (Quran Digital, Cybersecurity, Buku Tamu, Shortlink/Bio), PWA dan TWA Android.
 
@@ -11,7 +13,7 @@ Acuan proyek: Cloudflare Workers + D1 (`bin-pay` → `paycgs-hub`), satu akun Tr
 1. Trakteer mengirim `POST /api/v1/webhooks/trakteer` dengan `X-Webhook-Token` dan data transaksi native.
 2. Worker memeriksa token dari Worker secret `TRAKTEER_WEBHOOK_TOKEN` terlebih dahulu; bila tidak tersedia, gunakan token connector yang dienkripsi di D1. Token tidak valid harus gagal tertutup.
 3. `transaction_id` menjadi kunci idempotensi. Pengulangan identik dijawab `200` tanpa transisi kedua; penggunaan ID yang sama dengan body berbeda dicatat sebagai konflik.
-4. Korelasi referensi (misalnya `[QRN-…]`, `[SEC-…]`, `[BTM-…]`) dan gross nominal IDR harus cocok. Kontrak webhook resmi Trakteer mendefinisikan `price` sebagai total harga unit dan `net_amount` sebagai nilai setelah potongan; settlement hanya menerima gross `price` (atau alias `amount`) yang sama persis dengan tagihan CGS. Native event boleh tidak mengirim `currency` (diasumsikan `IDR`) atau `status` (bila ada harus sukses). `net_amount` hanya disimpan untuk audit; tidak ada toleransi overpayment atau selisih. Payment harus masih `PENDING` dan belum kedaluwarsa.
+4. Korelasi referensi (misalnya `[QRN-…]`, `[SEC-…]`, `[BTM-…]`) dan gross nominal IDR harus cocok. Kontrak webhook resmi Trakteer mendefinisikan `price` sebagai total harga unit dan `net_amount` sebagai nilai setelah potongan; settlement memprioritaskan gross `price`; jika tidak ada, parser menerima alias `amount`, `paid_amount`, atau `support_amount` dari root atau `data`, dan nilai terpilih harus sama persis dengan tagihan CGS. Native event boleh tidak mengirim `currency` (diasumsikan `IDR`) atau `status` (bila ada harus sukses). `net_amount` hanya disimpan untuk audit; tidak ada toleransi overpayment atau selisih. Payment harus masih `PENDING` dan belum kedaluwarsa.
 5. Event native yang terautentikasi dapat mengubah payment dan order menjadi `PAID` tanpa menunggu settlement HMAC eksternal. Event, hasil, audit, dan relay disimpan di D1. Event berbeda yang berlomba pada payment yang sama tidak boleh tercatat `ACCEPTED` bila payment telah berubah.
 6. Webhook autentik yang sudah diproses atau ditolak secara deterministik dijawab `200` untuk mencegah retry provider yang tidak berguna; autentikasi salah tetap `401`.
 
@@ -24,7 +26,7 @@ Acuan proyek: Cloudflare Workers + D1 (`bin-pay` → `paycgs-hub`), satu akun Tr
 
 ## 3. Checkout CGS dan nominal bebas/ganjil
 
-1. Backend aplikasi memakai API key server-side dan `Idempotency-Key` untuk membuat intent IDR.
+1. Backend aplikasi memakai API key server-side dan `Idempotency-Key` untuk membuat intent IDR. Record key disimpan 48 jam; retry dalam jendela itu harus memakai key/payload sama, sedangkan `external_reference` non-null tetap unik per app.
 2. Checkout publik berada di `https://pay.cgs.my.id/checkout/{token}`, tanpa login dan tanpa redirect ke Trakteer. Browser tidak dapat mengubah status pembayaran.
 3. QR/instruksi provider ditampilkan di halaman CGS. URL checkout provider tidak dikirim ke browser; jika QR inline tidak tersedia, sesi lokal gagal dengan aman.
 4. Nominal harus positif; nominal gratis Rp0 ditolak tanpa membuat order. Trakteer mensyaratkan whole unit, sehingga minimum dan langkah pembulatan mengikuti harga unit kreator yang aktif—bukan angka Rp5.000 yang di-hardcode dan bukan quantity pecahan. Jika kreator menetapkan Rp1.000/unit, `rounding: "up"` mengubah Rp500 menjadi Rp1.000 dan Rp1.500 menjadi Rp2.000. Jika unit kreator Rp2.500, minimum Rp2.500 dan Rp1.500 dibulatkan ke Rp2.500; jika unit Rp10.000 atau lebih, minimum mengikuti harga tersebut. `requested_amount` dan nominal yang dibebankan (`amount`) dicatat terpisah di D1 dan ditampilkan transparan. Minimum metode pembayaran yang lebih tinggi tetap berlaku.
@@ -48,4 +50,4 @@ Acuan proyek: Cloudflare Workers + D1 (`bin-pay` → `paycgs-hub`), satu akun Tr
 ## 6. Status operasional
 
 - Branch kerja mengikuti branch Arena aktif. Jangan merge, deploy produksi, atau menjalankan migrasi D1 remote tanpa persetujuan eksplisit.
-- Migration D1 remote `0003` telah diterapkan dan diverifikasi sebelum pekerjaan lanjutan ini; perubahan baru tidak boleh mengasumsikan izin untuk migrasi remote berikutnya.
+- Migration D1 remote `0004_webhook_endpoint_verification.sql` telah diterapkan dan diverifikasi pada production. Perubahan dokumentasi/UI di branch kerja ini tidak menjalankan migrasi remote baru atau memberi izin untuk migrasi berikutnya.

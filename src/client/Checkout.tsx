@@ -157,7 +157,7 @@ export default function Checkout() {
             </div>
             {error && <p className="checkout-inline-error"><AlertTriangle size={14} /> {error}</p>}
             <div className="checkout-footer">
-              <span><ShieldCheck size={14} /> Status hanya berubah melalui webhook provider terautentikasi.</span>
+              <span><ShieldCheck size={14} /> Status PAID hanya ditetapkan setelah webhook provider terautentikasi dan seluruh pencocokan berhasil.</span>
               <button className="button button--secondary" onClick={() => { setLoading(true); void refresh(); }} disabled={loading}>
                 <RefreshCw size={14} className={loading ? 'spin' : ''} /> Perbarui status
               </button>

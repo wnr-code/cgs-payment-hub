@@ -1,6 +1,6 @@
 # Acuan Tambahan — Fitur & Alur Logika CGS Payment Hub
 
-> Acuan tambahan berdasarkan dokumen yang diberikan. Bagian kuota tenant/white-label adalah rancangan untuk dievaluasi, bukan klaim bahwa fitur tersebut sudah diimplementasikan. Status pada dokumen sumber bisa sudah kedaluwarsa; gunakan catatan rekonsiliasi di bawah untuk kondisi yang sudah diketahui.
+> Acuan tambahan berdasarkan dokumen yang diberikan. Bagian kuota tenant/white-label adalah rancangan untuk dievaluasi, bukan klaim bahwa fitur tersebut sudah diimplementasikan. Saat ini checkout masih memakai brand/domain CGS bersama dan satu konfigurasi Trakteer utama; detail batas implementasi ada di [ringkasan platform](cgs-pay-platform-overview.md). Status pada dokumen sumber bisa sudah kedaluwarsa; gunakan catatan rekonsiliasi di bawah untuk kondisi yang sudah diketahui.
 >
 > **Keamanan:** dokumen sumber memuat nilai token webhook dalam teks biasa. Nilai itu sengaja tidak disalin ke acuan ini. Jangan menaruh token, API key, atau `whSecret` di dokumentasi atau Git.
 
@@ -10,8 +10,20 @@
 - Cron Trigger `* * * * *` sudah dikonfigurasi dan terdaftar pada Worker production. Pernyataan sumber bahwa Cron belum dikonfigurasi adalah status lama.
 - Harga unit Trakteer mengikuti harga unit kreator aktif—bukan asumsi universal Rp1.000 atau kelipatan tetap. Nominal permintaan dan nominal tagihan disimpan terpisah; pembulatan naik harus eksplisit.
 - Aturan sesi admin yang berlaku: sesi admin menggunakan cookie `HttpOnly`, `Secure`, `SameSite=Strict`; jangan menyimpan admin key atau sesi autentikasi di `localStorage`. `localStorage` hanya untuk preferensi UI non-sensitif.
-- Settlement native kini mengikuti [kontrak webhook Trakteer yang dipublikasikan](https://help.trakteer.id/help-center/articles/70/panduan-webhook): `price` adalah total harga unit, sedangkan `net_amount` adalah hasil setelah potongan. Hanya gross `price`/`amount` yang dicocokkan ke nominal CGS; `net_amount` dicatat untuk audit dan tidak dapat membuat payment `PAID`. Contoh resmi tidak mencantumkan currency atau status, sehingga webhook native mengasumsikan IDR dan status boleh tidak ada (bila ada harus sukses).
+- Settlement native kini mengikuti [kontrak webhook Trakteer yang dipublikasikan](https://help.trakteer.id/help-center/articles/70/panduan-webhook): `price` adalah total harga unit, sedangkan `net_amount` adalah hasil setelah potongan. Parser memprioritaskan gross `price`; jika tidak ada, ia menerima alias `amount`, `paid_amount`, atau `support_amount` dari root atau `data`. Nilai terpilih harus cocok persis dengan nominal CGS; `net_amount` dicatat untuk audit dan tidak dapat membuat payment `PAID`. Contoh resmi tidak mencantumkan currency atau status, sehingga webhook native mengasumsikan IDR dan status boleh tidak ada (bila ada harus sukses).
 - Endpoint Digital Asset Links sudah tersedia dan mengembalikan daftar kosong yang valid sampai package name Android serta fingerprint sertifikat resmi diberikan.
+
+## Fitur masa depan yang belum termasuk alur saat ini
+
+Hal-hal berikut tidak boleh dijelaskan seolah-olah sudah tersedia di CGS Pay:
+
+- **White-label penuh per aplikasi:** logo, warna/tema, teks/identitas checkout yang dapat diatur, serta domain checkout milik aplikasi. Saat ini checkout memakai brand/domain CGS bersama dan hanya menampilkan nama aplikasi sebagai penerima.
+- **Akun/provider terpisah per aplikasi atau tenant:** saat ini semua aplikasi menggunakan satu konfigurasi Trakteer utama (`account_key = primary`). Pemisahan akun kreator, gateway, routing settlement, atau payout belum tersedia.
+- **Portal tenant mandiri:** pendaftaran/login tenant, pengelolaan aplikasi sendiri, anggota/operator, dan isolasi kepemilikan tenant. Rancangannya dijelaskan pada bagian berikut.
+- **Credit, deposit/top-up, dan ledger biaya tenant:** belum ada saldo atau debit credit di D1; bagian rancangan di bawah bukan mekanisme aktif.
+- **Pengelolaan settlement/payout oleh CGS (belum diputuskan sebagai roadmap):** kode saat ini hanya mengelola data/status pembayaran dan callback, bukan saldo uang atau transfer dana. Jika kelak dibutuhkan, ini harus menjadi keputusan produk terpisah dengan desain provider dan peninjauan legal; jangan menganggapnya sudah direncanakan atau bagian dari alur sekarang.
+
+Klaim tentang batas layanan Trakteer (misalnya jumlah slot webhook atau ketersediaan API) juga harus diverifikasi terhadap informasi provider terbaru; klaim itu bukan fitur CGS dan tidak dapat dibuktikan dari source code ini.
 
 ## 1. Ingress Webhook Trakteer & transisi status `PAID`
 
@@ -20,7 +32,7 @@
 1. Trakteer mengirim `POST /api/v1/webhooks/trakteer` dengan header `X-Webhook-Token` dan payload transaksi, termasuk `transaction_id`, nominal, serta `supporter_message`.
 2. Worker memverifikasi token dari secret Worker atau fallback terenkripsi di D1. Token tidak valid harus ditolak; jangan mencatat nilainya.
 3. `transaction_id` menjadi kunci idempotensi. Event identik yang diterima ulang tidak boleh memproses transaksi kedua kali.
-4. Worker mencocokkan referensi pesanan seperti `[QRN-…]`, `[SEC-…]`, `[BTM-…]`, gross nominal IDR, status lokal `PENDING`, dan masa berlaku. Untuk webhook native, currency yang tidak dikirim dianggap `IDR`; bila provider mengirim status, nilainya harus sukses. Gross `price` (atau alias `amount`) harus sama persis dengan nominal tagihan. `net_amount` hanya untuk audit dan tidak diterima sebagai nominal settlement; tidak ada toleransi overpayment.
+4. Worker mencocokkan referensi pesanan seperti `[QRN-…]`, `[SEC-…]`, `[BTM-…]`, gross nominal IDR, status lokal `PENDING`, dan masa berlaku. Untuk webhook native, currency yang tidak dikirim dianggap `IDR`; bila provider mengirim status, nilainya harus sukses. Parser memprioritaskan gross `price`; bila tidak ada, alias `amount`, `paid_amount`, atau `support_amount` dapat dipakai, dan nilainya harus sama persis dengan nominal tagihan. `net_amount` hanya untuk audit dan tidak diterima sebagai nominal settlement; tidak ada toleransi overpayment.
 5. Setelah validasi, payment/order menjadi `PAID`, audit dicatat, dan relay aplikasi dimasukkan ke outbox.
 6. Request yang sudah diautentikasi dan diproses atau ditolak secara deterministik dijawab `200` agar provider tidak mengulang callback yang tidak akan berhasil; kegagalan autentikasi tetap ditolak.
 
@@ -77,7 +89,7 @@ Fitur white-label/tenant harus menyediakan **registrasi dan login** serta area d
 
 ## 5. Checkout tanpa login dan tanpa redirect Trakteer
 
-1. Backend aplikasi membuat payment intent melalui `POST /api/v1/payments/create` dengan referensi eksternal, nominal, mata uang, dan idempotency key.
+1. Backend aplikasi membuat payment intent melalui `POST /api/v1/payments/create` dengan referensi eksternal, nominal, mata uang, dan `Idempotency-Key` (retensi 48 jam; retry dalam jendela itu memakai key/payload sama; `external_reference` tetap unik per app).
 2. Checkout dibuka pada `https://pay.cgs.my.id/checkout/{token}` tanpa login dan tanpa redirect ke halaman checkout Trakteer.
 3. Status akhir ditentukan backend dari event provider yang terautentikasi, bukan dari aksi browser.
 4. Sumber mengusulkan pilihan `EXACT_FORWARD` atau `ROUND_UP_UNIT` untuk nominal ganjil. Ini perlu diselaraskan dengan aturan harga unit kreator aktif: Trakteer mensyaratkan jumlah unit penuh; tidak boleh mengasumsikan langkah universal. Jika nominal dibulatkan naik, gunakan `rounding: "up"` secara eksplisit, simpan `requested_amount` terpisah dari nominal tagihan, dan tampilkan selisih kepada pengguna. Minimum metode pembayaran yang lebih tinggi tetap berlaku.

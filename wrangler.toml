@@ -14,7 +14,7 @@ ENVIRONMENT = "production"
 PUBLIC_BASE_URL = "https://preview.invalid"
 ENVIRONMENT = "preview"
 
-# Drain due webhook deliveries and expire pending payments once per minute.
+# Drain webhook deliveries, expire pending payments, and prune expired idempotency keys once per minute.
 [triggers]
 crons = ["* * * * *"]
 
