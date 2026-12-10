@@ -1,0 +1,6 @@
+# Copy to .dev.vars, replace every placeholder with a unique local-only random value.
+ENVIRONMENT=development
+PUBLIC_BASE_URL=http://localhost:8787
+ADMIN_API_KEY=replace-with-64-hex-characters
+CHECKOUT_TOKEN_SECRET=replace-with-64-hex-characters
+CREDENTIALS_ENCRYPTION_KEY=replace-with-base64-encoded-32-byte-key

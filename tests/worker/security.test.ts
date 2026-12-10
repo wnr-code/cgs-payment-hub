@@ -1,0 +1,35 @@
+import { describe, expect, it } from 'vitest';
+import { constantTimeEqual, constantTimeHexEqual, deriveCheckoutToken, encryptSecret, decryptSecret, hmacHex, sha256Hex } from '../../src/worker/crypto';
+import { validateWebhookUrl } from '../../src/worker/validation';
+
+const encryptionKey = btoa(String.fromCharCode(...new Uint8Array(32).fill(7)));
+
+describe('cryptographic helpers', () => {
+  it('hashes and signs values deterministically', async () => {
+    expect(await sha256Hex('cgs')).toBe('80334a99fef69b7d295484060c46894ec431be2e1959e3c753d1e589105f01a3');
+    const signature = await hmacHex('x'.repeat(32), 'body');
+    expect(signature).toMatch(/^[a-f0-9]{64}$/);
+    expect(constantTimeHexEqual(signature, signature.toUpperCase())).toBe(true);
+    expect(constantTimeHexEqual(signature, 'z'.repeat(64))).toBe(false);
+    expect(constantTimeEqual('secret', 'secret')).toBe(true);
+    expect(constantTimeEqual('secret', 'secrets')).toBe(false);
+  });
+
+  it('derives stable checkout tokens and encrypts secrets at rest', async () => {
+    const first = await deriveCheckoutToken('pay_test', 's'.repeat(32));
+    expect(first).toBe(await deriveCheckoutToken('pay_test', 's'.repeat(32)));
+    expect(first).not.toBe(await deriveCheckoutToken('pay_test', 't'.repeat(32)));
+    const ciphertext = await encryptSecret('trakteer-webhook-secret', encryptionKey);
+    expect(ciphertext).not.toContain('trakteer-webhook-secret');
+    expect(await decryptSecret(ciphertext, encryptionKey)).toBe('trakteer-webhook-secret');
+  });
+});
+
+describe('webhook URL validation', () => {
+  it('accepts HTTPS public endpoints only', () => {
+    expect(validateWebhookUrl('https://quran.cgs.my.id/api/payment')).toBe('https://quran.cgs.my.id/api/payment');
+    expect(() => validateWebhookUrl('http://quran.cgs.my.id/hook')).toThrow();
+    expect(() => validateWebhookUrl('https://127.0.0.1/hook')).toThrow();
+    expect(() => validateWebhookUrl('https://example.com@evil.test/hook')).toThrow();
+  });
+});
