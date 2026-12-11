@@ -2,15 +2,17 @@ import { describe, expect, it } from 'vitest';
 import { resolveCheckoutAmount } from '../../src/client/checkout-amount';
 
 describe('checkout amount display', () => {
-  it('shows the amount encoded in QR above the Trakteer fee preview', () => {
+  it('uses the QR amount and suppresses Trakteer preview when their totals disagree', () => {
     expect(resolveCheckoutAmount({
-      total_price: 5040,
-      qr_amount: 5292,
+      total_price: 2016,
+      qr_amount: 2117,
       qr_string: 'encoded-qr',
-    }, 5040)).toEqual({
-      amount: 5292,
+    }, 2000)).toEqual({
+      amount: 2117,
       label: 'Nominal tertanam di QRIS',
       source: 'qr',
+      showTrakteerPreview: false,
+      qrDifference: 117,
     });
   });
 
@@ -23,6 +25,8 @@ describe('checkout amount display', () => {
       amount: 5250,
       label: 'Perkiraan total transfer',
       source: 'estimate',
+      showTrakteerPreview: true,
+      qrDifference: null,
     });
   });
 
@@ -35,6 +39,8 @@ describe('checkout amount display', () => {
       amount: 5000,
       label: 'Nominal transaksi · periksa saat scan',
       source: 'transaction',
+      showTrakteerPreview: false,
+      qrDifference: null,
     });
   });
 });
