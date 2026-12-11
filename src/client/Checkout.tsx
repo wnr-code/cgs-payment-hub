@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { QRCodeCanvas } from 'qrcode.react';
-import { AlertTriangle, ArrowUpRight, CheckCircle2, Clock3, Download, LockKeyhole, RefreshCw, ShieldCheck } from 'lucide-react';
+import { AlertTriangle, ArrowUpRight, CalendarDays, CheckCircle2, CircleHelp, Clock3, CreditCard, Download, FileText, LockKeyhole, RefreshCw, ShieldCheck, ShoppingCart } from 'lucide-react';
 import { resolveCheckoutAmount } from './checkout-amount';
 
 interface PaymentInstructions {
@@ -106,8 +106,6 @@ export default function Checkout() {
   const showApplicationIcon = Boolean(applicationIconUrl && applicationIconUrl !== failedApplicationIconUrl);
   const amountDisplay = resolveCheckoutAmount(instructions, info?.amount ?? 0);
   const displayedAmount = amountDisplay.amount;
-  const qrAmountDifference = amountDisplay.qrDifference ?? 0;
-  const qrAmountDiffers = amountDisplay.qrDifference !== null && amountDisplay.qrDifference !== 0;
 
   function downloadQris() {
     const canvas = qrCanvasRef.current;
@@ -128,10 +126,15 @@ export default function Checkout() {
 
   return <main className="checkout-page">
     <header className="checkout-header">
-      <a className="checkout-brand" href="/cgs_payment_hub.html" aria-label="Bridge CGS Pay Payment Hub">
-        <img className="checkout-brand-logo" src="/bridge-cgspay-logo.png" alt="" />
-        <span className="checkout-brand-copy"><strong>BRIDGE <span>CGS PAY</span></strong><small>PAYMENT HUB</small></span>
-      </a>
+      <div className="checkout-header-brand">
+        <a className="checkout-brand" href="/cgs_payment_hub.html" aria-label="Bridge CGS Pay Payment Hub">
+          <img className="checkout-brand-logo" src="/bridge-cgspay-logo.png" alt="" />
+          <span className="checkout-brand-copy"><strong>BRIDGE <span>CGS PAY</span></strong><small>PAYMENT HUB</small></span>
+        </a>
+        <div className="checkout-header-tagline" aria-label="One bridge. Many payments.">
+          <span>ONE BRIDGE.</span><strong>MANY PAYMENTS.</strong>
+        </div>
+      </div>
       <span className="checkout-secure"><LockKeyhole size={14} /> SECURE CHECKOUT</span>
     </header>
     <section className="checkout-card">
@@ -154,14 +157,10 @@ export default function Checkout() {
               <span>{amountDisplay.label}</span>
               <strong>{formatCurrency(displayedAmount, info.currency)}</strong>
               <small>{instructions
-                ? `${instructions.payment_method_label} · nominal transaksi ${formatCurrency(instructions.amount, info.currency)}${info.requested_amount !== info.amount ? ` · nominal diminta ${formatCurrency(info.requested_amount, info.currency)}` : ''}`
-                : info.description || 'Pembayaran melalui CGS Payment Hub'}</small>
-              {qrAmountDiffers && <div className="checkout-amount-warning" role="status">
-                <AlertTriangle size={15} />
-                <span>Nominal QR {qrAmountDifference > 0 ? 'lebih tinggi' : 'lebih rendah'} {formatCurrency(Math.abs(qrAmountDifference), info.currency)} daripada nominal transaksi {formatCurrency(instructions?.amount ?? info.amount, info.currency)}. Gunakan nominal QR di atas sebagai acuan dan cocokkan biaya akhir sebelum konfirmasi.</span>
-              </div>}
+                ? `${instructions.payment_method_label} · ${instructions.qr_string ? 'nominal akhir terlihat setelah scan' : 'ikuti instruksi pembayaran'}`
+                : info.description || 'Pembayaran melalui BRIDGE CGS PAY'}</small>
             </div>
-            <div className={`checkout-status ${isPaid ? 'checkout-status--paid' : isPending ? 'checkout-status--pending' : 'checkout-status--closed'}`}>
+            {(!isPending || providerCheckoutMode !== 'qr') && <div className={`checkout-status ${isPaid ? 'checkout-status--paid' : isPending ? 'checkout-status--pending' : 'checkout-status--closed'}`}>
               {isPaid ? <CheckCircle2 size={20} /> : isPending ? <Clock3 size={20} /> : <AlertTriangle size={20} />}
               <div>
                 <strong>{isPaid ? 'Pembayaran terverifikasi' : isPending ? 'Menunggu konfirmasi pembayaran' : `Checkout ${info.status.toLowerCase()}`}</strong>
@@ -171,27 +170,42 @@ export default function Checkout() {
                     ? 'Status diperbarui otomatis setelah pembayaran terkonfirmasi dan detail transaksi cocok.'
                     : 'Order ini tidak lagi menerima pembayaran.'}</span>
               </div>
-            </div>
+            </div>}
             {isPending && <div className="provider-notice">
               <div className="notice-icon"><LockKeyhole size={17} /></div>
               <div>
-                <strong>{providerCheckoutMode === 'qr' ? 'Instruksi QR tersedia' : providerCheckoutMode === 'gateway' ? 'Checkout gateway tersedia' : 'Instruksi pembayaran belum tersedia'}</strong>
+                <strong>{providerCheckoutMode === 'qr' ? 'Instruksi pembayaran tersedia' : providerCheckoutMode === 'gateway' ? 'Checkout gateway tersedia' : 'Instruksi pembayaran belum tersedia'}</strong>
                 <p>{providerCheckoutMode === 'qr'
-                  ? 'Scan QR dari aplikasi pembayaran yang didukung. Cocokkan nominal sebelum konfirmasi; status diperbarui setelah pembayaran terverifikasi.'
+                  ? 'Scan QR dari aplikasi pembayaran yang didukung. Anda tetap di halaman BRIDGE CGS PAY; status diperbarui otomatis setelah pembayaran terverifikasi.'
                   : providerCheckoutMode === 'gateway'
                     ? 'Lanjutkan melalui halaman gateway terverifikasi yang dibuka di tab baru. Checkout CGS tetap terbuka untuk memeriksa status; status PAID hanya berasal dari webhook terautentikasi.'
                     : 'Sesi pembayaran belum siap ditampilkan di checkout CGS. Segarkan halaman atau hubungi aplikasi penerima.'}</p>
               </div>
             </div>}
             {isPending && instructions && <div className="provider-instructions">
-              <span>Metode pembayaran · {instructions.payment_method_label}</span>
-              {gatewayLabel(instructions.gateway) && <span>Gateway pembayaran · {gatewayLabel(instructions.gateway)}</span>}
+              <div className="checkout-methods">
+                <div className="checkout-method-row">
+                  <span className="checkout-method-icon"><CreditCard size={18} /></span>
+                  <span className="checkout-method-copy"><small>METODE PEMBAYARAN</small><strong>{instructions.payment_method_label}</strong></span>
+                </div>
+                {gatewayLabel(instructions.gateway) && <div className="checkout-method-row">
+                  <span className="checkout-method-icon checkout-method-icon--gateway"><ArrowUpRight size={18} /></span>
+                  <span className="checkout-method-copy"><small>GATEWAY PEMBAYARAN</small><strong>{gatewayLabel(instructions.gateway)}</strong></span>
+                </div>}
+              </div>
               {amountDisplay.showTrakteerPreview && instructions.estimated_fee !== null && instructions.estimated_fee > 0 &&
-                <span>Perkiraan biaya pembayaran · {formatCurrency(instructions.estimated_fee, info.currency)}</span>}
+                <div className="checkout-fee-note"><CircleHelp size={18} /><span>Perkiraan biaya pembayaran · {formatCurrency(instructions.estimated_fee, info.currency)}</span></div>}
               {instructions.qr_string
                 ? <div className="checkout-qr">
-                  <QRCodeCanvas ref={qrCanvasRef} value={instructions.qr_string} size={240} level="M" includeMargin />
-                  <small>Scan QR menggunakan aplikasi pembayaran. Cocokkan nominal sebelum menyetujui.</small>
+                  <div className="checkout-qr-brand">
+                    <img src="/bridge-cgspay-logo.png" alt="" />
+                    <span><strong>BRIDGE <em>CGS PAY</em></strong><small>PAYMENT HUB</small></span>
+                  </div>
+                  <div className="checkout-qr-code">
+                    {/* Keep the provider payload unmodified; branding stays outside the QR matrix. */}
+                    <QRCodeCanvas ref={qrCanvasRef} value={instructions.qr_string} size={300} level="M" includeMargin title="Kode QRIS untuk pembayaran" />
+                  </div>
+                  <small className="checkout-qr-caption">Scan QR menggunakan aplikasi pembayaran yang didukung.</small>
                   <button className="button button--secondary checkout-qr-download" type="button" onClick={downloadQris}>
                     <Download size={15} /> Unduh QRIS
                   </button>
@@ -202,9 +216,12 @@ export default function Checkout() {
                     <ArrowUpRight size={16} /> Lanjutkan via {gatewayLabel(instructions.gateway) || 'gateway pembayaran'}
                   </a>
                   : <p className="provider-total-note">Instruksi QR atau tautan gateway terverifikasi belum tersedia. Jangan membayar melalui tautan yang tidak tercantum di halaman ini.</p>}
-              {instructions.qr_string && (amountDisplay.source === 'qr'
-                ? <small className="provider-total-note">Nominal utama di atas dibaca langsung dari QRIS. Perkiraan biaya tidak dipakai sebagai nominal QR; aplikasi pembayaran mungkin menambahkan biaya terpisah.</small>
-                : <small className="provider-total-note">CGS tidak dapat memverifikasi nominal yang tertanam di QR ini. Periksa jumlah di aplikasi setelah scan; jangan bayar jika berbeda dari nominal yang disepakati.</small>)}
+              {instructions.qr_string && <div className="checkout-payment-tip">
+                <CircleHelp size={19} />
+                <span>{amountDisplay.source === 'qr'
+                  ? 'Nominal pada QRIS menjadi acuan pembayaran. Periksa instruksi akhir di aplikasi sebelum konfirmasi.'
+                  : 'Scan QR dan periksa jumlah yang ditampilkan di aplikasi pembayaran sebelum menyetujui.'}</span>
+              </div>}
               {!instructions.qr_string && instructions.total_price !== null &&
                 <small className="provider-total-note">Total ini merupakan perkiraan; ikuti jumlah akhir yang ditampilkan halaman pembayaran sebelum membayar.</small>}
             </div>}
@@ -212,9 +229,9 @@ export default function Checkout() {
               <a className="button button--primary" href={info.return_url} rel="noreferrer"><ArrowUpRight size={15} /> Kembali ke aplikasi</a>
             </div>}
             <div className="checkout-details">
-              <div><span>Kode referensi</span><code>{info.reference_code}</code></div>
-              <div><span>Order</span><code>{info.order_id}</code></div>
-              <div><span>Kedaluwarsa</span><span>{formatDate(info.expires_at)}</span></div>
+              <div><span className="checkout-detail-label"><FileText size={16} /> Kode referensi</span><code>{info.reference_code}</code></div>
+              <div><span className="checkout-detail-label"><ShoppingCart size={16} /> Order</span><code>{info.order_id}</code></div>
+              <div><span className="checkout-detail-label"><CalendarDays size={16} /> Kedaluwarsa</span><span>{formatDate(info.expires_at)}</span></div>
             </div>
             {error && <p className="checkout-inline-error"><AlertTriangle size={14} /> {error}</p>}
             <div className="checkout-footer">
@@ -226,6 +243,6 @@ export default function Checkout() {
             {checkedAt && <div className="checkout-checked">Terakhir diperiksa {formatDate(checkedAt)}</div>}
           </> : null}
     </section>
-    <footer className="checkout-legal"><span>BRIDGE CGS PAY</span><span>Checkout aman di CGS Payment Hub</span><span>Order ID tidak membuktikan pembayaran</span></footer>
+    <footer className="checkout-legal"><span>BRIDGE CGS PAY</span><span>Secure · Reliable · Connected</span><span>Order ID tidak membuktikan pembayaran</span></footer>
   </main>;
 }

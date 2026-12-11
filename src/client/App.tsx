@@ -178,6 +178,14 @@ interface ConnectorData {
   };
 }
 
+interface DeliverySummary {
+  total: number;
+  pending: number;
+  in_flight: number;
+  delivered: number;
+  dead: number;
+}
+
 interface SettingsData {
   environment: string;
   public_base_url: string | null;
@@ -312,10 +320,13 @@ function App() {
   const [overview, setOverview] = useState<OverviewData | null>(null);
   const [connector, setConnector] = useState<ConnectorData['connector'] | null>(null);
   const [deliveries, setDeliveries] = useState<Delivery[]>([]);
+  const [deliverySummary, setDeliverySummary] = useState<DeliverySummary | null>(null);
   const [auditLogs, setAuditLogs] = useState<AuditLog[]>([]);
   const [payments, setPayments] = useState<PaymentRecord[]>([]);
   const [paymentEvents, setPaymentEvents] = useState<PaymentEvent[]>([]);
   const [paymentStatusFilter, setPaymentStatusFilter] = useState(() => readPreference('payment-status-filter', PERSISTED_FILTERS['payment-status-filter']));
+  const [paymentApplicationFilter, setPaymentApplicationFilter] = useState(() => readPreference('payment-application-filter').slice(0, 180));
+  const [deliveryApplicationFilter, setDeliveryApplicationFilter] = useState(() => readPreference('delivery-application-filter').slice(0, 180));
   const [applications, setApplications] = useState<Application[]>([]);
   const [selectedApplicationId, setSelectedApplicationId] = useState(() => readPreference('selected-application-id').slice(0, 180));
   const [applicationSearch, setApplicationSearch] = useState(() => readPreference('application-search').slice(0, 200));
@@ -365,13 +376,20 @@ function App() {
       if (activeModule === 'overview') {
         const [summary, deliveriesResult] = await Promise.all([
           apiRequest<OverviewData>('/api/v1/admin/overview', adminKey),
-          apiRequest<{ deliveries: Delivery[] }>('/api/v1/admin/webhook-deliveries?limit=6', adminKey),
+          apiRequest<{ deliveries: Delivery[]; summary: DeliverySummary }>('/api/v1/admin/webhook-deliveries?limit=6', adminKey),
         ]);
         setOverview(summary);
         setDeliveries(deliveriesResult.deliveries);
+        setDeliverySummary(deliveriesResult.summary);
       } else if (activeModule === 'mutations') {
-        const result = await apiRequest<{ payments: PaymentRecord[] }>('/api/v1/admin/payments?limit=100', adminKey);
+        const params = new URLSearchParams({ limit: '100' });
+        if (paymentApplicationFilter) params.set('app_id', paymentApplicationFilter);
+        const [result, applicationsResult] = await Promise.all([
+          apiRequest<{ payments: PaymentRecord[] }>(`/api/v1/admin/payments?${params.toString()}`, adminKey),
+          apiRequest<{ applications: Application[] }>('/api/v1/admin/applications?limit=100', adminKey),
+        ]);
         setPayments(result.payments);
+        setApplications(applicationsResult.applications);
       } else if (activeModule === 'apps' || activeModule === 'application') {
         const result = await apiRequest<{ applications: Application[] }>('/api/v1/admin/applications?limit=100', adminKey);
         setApplications(result.applications);
@@ -384,9 +402,16 @@ function App() {
         if (result.connector.display_name) setConnectorName(result.connector.display_name);
         setCreatorUserId(result.connector.creator_user_id ?? '');
       } else if (activeModule === 'webhooks') {
-        const suffix = deliveryFilter ? `&status=${encodeURIComponent(deliveryFilter)}` : '';
-        const result = await apiRequest<{ deliveries: Delivery[] }>(`/api/v1/admin/webhook-deliveries?limit=100${suffix}`, adminKey);
+        const params = new URLSearchParams({ limit: '100' });
+        if (deliveryFilter) params.set('status', deliveryFilter);
+        if (deliveryApplicationFilter) params.set('app_id', deliveryApplicationFilter);
+        const [result, applicationsResult] = await Promise.all([
+          apiRequest<{ deliveries: Delivery[]; summary: DeliverySummary }>(`/api/v1/admin/webhook-deliveries?${params.toString()}`, adminKey),
+          apiRequest<{ applications: Application[] }>('/api/v1/admin/applications?limit=100', adminKey),
+        ]);
         setDeliveries(result.deliveries);
+        setDeliverySummary(result.summary);
+        setApplications(applicationsResult.applications);
       } else if (activeModule === 'audit') {
         const [eventsResult, auditResult] = await Promise.all([
           apiRequest<{ payment_events: PaymentEvent[] }>('/api/v1/admin/payment-events?limit=100', adminKey),
@@ -409,7 +434,7 @@ function App() {
     } finally {
       setLoading(false);
     }
-  }, [activeModule, adminKey, connected, deliveryFilter]);
+  }, [activeModule, adminKey, connected, deliveryApplicationFilter, deliveryFilter, paymentApplicationFilter]);
 
   useEffect(() => {
     void loadModule();
@@ -425,7 +450,9 @@ function App() {
 
   useEffect(() => savePreference('active-module', activeModule), [activeModule]);
   useEffect(() => savePreference('payment-status-filter', paymentStatusFilter), [paymentStatusFilter]);
+  useEffect(() => savePreference('payment-application-filter', paymentApplicationFilter.slice(0, 180)), [paymentApplicationFilter]);
   useEffect(() => savePreference('delivery-status-filter', deliveryFilter), [deliveryFilter]);
+  useEffect(() => savePreference('delivery-application-filter', deliveryApplicationFilter.slice(0, 180)), [deliveryApplicationFilter]);
   useEffect(() => savePreference('application-search', applicationSearch.slice(0, 200)), [applicationSearch]);
   useEffect(() => savePreference('selected-application-id', selectedApplicationId), [selectedApplicationId]);
 
@@ -515,6 +542,7 @@ function App() {
     setOverview(null);
     setConnector(null);
     setDeliveries([]);
+    setDeliverySummary(null);
     setAuditLogs([]);
     setPaymentEvents([]);
     setSettings(null);
@@ -890,16 +918,27 @@ function App() {
     </section>
   </div>;
 
-  const renderWebhooks = () => <section className="panel">
-    <div className="panel-heading panel-heading--wrap"><div><span className="eyebrow">OUTBOUND EVENT DELIVERY</span><h3>Webhook Monitor</h3></div><div className="table-actions"><label className="select-wrap"><span>Filter</span><select value={deliveryFilter} onChange={(event) => setDeliveryFilter(event.target.value)}><option value="">Semua status</option><option value="PENDING">Pending</option><option value="IN_FLIGHT">In flight</option><option value="DELIVERED">Delivered</option><option value="DEAD">Dead letter</option></select><ChevronDown size={14} /></label><button className="button button--icon" disabled={loading} onClick={() => void loadModule()} aria-label="Refresh webhook"><RefreshCw size={15} className={loading ? 'spin' : ''} /></button></div></div>
-    <p className="panel-intro">Relay ditandatangani dengan HMAC-SHA256 dan dikirim dengan retry exponential backoff. Redirect HTTP tidak diikuti.</p>
-    {!connected ? <ConnectPrompt /> : deliveries.length === 0 ? <EmptyState title="Antrean kosong" detail="Belum ada delivery yang cocok dengan filter." /> : <DeliveryTable rows={deliveries} onReplay={replayDelivery} replayingId={replayingId} />}
-  </section>;
+  const renderWebhooks = () => {
+    const summary = deliverySummary ?? { total: 0, pending: 0, in_flight: 0, delivered: 0, dead: 0 };
+    const selectedDeliveryApplication = applications.find((application) => application.id === deliveryApplicationFilter);
+    const deliveryScope = selectedDeliveryApplication?.name ?? (deliveryApplicationFilter ? 'aplikasi yang dipilih' : 'semua aplikasi');
+    const emptyDetail = summary.total > 0
+      ? `Ada ${summary.total} delivery untuk ${deliveryScope}, tetapi tidak ada yang cocok dengan status ini. Lihat jumlah per status di atas.`
+      : selectedDeliveryApplication && !selectedDeliveryApplication.webhook_url
+        ? `${selectedDeliveryApplication.name} tidak memiliki URL webhook keluar, jadi tidak ada relay eksternal. Delivery hanya dibuat setelah payment PAID terverifikasi.`
+        : 'Delivery keluar dibuat hanya setelah payment menjadi PAID dari event terverifikasi dan aplikasi memiliki URL webhook. Pembayaran Support Developers memang tidak membuat relay eksternal.';
+    return <section className="panel">
+      <div className="panel-heading panel-heading--wrap"><div><span className="eyebrow">OUTBOUND EVENT DELIVERY</span><h3>Webhook Monitor</h3></div><div className="table-actions"><label className="select-wrap"><span>Aplikasi</span><select value={deliveryApplicationFilter} onChange={(event) => setDeliveryApplicationFilter(event.target.value)}><option value="">Semua aplikasi</option>{applications.map((application) => <option key={application.id} value={application.id}>{application.name}</option>)}</select><ChevronDown size={14} /></label><label className="select-wrap"><span>Status</span><select value={deliveryFilter} onChange={(event) => setDeliveryFilter(event.target.value)}><option value="">Semua status</option><option value="PENDING">Pending</option><option value="IN_FLIGHT">In flight</option><option value="DELIVERED">Delivered</option><option value="DEAD">Dead letter</option></select><ChevronDown size={14} /></label><button className="button button--icon" disabled={loading || !connected} onClick={() => void loadModule()} aria-label="Refresh webhook"><RefreshCw size={15} className={loading ? 'spin' : ''} /></button></div></div>
+      <p className="panel-intro">Monitor ini menampilkan webhook keluar CGS ke aplikasi (bukan webhook ingress provider). Relay ditandatangani dengan HMAC-SHA256 dan dikirim dengan retry exponential backoff; redirect HTTP tidak diikuti.</p>
+      {connected && <div className="delivery-summary-grid" aria-label="Ringkasan status webhook"><div><span>Total</span><strong>{summary.total}</strong></div><div><span>Pending</span><strong>{summary.pending}</strong></div><div><span>In flight</span><strong>{summary.in_flight}</strong></div><div><span>Delivered</span><strong>{summary.delivered}</strong></div><div><span>Dead letter</span><strong>{summary.dead}</strong></div></div>}
+      {!connected ? <ConnectPrompt /> : loading ? <EmptyState title="Memuat delivery" detail="Mengambil antrean dan jumlah delivery dari database." /> : deliveries.length === 0 ? <EmptyState title={summary.total ? 'Tidak ada delivery pada status ini' : 'Belum ada delivery keluar'} detail={emptyDetail} /> : <DeliveryTable rows={deliveries} onReplay={replayDelivery} replayingId={replayingId} />}
+    </section>;
+  };
 
   const renderMutations = () => <section className="panel">
-    <div className="panel-heading panel-heading--wrap"><div><span className="eyebrow">PAYMENT LEDGER / IDR</span><h3>Riwayat transaksi</h3></div><div className="table-actions"><label className="select-wrap"><span>Status</span><select value={paymentStatusFilter} onChange={(event) => setPaymentStatusFilter(event.target.value)}><option value="">Semua</option><option value="PAID">Paid</option><option value="PENDING">Pending</option><option value="EXPIRED">Expired</option><option value="CANCELLED">Cancelled</option><option value="FAILED">Failed</option></select><ChevronDown size={14} /></label><button className="button button--icon" disabled={loading || !connected} onClick={() => void loadModule()} aria-label="Refresh mutasi"><RefreshCw size={15} className={loading ? 'spin' : ''} /></button></div></div>
+    <div className="panel-heading panel-heading--wrap"><div><span className="eyebrow">PAYMENT LEDGER / IDR</span><h3>Riwayat transaksi</h3></div><div className="table-actions"><label className="select-wrap"><span>Aplikasi</span><select value={paymentApplicationFilter} onChange={(event) => setPaymentApplicationFilter(event.target.value)}><option value="">Semua aplikasi</option>{applications.map((application) => <option key={application.id} value={application.id}>{application.name}</option>)}</select><ChevronDown size={14} /></label><label className="select-wrap"><span>Status</span><select value={paymentStatusFilter} onChange={(event) => setPaymentStatusFilter(event.target.value)}><option value="">Semua</option><option value="PAID">Paid</option><option value="PENDING">Pending</option><option value="EXPIRED">Expired</option><option value="CANCELLED">Cancelled</option><option value="FAILED">Failed</option></select><ChevronDown size={14} /></label><button className="button button--icon" disabled={loading || !connected} onClick={() => void loadModule()} aria-label="Refresh mutasi"><RefreshCw size={15} className={loading ? 'spin' : ''} /></button></div></div>
     <p className="panel-intro">Mutasi menampilkan payment yang tercatat di ledger hub. Status <code>PAID</code> hanya berubah setelah webhook terautentikasi, idempotency transaksi, serta kecocokan referensi, nominal, dan currency persis; payload browser tidak dapat mengubah status.</p>
-    {!connected ? <ConnectPrompt /> : filteredPayments.length === 0 ? <EmptyState title={payments.length ? 'Tidak ada transaksi pada filter ini' : 'Belum ada transaksi'} detail={payments.length ? 'Pilih status lain untuk melihat transaksi.' : 'Payment dari seluruh aplikasi akan tampil di sini setelah dibuat.'} /> : <div className="table-scroll"><table className="mutations-table"><thead><tr><th>Waktu</th><th>Referensi</th><th>Aplikasi</th><th>Nominal</th><th>Status</th><th>Provider ref</th></tr></thead><tbody>{filteredPayments.map((payment) => <tr key={payment.id}>
+    {!connected ? <ConnectPrompt /> : filteredPayments.length === 0 ? <EmptyState title={payments.length ? 'Tidak ada transaksi pada filter ini' : 'Belum ada transaksi'} detail={payments.length ? 'Pilih status lain untuk melihat transaksi.' : paymentApplicationFilter ? `Belum ada transaksi untuk aplikasi ${applications.find((application) => application.id === paymentApplicationFilter)?.name ?? 'terpilih'}.` : 'Payment dari aplikasi yang terhubung akan tampil di sini setelah dibuat.'} /> : <div className="table-scroll"><table className="mutations-table"><thead><tr><th>Waktu</th><th>Referensi</th><th>Aplikasi</th><th>Nominal</th><th>Status</th><th>Provider ref</th></tr></thead><tbody>{filteredPayments.map((payment) => <tr key={payment.id}>
       <td className="nowrap">{formatDate(payment.created_at)}{payment.paid_at && <small className="table-subline">Paid · {formatDate(payment.paid_at)}</small>}</td>
       <td><strong>{payment.reference_code}</strong><small className="table-subline">{payment.external_reference || payment.id}</small></td>
       <td><strong>{payment.app_name}</strong><small className="table-subline mono">/{payment.app_slug}</small></td>
