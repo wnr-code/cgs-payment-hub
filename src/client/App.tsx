@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
+import { isQrisPaymentMethod, paymentMethodCategoryLabel } from './payment-method-labels';
 import {
   Activity,
   AlertTriangle,
@@ -1362,33 +1363,40 @@ function LivePaymentMethodsPanel() {
     return () => window.clearInterval(timer);
   }, [loadMethods]);
 
-  const nonQrisCount = methods.filter((method) => method.id.toLowerCase() !== 'qris').length;
-  return <section className="panel public-methods-panel" aria-labelledby="public-methods-title">
+  const qrisCount = methods.filter(isQrisPaymentMethod).length;
+  const otherMethodCount = methods.length - qrisCount;
+  return <section className="panel public-methods-panel" aria-labelledby="public-methods-title" aria-busy={loading}>
     <div className="panel-heading panel-heading--wrap public-methods-heading">
-      <div><span className="eyebrow">PUBLIC LIVE FEED · GET /api/v1/payment-methods</span><h3 id="public-methods-title">Metode pembayaran tersedia</h3></div>
-      <button className="button button--secondary" onClick={() => void loadMethods()} disabled={loading}>
-        <RefreshCw size={14} className={loading ? 'spin' : ''} /> Periksa lagi
+      <div className="public-methods-heading-copy"><span className="eyebrow">STATUS METODE · UPSTREAM</span><h3 id="public-methods-title">Metode pembayaran</h3></div>
+      <button className="button button--secondary public-methods-refresh" onClick={() => void loadMethods()} disabled={loading} aria-label="Muat ulang metode pembayaran">
+        <RefreshCw size={14} className={loading ? 'spin' : ''} /> Muat ulang
       </button>
     </div>
     <div className="public-methods-summary" aria-live="polite">
-      <strong>{loading && methods.length === 0 ? 'Memeriksa daftar upstream…' : nonQrisCount > 0 ? `${nonQrisCount} metode selain QRIS dilaporkan tersedia` : 'Belum ada metode selain QRIS yang dilaporkan tersedia'}</strong>
-      <span>{checkedAt ? `Diperiksa ${formatDate(checkedAt)}` : 'Daftar tanpa API key; diperbarui berkala.'}</span>
+      <div className="public-methods-summary-count">
+        <strong>{loading && methods.length === 0 ? 'Memeriksa ketersediaan…' : methods.length > 0 ? `${methods.length} metode dilaporkan tersedia` : 'Belum ada metode dilaporkan tersedia'}</strong>
+        {methods.length > 0 && <span>{qrisCount} QRIS · {otherMethodCount} metode lainnya</span>}
+      </div>
+      <span className="public-methods-summary-meta">{checkedAt ? `Pembaruan terakhir · ${formatDate(checkedAt)}` : 'Diperbarui berkala'}</span>
     </div>
     {error && <p className="public-methods-error" role="status"><AlertTriangle size={14} /> {error}</p>}
-    {methods.length > 0 ? <div className="public-method-grid">{methods.map((method) => <article className="public-method-card" key={method.id}>
-      <div className="public-method-card-top">
-        <strong>{method.label}</strong>
-        <span className={`public-method-kind ${method.id.toLowerCase() === 'qris' ? '' : 'public-method-kind--alternate'}`}>
-          {method.id.toLowerCase() === 'qris' ? 'QRIS' : 'NON-QRIS'}
-        </span>
-      </div>
-      <code>{method.id}</code>
-      <small>{method.gateway === 'xendit' ? 'Xendit' : method.gateway === 'midtrans' ? 'Midtrans' : method.gateway || 'Gateway upstream'}{method.min_price !== null ? ` · minimum ${formatCurrency(method.min_price)}` : ''}</small>
-      {method.description && <p>{method.description}</p>}
-    </article>)}</div>
-      : loading ? <div className="public-methods-loading"><CircleDashed size={17} className="spin" /> Mengambil metode saat ini…</div>
-        : !error && <EmptyState title="Daftar metode sedang kosong" detail="Upstream belum melaporkan metode yang tersedia saat ini." />}
-    <p className="public-methods-caveat">Daftar ini menunjukkan status upstream, bukan jaminan sesi checkout atau pembayaran selesai. Integrasi CGS saat ini hanya mendukung gateway Xendit dan Midtrans; nama mitra lain di syarat Trakteer belum berarti sesi, checkout, dan settlement-nya sudah terintegrasi di CGS. Status PAID tetap memerlukan webhook terautentikasi.</p>
+    {methods.length > 0 ? <div className="public-method-grid">{methods.map((method) => {
+      const isQris = isQrisPaymentMethod(method);
+      return <article className="public-method-card" key={method.id}>
+        <div className="public-method-card-top">
+          <strong>{method.label}</strong>
+          <span className={`public-method-kind ${isQris ? 'public-method-kind--qris' : 'public-method-kind--alternate'}`}>
+            {paymentMethodCategoryLabel(method)}
+          </span>
+        </div>
+        <code>{method.id}</code>
+        <small>{method.gateway === 'xendit' ? 'Xendit' : method.gateway === 'midtrans' ? 'Midtrans' : method.gateway || 'Gateway upstream'}{method.min_price !== null ? ` · minimum ${formatCurrency(method.min_price)}` : ''}</small>
+        {method.description && <p>{method.description}</p>}
+      </article>;
+    })}</div>
+      : loading ? <div className="public-methods-loading"><CircleDashed size={17} className="spin" /> Mengambil metode yang tersedia…</div>
+        : !error && <EmptyState title="Belum ada metode tersedia" detail="Upstream belum melaporkan metode pembayaran aktif saat ini." />}
+    <p className="public-methods-caveat">Daftar ini mengikuti status upstream untuk gateway Xendit dan Midtrans. Ketersediaan tidak menjamin checkout berhasil; status PAID tetap menunggu webhook terverifikasi.</p>
   </section>;
 }
 
