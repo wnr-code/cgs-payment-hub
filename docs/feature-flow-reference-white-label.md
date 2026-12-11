@@ -17,7 +17,7 @@
 
 Hal-hal berikut tidak boleh dijelaskan seolah-olah sudah tersedia di CGS Pay:
 
-- **White-label penuh per aplikasi:** logo, warna/tema, teks/identitas checkout yang dapat diatur, serta domain checkout milik aplikasi. Saat ini checkout memakai brand/domain CGS bersama dan hanya menampilkan nama aplikasi sebagai penerima.
+- **White-label penuh per aplikasi:** kontrol tema, identitas/tata letak checkout, serta domain checkout milik aplikasi. Saat ini aplikasi hanya dapat memasang ikon situs secara otomatis dan opsional (tanpa unggah file); checkout tetap memakai brand/domain CGS bersama.
 - **Akun/provider terpisah per aplikasi atau tenant:** saat ini semua aplikasi menggunakan satu konfigurasi Trakteer utama (`account_key = primary`). Pemisahan akun kreator, gateway, routing settlement, atau payout belum tersedia.
 - **Portal tenant mandiri:** pendaftaran/login tenant, pengelolaan aplikasi sendiri, anggota/operator, dan isolasi kepemilikan tenant. Rancangannya dijelaskan pada bagian berikut.
 - **Credit, deposit/top-up, dan ledger biaya tenant:** belum ada saldo atau debit credit di D1; bagian rancangan di bawah bukan mekanisme aktif.
@@ -90,7 +90,7 @@ Fitur white-label/tenant harus menyediakan **registrasi dan login** serta area d
 ## 5. Checkout tanpa login dan tanpa redirect Trakteer
 
 1. Backend aplikasi membuat payment intent melalui `POST /api/v1/payments/create` dengan referensi eksternal, nominal, mata uang, dan `Idempotency-Key` (retensi 48 jam; retry dalam jendela itu memakai key/payload sama; `external_reference` tetap unik per app).
-2. Checkout dibuka pada `https://pay.cgs.my.id/checkout/{token}` tanpa login dan tanpa redirect ke halaman checkout Trakteer.
+2. Checkout dibuka pada `https://pay.cgs.my.id/checkout/{token}` tanpa login. Halaman menampilkan QR inline atau tombol eksplisit ke gateway HTTPS yang exact di-allowlist (`checkout.xendit.co`/`app.midtrans.com`); URL halaman Trakteer dan short link tidak diberikan ke browser.
 3. Status akhir ditentukan backend dari event provider yang terautentikasi, bukan dari aksi browser.
 4. Sumber mengusulkan pilihan `EXACT_FORWARD` atau `ROUND_UP_UNIT` untuk nominal ganjil. Ini perlu diselaraskan dengan aturan harga unit kreator aktif: Trakteer mensyaratkan jumlah unit penuh; tidak boleh mengasumsikan langkah universal. Jika nominal dibulatkan naik, gunakan `rounding: "up"` secara eksplisit, simpan `requested_amount` terpisah dari nominal tagihan, dan tampilkan selisih kepada pengguna. Minimum metode pembayaran yang lebih tinggi tetap berlaku.
 

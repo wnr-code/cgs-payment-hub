@@ -363,10 +363,10 @@ describe('Trakteer webhook authentication and settlement policy', () => {
     expect(state.events.size).toBe(0);
   });
 
-  it('settles a token-authenticated native event once and queues the per-app relay', async () => {
+  it('settles a token-authenticated non-QRIS GoPay event and queues the per-app relay', async () => {
     const payment = makePayment({
       instructions_json: JSON.stringify({
-        provider: 'trakteer', payment_method: 'qris', gateway: 'midtrans',
+        provider: 'trakteer', payment_method: 'gopay', gateway: 'midtrans',
       }),
     });
     const { database, state } = databaseFor('unused', payment);
@@ -418,7 +418,7 @@ describe('Trakteer webhook authentication and settlement policy', () => {
     expect(state.deliveries).toHaveLength(1);
     expect(JSON.parse(String(state.deliveries[0]?.payload_json)).data).toMatchObject({
       provider: 'trakteer',
-      payment_method: 'qris',
+      payment_method: 'gopay',
       gateway: 'midtrans',
     });
     expect(state.auditActions).toContain('payment.paid_verified');

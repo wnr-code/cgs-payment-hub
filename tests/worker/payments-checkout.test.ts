@@ -4,7 +4,7 @@ import type { Env } from '../../src/worker/types';
 
 const checkoutTokenSecret = 'checkout-token-secret-that-is-at-least-32-chars';
 
-function checkoutEnv(instructions: Record<string, unknown>) {
+function checkoutEnv(instructions: Record<string, unknown>, websiteUrl: string | null = null) {
   const env = {
     CHECKOUT_TOKEN_SECRET: checkoutTokenSecret,
     'bin-pay': {
@@ -28,6 +28,9 @@ function checkoutEnv(instructions: Record<string, unknown>) {
               instructions_json: JSON.stringify(instructions),
               description: 'Test checkout',
               return_url: 'https://quran.cgs.my.id/payment-return',
+              application_id: 'app_quran',
+              application_website_url: websiteUrl,
+              application_updated_at: '2026-12-09T00:00:00.000Z',
               application_name: 'Quran Digital',
             };
           },
@@ -61,8 +64,53 @@ describe('public checkout response', () => {
       payment_instructions: {
         checkout_url: null,
         qr_string: '000201payload',
+        estimated_fee: 100,
       },
     });
     expect(JSON.stringify(result)).not.toContain('should-not-leak');
+  });
+
+  it('returns only exact allowlisted gateway URLs for a pending non-QRIS checkout', async () => {
+    const gatewayUrl = 'https://app.midtrans.com/snap/v4/redirection/snap-gopay-test';
+    const allowed = await getCheckoutInfo(checkoutEnv({
+      provider: 'trakteer',
+      gateway: 'midtrans',
+      payment_method: 'gopay',
+      payment_method_label: 'GoPay',
+      amount: 2000,
+      requested_amount: 2000,
+      total_price: 2050,
+      checkout_url: gatewayUrl,
+      qr_string: null,
+    }), 'checkout-token');
+    const blocked = await getCheckoutInfo(checkoutEnv({
+      provider: 'trakteer',
+      gateway: 'midtrans',
+      payment_method: 'gopay',
+      payment_method_label: 'GoPay',
+      amount: 2000,
+      requested_amount: 2000,
+      total_price: 2050,
+      checkout_url: 'https://evil.example/collect',
+      qr_string: null,
+    }), 'checkout-token');
+
+    expect(allowed).toMatchObject({
+      provider_checkout_ready: true,
+      payment_instructions: { payment_method: 'gopay', checkout_url: gatewayUrl, qr_string: null },
+    });
+    expect(blocked).toMatchObject({
+      provider_checkout_ready: false,
+      payment_instructions: { checkout_url: null, qr_string: null },
+    });
+  });
+
+  it('returns a versioned same-origin icon URL only when the app configured a website', async () => {
+    const instructions = { provider: 'trakteer' };
+    const configured = await getCheckoutInfo(checkoutEnv(instructions, 'https://quran.cgs.my.id'), 'checkout-token');
+    const optionalFallback = await getCheckoutInfo(checkoutEnv(instructions), 'checkout-token');
+
+    expect(configured.application_icon_url).toBe('/api/v1/public/applications/app_quran/icon?v=2026-12-09T00%3A00%3A00.000Z');
+    expect(optionalFallback.application_icon_url).toBeNull();
   });
 });

@@ -9,6 +9,7 @@ import {
   getSupportedTrakteerMethod,
   getTrakteerUnitPrice,
   planTrakteerUnits,
+  sanitizeGatewayCheckoutUrl,
   validateTrakteerMethodAmount,
   validateTrakteerMethodFields,
   type TrakteerPaymentInstructions,
@@ -111,10 +112,19 @@ function parseTrakteerInstructions(value: string | null): TrakteerPaymentInstruc
       /^[\x20-\x7E]+$/.test(parsed.qr_string)
       ? parsed.qr_string
       : null;
+    const amount = typeof parsed.amount === 'number' && Number.isSafeInteger(parsed.amount) && parsed.amount >= 0
+      ? parsed.amount
+      : null;
+    const totalPrice = typeof parsed.total_price === 'number' && Number.isSafeInteger(parsed.total_price) &&
+      amount !== null && parsed.total_price >= amount
+      ? parsed.total_price
+      : null;
     return {
       ...parsed,
       gateway: parsed.gateway === 'xendit' || parsed.gateway === 'midtrans' ? parsed.gateway : null,
-      checkout_url: null,
+      total_price: totalPrice,
+      estimated_fee: totalPrice !== null && amount !== null ? totalPrice - amount : null,
+      checkout_url: sanitizeGatewayCheckoutUrl(parsed.checkout_url),
       qr_string: qrString,
     } as TrakteerPaymentInstructions;
   } catch {
@@ -146,7 +156,7 @@ async function responseForPayment(
     created_at: payment.created_at,
     return_url: payment.return_url ?? null,
     payment_instructions: paymentInstructions,
-    provider_checkout_ready: Boolean(paymentInstructions?.qr_string),
+    provider_checkout_ready: Boolean(paymentInstructions?.qr_string || paymentInstructions?.checkout_url),
   };
   if (checkoutToken) {
     response.checkout_token = checkoutToken;
@@ -305,14 +315,15 @@ export async function createPayment(request: Request, env: Env, requestId?: stri
       plan,
       method,
     }, requestId);
-    if (!instructions.qr_string) {
-      throw new HttpError(502, 'trakteer_inline_checkout_unavailable', 'Trakteer tidak menyediakan instruksi QR yang dapat ditampilkan di halaman CGS; pembayaran tidak dibuat sebagai checkout redirect.');
+    const safeInstructions = parseTrakteerInstructions(JSON.stringify(instructions));
+    if (!safeInstructions?.qr_string && !safeInstructions?.checkout_url) {
+      throw new HttpError(502, 'trakteer_checkout_unavailable', 'Trakteer tidak menyediakan QR inline atau URL checkout gateway terverifikasi untuk metode ini; pembayaran tidak dapat dilanjutkan dengan aman.');
     }
     const savedAt = new Date().toISOString();
     await env['bin-pay'].prepare(
       `UPDATE payments SET instructions_json = ?, updated_at = ?
        WHERE id = ? AND status IN ('PENDING', 'PAID')`,
-    ).bind(JSON.stringify(instructions), savedAt, paymentId).run();
+    ).bind(JSON.stringify(safeInstructions), savedAt, paymentId).run();
   } catch (error) {
     const failedAt = new Date().toISOString();
     await env['bin-pay'].batch([
@@ -360,7 +371,9 @@ export async function getCheckoutInfo(env: Env, token: string): Promise<Record<s
   const tokenHash = await sha256Hex(token);
   const row = await env['bin-pay'].prepare(
     `SELECT p.id AS payment_id, p.order_id, p.reference_code, p.amount, p.requested_amount, p.currency, p.status,
-            p.expires_at, p.created_at, p.paid_at, p.instructions_json, o.description, o.return_url, a.name AS application_name
+            p.expires_at, p.created_at, p.paid_at, p.instructions_json, o.description, o.return_url,
+            a.id AS application_id, a.website_url AS application_website_url,
+            a.updated_at AS application_updated_at, a.name AS application_name
      FROM payments p
      JOIN orders o ON o.id = p.order_id
      JOIN applications a ON a.id = p.app_id
@@ -394,7 +407,11 @@ export async function getCheckoutInfo(env: Env, token: string): Promise<Record<s
     payment_instructions: paymentInstructions,
     description: row.description,
     application_name: row.application_name,
-    provider_checkout_ready: Boolean(paymentInstructions?.qr_string),
+    application_icon_url: typeof row.application_website_url === 'string' && row.application_website_url &&
+      typeof row.application_updated_at === 'string'
+      ? `/api/v1/public/applications/${encodeURIComponent(String(row.application_id))}/icon?v=${encodeURIComponent(row.application_updated_at)}`
+      : null,
+    provider_checkout_ready: Boolean(paymentInstructions?.qr_string || paymentInstructions?.checkout_url),
     provider: 'trakteer',
   };
 }

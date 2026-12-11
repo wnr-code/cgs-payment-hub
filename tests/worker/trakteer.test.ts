@@ -1,14 +1,14 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { HttpError } from '../../src/worker/errors';
 
-const sdk = vi.hoisted(() => ({
+const trakteerApi = vi.hoisted(() => ({
   getPaymentMethods: vi.fn(),
-  getUserDetails: vi.fn(),
+  getCreatorDetails: vi.fn(),
   createPayment: vi.fn(),
-  getTotalAmount: vi.fn(),
+  getPaymentTotal: vi.fn(),
 }));
 
-vi.mock('@fomnn/trakteer', () => {
+vi.mock('../../src/worker/trakteer-client', () => {
   class TrakteerHttpError extends Error {
     status: number;
     body: string;
@@ -20,21 +20,19 @@ vi.mock('@fomnn/trakteer', () => {
   }
   class TrakteerBlockedError extends TrakteerHttpError {
     rayId?: string;
-    constructor(status: number, body: string, url: string, rayId?: string) {
+    constructor(status: number, body: string, rayId?: string) {
       super(status, body);
       this.rayId = rayId;
-      this.message = `blocked: ${url}`;
+      this.message = 'blocked';
     }
   }
   return {
     TrakteerHttpError,
     TrakteerBlockedError,
-    TrakteerPayment: {
-      getPaymentMethods: sdk.getPaymentMethods,
-      createPayment: sdk.createPayment,
-      getTotalAmount: sdk.getTotalAmount,
-    },
-    TrakteerUser: { getUserDetails: sdk.getUserDetails },
+    getTrakteerPaymentMethods: trakteerApi.getPaymentMethods,
+    getTrakteerCreatorDetails: trakteerApi.getCreatorDetails,
+    createTrakteerPayment: trakteerApi.createPayment,
+    getTrakteerPaymentTotal: trakteerApi.getPaymentTotal,
   };
 });
 
@@ -45,6 +43,7 @@ import {
   getTrakteerUnitPrice,
   listTrakteerPaymentMethods,
   planTrakteerUnits,
+  sanitizeGatewayCheckoutUrl,
   validateTrakteerCheckoutUrl,
   validateTrakteerMethodAmount,
 } from '../../src/worker/trakteer';
@@ -53,13 +52,29 @@ afterEach(() => {
   vi.unstubAllGlobals();
 });
 
-describe('Trakteer SDK adapter', () => {
+describe('CGS Trakteer integration adapter', () => {
   beforeEach(() => {
     vi.clearAllMocks();
-    sdk.getPaymentMethods.mockResolvedValue({
+    trakteerApi.getPaymentMethods.mockResolvedValue({
       qris: {
         label: 'QRIS', description: 'Scan QR', group_label: 'E-wallet', gateway: 'midtrans',
         min_price: 1000, max_price: null, fee: 400, fee_percent: 0, status: 'available', login_required: false,
+      },
+      ovo: {
+        label: 'OVO', description: 'Bayar dengan OVO', group_label: 'E-wallet', gateway: 'xendit',
+        min_price: 1000, max_price: null, fee: 250, fee_percent: 0, status: 'available', login_required: false,
+      },
+      gopay: {
+        label: 'GoPay', description: 'Bayar dengan GoPay', group_label: 'E-wallet', gateway: 'midtrans',
+        min_price: 1000, max_price: null, fee: 300, fee_percent: 0, status: 'available', login_required: false,
+      },
+      synthetic_flip_fixture: {
+        label: 'Synthetic Flip fixture', description: '', group_label: 'Test only', gateway: 'flip',
+        min_price: 1000, max_price: null, fee: null, fee_percent: null, status: 'available', login_required: false,
+      },
+      synthetic_ipay88_fixture: {
+        label: 'Synthetic iPay88 fixture', description: '', group_label: 'Test only', gateway: 'ipay88',
+        min_price: 1000, max_price: null, fee: null, fee_percent: null, status: 'available', login_required: false,
       },
       old_method: {
         label: 'Old method', description: '', group_label: '', gateway: 'midtrans',
@@ -70,21 +85,25 @@ describe('Trakteer SDK adapter', () => {
         min_price: null, max_price: null, fee: 0, status: 'available', login_required: true,
       },
     });
-    sdk.getUserDetails.mockResolvedValue({ active_unit: { data: { id: 'unit-1', price: '5000' } } });
-    sdk.createPayment.mockResolvedValue({ url: new URL('https://trakteer.id/payment-status/order-1'), qrString: '000201payload' });
-    sdk.getTotalAmount.mockResolvedValue({ total_price: 15_200 });
+    trakteerApi.getCreatorDetails.mockResolvedValue({ active_unit: { data: { id: 'unit-1', price: '5000' } } });
+    trakteerApi.createPayment.mockResolvedValue({ url: new URL('https://trakteer.id/payment-status/order-1'), qrString: '000201payload' });
+    trakteerApi.getPaymentTotal.mockResolvedValue({ payment_method: 'qris', price: 15_000, total_price: 15_200 });
   });
 
   it('filters out unavailable and login-only methods', async () => {
     await expect(listTrakteerPaymentMethods()).resolves.toEqual([
       expect.objectContaining({ id: 'qris', label: 'QRIS', gateway: 'midtrans', fee: 400 }),
+      expect.objectContaining({ id: 'ovo', label: 'OVO', gateway: 'xendit', fee: 250 }),
+      expect.objectContaining({ id: 'gopay', label: 'GoPay', gateway: 'midtrans', fee: 300 }),
     ]);
     await expect(getSupportedTrakteerMethod('old_method')).rejects.toMatchObject({ code: 'unsupported_payment_method' });
+    await expect(getSupportedTrakteerMethod('synthetic_flip_fixture')).rejects.toMatchObject({ code: 'unsupported_payment_method' });
+    await expect(getSupportedTrakteerMethod('synthetic_ipay88_fixture')).rejects.toMatchObject({ code: 'unsupported_payment_method' });
   });
 
   it('explains an unreadable Trakteer response and logs only safe diagnostics', async () => {
     const log = vi.spyOn(console, 'error').mockImplementation(() => {});
-    sdk.getPaymentMethods.mockRejectedValueOnce(
+    trakteerApi.getPaymentMethods.mockRejectedValueOnce(
       new Error('Unexpected non-JSON response from https://api.trakteer.id/v2/fe/payment-methods: private response body'),
     );
 
@@ -106,7 +125,7 @@ describe('Trakteer SDK adapter', () => {
   });
 
   it('identifies Trakteer timeouts separately from malformed responses', async () => {
-    sdk.getPaymentMethods.mockRejectedValueOnce(
+    trakteerApi.getPaymentMethods.mockRejectedValueOnce(
       new Error('Trakteer request timed out after 15000 ms: https://api.trakteer.id/v2/fe/payment-methods'),
     );
 
@@ -118,7 +137,7 @@ describe('Trakteer SDK adapter', () => {
   });
 
   it('makes generic upstream errors clear that failure is on the CGS-to-Trakteer path', async () => {
-    sdk.getPaymentMethods.mockRejectedValueOnce(new TypeError('fetch failed'));
+    trakteerApi.getPaymentMethods.mockRejectedValueOnce(new TypeError('fetch failed'));
 
     await expect(listTrakteerPaymentMethods()).rejects.toMatchObject({
       status: 502,
@@ -129,7 +148,7 @@ describe('Trakteer SDK adapter', () => {
 
   it('reads the current unit price and rejects non-integer IDR pricing', async () => {
     await expect(getTrakteerUnitPrice('creator-1')).resolves.toBe(5000);
-    sdk.getUserDetails.mockResolvedValueOnce({ active_unit: { data: { id: 'unit-1', price: '5000.5' } } });
+    trakteerApi.getCreatorDetails.mockResolvedValueOnce({ active_unit: { data: { id: 'unit-1', price: '5000.5' } } });
     await expect(getTrakteerUnitPrice('creator-1')).rejects.toMatchObject({ code: 'trakteer_unit_price_invalid' });
   });
 
@@ -179,20 +198,72 @@ describe('Trakteer SDK adapter', () => {
 
     expect(result).toMatchObject({
       provider: 'trakteer', gateway: 'midtrans', payment_method: 'qris', payment_method_label: 'QRIS',
-      units: 3, unit_price: 5000, amount: 15_000, total_price: 15_200,
+      units: 3, unit_price: 5000, amount: 15_000, total_price: 15_200, estimated_fee: 200,
       checkout_url: null, qr_string: '000201payload',
     });
-    expect(sdk.createPayment).toHaveBeenCalledWith(
+    expect(trakteerApi.createPayment).toHaveBeenCalledWith(
       'creator-1', 'qris', 3,
       expect.objectContaining({ support_message: '[CGSABC123DEFG]', is_private: true, is_anonym: true }),
       expect.objectContaining({ fetch: expect.any(Function) }),
     );
   });
 
+  it('creates non-QRIS GoPay instructions with a validated hosted Midtrans checkout', async () => {
+    const method = await getSupportedTrakteerMethod('gopay');
+    const plan = planTrakteerUnits(5000, 5000, null);
+    const checkoutUrl = 'https://app.midtrans.com/snap/v4/redirection/snap-gopay-test';
+    trakteerApi.createPayment.mockResolvedValueOnce({ url: new URL(checkoutUrl) });
+    trakteerApi.getPaymentTotal.mockResolvedValueOnce({ payment_method: 'gopay', price: 5000, total_price: 5300 });
+
+    const result = await createTrakteerSession({
+      creatorUserId: 'creator-1',
+      paymentMethod: 'gopay',
+      referenceCode: 'CGSGPY123456',
+      phone: null,
+      cashtag: null,
+      requestedAmount: 5000,
+      plan,
+      method,
+    });
+
+    expect(result).toMatchObject({
+      provider: 'trakteer',
+      gateway: 'midtrans',
+      payment_method: 'gopay',
+      payment_method_label: 'GoPay',
+      checkout_url: checkoutUrl,
+      qr_string: null,
+      estimated_fee: 300,
+    });
+  });
+
+  it('ignores a fee quote for a different method and logs only a safe mismatch summary', async () => {
+    const method = await getSupportedTrakteerMethod('qris');
+    const plan = planTrakteerUnits(5000, 5000, null);
+    trakteerApi.getPaymentTotal.mockResolvedValueOnce({ payment_method: 'ovo', price: 5000, total_price: 5300 });
+    const warning = vi.spyOn(console, 'warn').mockImplementation(() => {});
+
+    try {
+      const result = await createTrakteerSession({
+        creatorUserId: 'creator-1', paymentMethod: 'qris', referenceCode: 'CGSABC123DEFG',
+        phone: null, cashtag: null, requestedAmount: 5000, plan, method,
+      }, 'req-fee-mismatch');
+
+      expect(result.total_price).toBeNull();
+      expect(result.estimated_fee).toBeNull();
+      expect(warning).toHaveBeenCalledWith('CGS Trakteer fee preview did not match the checkout request', {
+        request_id: 'req-fee-mismatch', operation: 'read_payment_total',
+        payment_method_matches: false, amount_matches: true,
+      });
+    } finally {
+      warning.mockRestore();
+    }
+  });
+
   it('creates one whole creator-defined minimum unit for a below-unit request', async () => {
     const method = await getSupportedTrakteerMethod('qris');
     const plan = planTrakteerUnits(500, 1000, 'up');
-    sdk.getTotalAmount.mockResolvedValueOnce({ total_price: 1200 });
+    trakteerApi.getPaymentTotal.mockResolvedValueOnce({ payment_method: 'qris', price: 1000, total_price: 1200 });
 
     await createTrakteerSession({
       creatorUserId: 'creator-1',
@@ -205,17 +276,22 @@ describe('Trakteer SDK adapter', () => {
       method,
     });
 
-    expect(sdk.createPayment).toHaveBeenCalledWith(
+    expect(trakteerApi.createPayment).toHaveBeenCalledWith(
       'creator-1', 'qris', 1,
       expect.objectContaining({ support_message: '[CGSABC123DEFG]' }),
       expect.objectContaining({ fetch: expect.any(Function) }),
     );
-    expect(sdk.getTotalAmount).toHaveBeenCalledWith(
+    expect(trakteerApi.getPaymentTotal).toHaveBeenCalledWith(
       'qris', 1000, true, expect.objectContaining({ fetch: expect.any(Function) }),
     );
   });
 
   it('accepts exact Trakteer, Xendit, and Midtrans checkout hosts only', () => {
+    expect(sanitizeGatewayCheckoutUrl('https://checkout.xendit.co/sessions/session-1')).toBe('https://checkout.xendit.co/sessions/session-1');
+    expect(sanitizeGatewayCheckoutUrl('https://app.midtrans.com/snap/v4/redirection/token')).toBe('https://app.midtrans.com/snap/v4/redirection/token');
+    expect(sanitizeGatewayCheckoutUrl('https://trakteer.id/payment-status/order-1')).toBeNull();
+    expect(sanitizeGatewayCheckoutUrl('https://xen.to/short-code')).toBeNull();
+    expect(sanitizeGatewayCheckoutUrl('https://evil.example/checkout')).toBeNull();
     expect(validateTrakteerCheckoutUrl('https://trakteer.id/payment-status/order-1')).toContain('trakteer.id');
     expect(validateTrakteerCheckoutUrl('https://checkout.xendit.co/sessions/session-1')).toContain('checkout.xendit.co');
     expect(validateTrakteerCheckoutUrl('https://xen.to/short-code')).toContain('xen.to');
@@ -373,7 +449,7 @@ describe('Trakteer SDK adapter', () => {
       headers: { location: 'https://evil.xendit.co/collect' },
     }));
     vi.stubGlobal('fetch', fetchMock);
-    sdk.createPayment.mockImplementationOnce(async (...args) => {
+    trakteerApi.createPayment.mockImplementationOnce(async (...args) => {
       const options = args[4] as { fetch: typeof fetch };
       return options.fetch('https://api.trakteer.id/v2/fe/payment-methods');
     });
@@ -404,7 +480,7 @@ describe('Trakteer SDK adapter', () => {
 
   it('surfaces Cloudflare blocks without exposing upstream response bodies', async () => {
     const method = await getSupportedTrakteerMethod('qris');
-    sdk.createPayment.mockRejectedValueOnce(new (await import('@fomnn/trakteer')).TrakteerBlockedError(403, 'private body', 'https://trakteer.id', 'ray123'));
+    trakteerApi.createPayment.mockRejectedValueOnce(new (await import('../../src/worker/trakteer-client')).TrakteerBlockedError(403, 'private body', 'ray123'));
     const plan = planTrakteerUnits(5000, 5000, null);
     await expect(createTrakteerSession({
       creatorUserId: 'creator-1', paymentMethod: 'qris', referenceCode: 'CGSABC123DEFG',

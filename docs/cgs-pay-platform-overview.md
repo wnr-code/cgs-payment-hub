@@ -6,16 +6,19 @@ CGS Pay adalah payment orchestrator berbasis Cloudflare Workers dan D1. Backend 
 
 ## Batas implementasi saat ini: multi-aplikasi, belum full white-label
 
-Konfigurasi setiap aplikasi mencakup nama/slug, prefix referensi, API key, URL webhook tujuan, dan `whSecret` untuk callback CGS → aplikasi. Nama aplikasi muncul sebagai penerima pada checkout.
+Konfigurasi setiap aplikasi mencakup nama/slug, prefix referensi, API key, URL webhook tujuan, `whSecret` untuk callback CGS → aplikasi, serta URL situs publik **opsional** untuk identitas ikon checkout. Checkout menampilkan nama aplikasi dan, bila ikon yang didukung berhasil ditemukan dari situs itu, ikon kecil yang diproksi melalui CGS. Jika URL tidak diisi, ikon tidak ditemukan, atau pengambilan gagal, checkout memakai inisial nama aplikasi. Tidak perlu unggah gambar.
 
-Namun, checkout saat ini tetap memakai brand dan domain bersama CGS (`CGS PAY` pada `pay.cgs.my.id`). Aplikasi tidak dapat mengatur logo, tema, atau domain checkout sendiri. Semua aplikasi juga memakai satu konfigurasi Trakteer utama (`account_key = primary`), bukan akun/merchant Trakteer terpisah per aplikasi. Karena itu, implementasi sekarang lebih tepat disebut **multi-app dengan checkout bersama**, bukan white-label penuh. Login tenant, dashboard tenant, branding checkout per aplikasi, akun provider per aplikasi, dan skema credit masih merupakan rancangan; lihat [`feature-flow-reference-white-label.md`](feature-flow-reference-white-label.md).
+Checkout tetap memakai brand dan domain bersama CGS (`CGS PAY` pada `pay.cgs.my.id`). Untuk keamanan, CGS hanya mengambil situs HTTPS publik, membatasi redirect ke origin yang sama, membatasi ukuran respons, dan hanya menyajikan format raster yang diizinkan; SVG dan ikon eksternal diabaikan. Ini sebatas identitas ikon, bukan kontrol logo penuh: aplikasi belum dapat mengatur tema, tata letak, atau domain checkout sendiri. Semua aplikasi juga memakai satu konfigurasi Trakteer utama (`account_key = primary`), bukan akun/merchant Trakteer terpisah per aplikasi. Karena itu, implementasi sekarang tetap **multi-app dengan checkout bersama**, bukan white-label penuh. Login tenant, dashboard tenant, branding checkout yang dapat dikustomisasi, akun provider per aplikasi, dan skema credit masih merupakan rancangan; lihat [`feature-flow-reference-white-label.md`](feature-flow-reference-white-label.md).
 
 ## Alur pembayaran yang berjalan
 
 1. Donatur memilih nominal dan metode pada aplikasi sumber. **Backend aplikasi** mengirim permintaan ke `POST /api/v1/payments/create` dengan API key aplikasi dan `Idempotency-Key`; record key berlaku 48 jam dan retry dalam jendela itu harus memakai key serta payload yang sama. API key tidak dikirim ke browser.
 2. CGS memvalidasi aplikasi, nominal, metode yang tersedia, harga unit kreator Trakteer, dan idempotensi. CGS membuat order/payment lokal berstatus `PENDING` di D1.
-3. CGS meminta sesi pembayaran melalui Trakteer menggunakan konfigurasi kreator utama dan metode yang dipilih. Metode dapat menunjuk gateway partner seperti Xendit atau Midtrans. Pelanggan menerima URL checkout CGS, bukan URL checkout upstream; checkout CGS menampilkan instruksi QR inline bila tersedia. Jika QR tidak dapat ditampilkan, pembuatan checkout gagal dengan aman—pengguna tidak dialihkan ke halaman provider.
-4. Donatur menyelesaikan pembayaran menggunakan instruksi yang tampil. **Pemrosesan dan settlement dana berlangsung di luar CGS** sesuai konfigurasi serta ketentuan Trakteer dan gateway yang dipakai.
+3. CGS meminta sesi pembayaran melalui Trakteer menggunakan konfigurasi kreator utama dan metode yang dipilih. Metode dapat menunjuk gateway partner seperti Xendit atau Midtrans. Pelanggan menerima URL checkout CGS; halaman menampilkan QR inline bila tersedia, atau tombol handoff yang diklik pelanggan untuk URL HTTPS pada host exact `checkout.xendit.co`/`app.midtrans.com`. Halaman status Trakteer, short link, dan host lain tidak dikirim ke browser. Jika tidak ada instruksi aman, pembuatan checkout gagal dengan `trakteer_checkout_unavailable`.
+
+> Syarat Trakteer yang dirujuk pengguna juga menyebut Flip dan iPay88, namun nama di daftar legal tidak mengungkap method ID, protokol pembuatan sesi, host checkout, atau settlement. Source CGS saat ini hanya mengimplementasikan Xendit/Midtrans; Flip/iPay88 tidak boleh dianggap terintegrasi sampai jalur checkout dan webhook-nya diverifikasi.
+
+4. Donatur menyelesaikan pembayaran dengan scan QR atau pada gateway yang dibuka dari tombol tersebut. **Pemrosesan dan settlement dana berlangsung di luar CGS** sesuai konfigurasi serta ketentuan Trakteer dan gateway yang dipakai.
 5. Trakteer mengirim webhook native ke `POST /api/v1/webhooks/trakteer` dengan `X-Webhook-Token`. CGS memverifikasi token, deduplikasi `transaction_id`, lalu mencocokkan referensi payment, nominal gross, mata uang, masa berlaku, dan status lokal `PENDING`. Untuk webhook native, mata uang dianggap `IDR` jika tidak dikirim; bila `status` ada, nilainya harus menunjukkan sukses. Parser memprioritaskan gross `price` dan, jika tidak ada, menerima alias `amount`, `paid_amount`, atau `support_amount` di root atau `data`; `net_amount` hanya untuk audit, bukan dasar settlement. Hanya event yang lolos pemeriksaan yang dapat mengubah payment/order menjadi `PAID`.
 6. CGS mencatat event dan hasilnya di D1, menulis audit, lalu memasukkan callback aplikasi ke outbox. CGS mengirim webhook keluar ke URL aplikasi memakai `whSecret` khusus aplikasi dan `X-CGS-Signature`; retry ditangani oleh outbox/Cron. Aplikasi dapat memakai callback dan API status CGS untuk rekonsiliasi.
 7. `return_url` hanya navigasi setelah pembayaran terkonfirmasi; kembali dari checkout tidak membuktikan pembayaran.
@@ -26,7 +29,7 @@ Ada jalur opsional untuk settlement adapter tepercaya yang mengirim event ternor
 
 D1 CGS menyimpan data aplikasi, order/payment, event, audit, dan antrean callback—bukan saldo uang atau rekening penampung CGS. Source code tidak menjalankan wallet, penyimpanan dana, atau payout atas nama aplikasi. **Alamat tujuan dana, pihak yang secara kontraktual menerima dana, biaya, dan waktu settlement tidak dapat dipastikan hanya dari kode**; konfirmasikan berdasarkan pengaturan akun serta ketentuan Trakteer/gateway. Karena itu, jangan menyebut Trakteer sebagai “rekening sementara” atau menjanjikan aliran dana tertentu tanpa konfirmasi terpisah.
 
-Menurut pernyataan pemilik produk, CGS Pay bukan bagian, afiliasi, atau mitra resmi Trakteer dan tidak mengklaim endorsement Trakteer. Dari sisi implementasi, repository ini memakai client komunitas `@fomnn/trakteer` yang tidak resmi dan endpoint yang tidak terdokumentasi resmi; integrasi dapat berubah atau berhenti berfungsi. Source code sendiri tidak dapat mengaudit hubungan hukum/komersial, sehingga klaim itu tetap merupakan pernyataan operator.
+Menurut pernyataan pemilik produk, CGS Pay bukan bagian, afiliasi, atau mitra resmi Trakteer dan tidak mengklaim endorsement Trakteer. Repository ini memelihara client checkout internal di `src/worker/trakteer-client.ts`, tanpa dependensi runtime ke `@fomnn/trakteer`; client tersebut tetap memakai endpoint Trakteer yang tidak terdokumentasi resmi, sehingga integrasi dapat berubah atau berhenti berfungsi. Source code sendiri tidak dapat mengaudit hubungan hukum/komersial, sehingga klaim itu tetap merupakan pernyataan operator.
 
 ## Tujuan arsitektur dan batas klaim
 
@@ -37,8 +40,9 @@ Yang dibuktikan implementasi adalah CGS menyediakan satu jalur ingress Trakteer 
 ## Source utama yang ditinjau
 
 - `src/worker/payments.ts` — validasi app/idempotensi, pencatatan payment, checkout, dan status.
-- `src/worker/trakteer.ts` — metode/gateway, unit harga, pembuatan sesi, dan instruksi QR.
-- `src/client/Checkout.tsx` — brand checkout CGS serta nama aplikasi penerima.
+- `src/worker/trakteer.ts` — metode/gateway, unit harga, pembuatan sesi, validasi QR, dan sanitasi link gateway.
+- `src/client/Checkout.tsx` — brand checkout CGS, nama aplikasi, instruksi QR atau tombol handoff gateway, ikon situs opsional, dan fallback inisial.
+- `src/worker/application-icon.ts` — discovery/proxy ikon same-origin dengan batas redirect, ukuran, tipe file, dan cache edge.
 - `src/worker/webhooks.ts` — autentikasi ingress, pencocokan settlement, transisi `PAID`, dan audit.
 - `src/worker/outbox.ts` — callback keluar, HMAC per aplikasi, retry, dan Cron.
-- `migrations/0001_initial_schema.sql`–`0004_webhook_endpoint_verification.sql` — skema D1.
+- `migrations/0001_initial_schema.sql`–`0005_application_website_url.sql` — skema D1.

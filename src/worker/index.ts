@@ -2,6 +2,7 @@ import { authenticateAdmin, getAdminSession, issueAdminSession, revokeAdminSessi
 import { createApplication, configureTrakteerConnector, deleteApplication, getAdminOverview, getAdminSettings, getTrakteerConnector, listAdminPayments, listApplications, listAuditLogs, listPaymentEvents, listWebhookDeliveries, updateApplication } from './admin';
 import { HttpError } from './errors';
 import { getAssetLinks } from './assetlinks';
+import { serveApplicationIcon } from './application-icon';
 import { errorResponse, jsonResponse, requestId as getRequestId, withSecurityHeaders } from './http';
 import { createPayment, getCheckoutInfo, getOrderStatus, getPayment, listAppPayments } from './payments';
 import { cleanupExpiredIdempotencyRecords, expirePendingPayments, processPendingDeliveries } from './outbox';
@@ -100,6 +101,12 @@ async function route(request: Request, env: Env, executionContext: ExecutionCont
   if (orderMatch) {
     if (method !== 'GET') throw new HttpError(405, 'method_not_allowed', 'Gunakan GET.');
     return getOrderStatus(request, env, decodePathSegment(orderMatch[1]));
+  }
+
+  const applicationIconMatch = path.match(/^\/api\/v1\/public\/applications\/([^/]+)\/icon$/);
+  if (applicationIconMatch) {
+    if (method !== 'GET') throw new HttpError(405, 'method_not_allowed', 'Gunakan GET.');
+    return serveApplicationIcon(request, env, decodePathSegment(applicationIconMatch[1]));
   }
 
   const checkoutApiMatch = path.match(/^\/api\/v1\/checkout\/([^/]+)$/);

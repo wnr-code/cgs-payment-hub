@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { constantTimeEqual, constantTimeHexEqual, deriveCheckoutToken, encryptSecret, decryptSecret, hmacHex, sha256Hex } from '../../src/worker/crypto';
-import { validateReturnUrl, validateWebhookUrl } from '../../src/worker/validation';
+import { validateApplicationWebsiteUrl, validateReturnUrl, validateWebhookUrl } from '../../src/worker/validation';
 
 const encryptionKey = btoa(String.fromCharCode(...new Uint8Array(32).fill(7)));
 
@@ -40,5 +40,16 @@ describe('webhook and return URL validation', () => {
     expect(() => validateReturnUrl('https://localhost./return')).toThrow();
     expect(() => validateReturnUrl('https://192.168.1.5/return')).toThrow();
     expect(() => validateReturnUrl('https://user:password@example.com/return')).toThrow();
+  });
+
+  it('normalizes an optional public website URL to HTTPS origin only', () => {
+    expect(validateApplicationWebsiteUrl('')).toBeNull();
+    expect(validateApplicationWebsiteUrl('https://quran.example.id/app/home?x=1')).toBe('https://quran.example.id');
+    expect(() => validateApplicationWebsiteUrl('http://quran.example.id')).toThrow();
+    expect(() => validateApplicationWebsiteUrl('https://127.0.0.1')).toThrow();
+    expect(() => validateApplicationWebsiteUrl('https://100.64.0.1')).toThrow();
+    expect(() => validateApplicationWebsiteUrl('https://quran.example.id:8443')).toThrow();
+    expect(() => validateApplicationWebsiteUrl('https://user:password@example.id')).toThrow();
+    expect(() => validateApplicationWebsiteUrl('https://internal.example.local')).toThrow();
   });
 });

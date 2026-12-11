@@ -4,7 +4,7 @@ import { encryptSecret, randomId, randomToken, sha256Hex } from './crypto';
 import { decryptTrakteerConnectorSecrets, encryptTrakteerConnectorSecrets, type TrakteerConnectorSecrets } from './trakteer-secrets';
 import { HttpError } from './errors';
 import { jsonResponse, readJson } from './http';
-import { asRecord, normalizeSlug, optionalString, requiredString, validateWebhookUrl } from './validation';
+import { asRecord, normalizeSlug, optionalString, requiredString, validateApplicationWebsiteUrl, validateWebhookUrl } from './validation';
 import type { AdminAuth, Env } from './types';
 
 function configuredBaseUrl(request: Request, env: Env): string | null {
@@ -93,7 +93,7 @@ export async function getAdminOverview(request: Request, env: Env): Promise<Resp
 export async function listApplications(request: Request, env: Env): Promise<Response> {
   await admin(request, env);
   const rows = await env['bin-pay'].prepare(
-    `SELECT a.id, a.slug, a.prefix, a.name, a.description, a.webhook_url, a.status, a.created_at, a.updated_at,
+    `SELECT a.id, a.slug, a.prefix, a.name, a.description, a.website_url, a.webhook_url, a.status, a.created_at, a.updated_at,
             a.webhook_verification_status, a.webhook_last_tested_at, a.webhook_verified_at,
             a.webhook_last_test_http_status, a.webhook_last_test_latency_ms, a.webhook_last_test_error,
             (SELECT COUNT(*) FROM application_credentials c WHERE c.app_id = a.id AND c.revoked_at IS NULL) AS active_credentials,
@@ -147,6 +147,7 @@ export async function createApplication(request: Request, env: Env, requestId: s
   const description = optionalString(body.description, 'description', 255);
   const slug = normalizeSlug(typeof body.slug === 'string' && body.slug.trim() ? body.slug : name);
   const prefix = validateApplicationPrefix(body.prefix);
+  const websiteUrl = validateApplicationWebsiteUrl(body.website_url);
   const webhookUrl = validateWebhookUrl(body.webhook_url);
   if (!webhookUrl) throw new HttpError(400, 'webhook_url_required', 'Setiap aplikasi aktif memerlukan URL webhook HTTPS publik untuk menerima relay PAID.');
   const duplicate = await env['bin-pay'].prepare('SELECT id FROM applications WHERE slug = ? LIMIT 1')
@@ -164,9 +165,9 @@ export async function createApplication(request: Request, env: Env, requestId: s
   const webhookSecretCiphertext = await encryptSecret(webhookSecret, env.CREDENTIALS_ENCRYPTION_KEY);
   await env['bin-pay'].batch([
     env['bin-pay'].prepare(
-      `INSERT INTO applications (id, slug, prefix, name, description, webhook_url, webhook_secret_ciphertext, status, created_at, updated_at)
-       VALUES (?, ?, ?, ?, ?, ?, ?, 'ACTIVE', ?, ?)`,
-    ).bind(appId, slug, prefix, name, description, webhookUrl, webhookSecretCiphertext, now, now),
+      `INSERT INTO applications (id, slug, prefix, name, description, website_url, webhook_url, webhook_secret_ciphertext, status, created_at, updated_at)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'ACTIVE', ?, ?)`,
+    ).bind(appId, slug, prefix, name, description, websiteUrl, webhookUrl, webhookSecretCiphertext, now, now),
     env['bin-pay'].prepare(
       `INSERT INTO application_credentials (id, app_id, key_prefix, secret_hash, created_at)
        VALUES (?, ?, ?, ?, ?)`,
@@ -177,12 +178,12 @@ export async function createApplication(request: Request, env: Env, requestId: s
     action: 'application.created',
     targetType: 'application',
     targetId: appId,
-    metadata: { slug, prefix, webhook_configured: Boolean(webhookUrl) },
+    metadata: { slug, prefix, website_url_configured: Boolean(websiteUrl), webhook_configured: Boolean(webhookUrl) },
     requestId,
   });
   return jsonResponse({
     application: {
-      id: appId, slug, prefix, name, description, webhook_url: webhookUrl, status: 'ACTIVE',
+      id: appId, slug, prefix, name, description, website_url: websiteUrl, webhook_url: webhookUrl, status: 'ACTIVE',
       webhook_verification_status: 'UNVERIFIED', webhook_last_tested_at: null, webhook_verified_at: null,
       webhook_last_test_http_status: null, webhook_last_test_latency_ms: null, webhook_last_test_error: null,
     },
@@ -197,7 +198,7 @@ export async function createApplication(request: Request, env: Env, requestId: s
 export async function updateApplication(request: Request, env: Env, appId: string, requestId: string): Promise<Response> {
   const actor = await admin(request, env);
   const existing = await env['bin-pay'].prepare(
-    `SELECT id, prefix, name, description, webhook_url, status,
+    `SELECT id, prefix, name, description, website_url, webhook_url, status,
             webhook_verification_status, webhook_last_tested_at, webhook_verified_at,
             webhook_last_test_http_status, webhook_last_test_latency_ms, webhook_last_test_error
      FROM applications WHERE id = ? LIMIT 1`,
@@ -206,6 +207,7 @@ export async function updateApplication(request: Request, env: Env, appId: strin
     prefix: string | null;
     name: string;
     description: string | null;
+    website_url: string | null;
     webhook_url: string | null;
     status: string;
     webhook_verification_status: string;
@@ -231,6 +233,7 @@ export async function updateApplication(request: Request, env: Env, appId: strin
       .bind(prefix, appId).first<{ id: string }>();
     if (duplicatePrefix) throw new HttpError(409, 'prefix_conflict', 'Prefix aplikasi sudah digunakan.');
   }
+  const websiteUrl = body.website_url === undefined ? existing.website_url : validateApplicationWebsiteUrl(body.website_url);
   const webhookUrl = body.webhook_url === undefined ? existing.webhook_url : validateWebhookUrl(body.webhook_url);
   if (statusValue === 'ACTIVE' && !webhookUrl) {
     throw new HttpError(400, 'webhook_url_required', 'Aplikasi aktif memerlukan URL webhook HTTPS publik untuk menerima relay PAID.');
@@ -249,12 +252,12 @@ export async function updateApplication(request: Request, env: Env, appId: strin
     };
   await env['bin-pay'].prepare(
     `UPDATE applications
-     SET prefix = ?, name = ?, description = ?, webhook_url = ?, status = ?,
+     SET prefix = ?, name = ?, description = ?, website_url = ?, webhook_url = ?, status = ?,
          webhook_verification_status = ?, webhook_last_tested_at = ?, webhook_verified_at = ?,
          webhook_last_test_http_status = ?, webhook_last_test_latency_ms = ?, webhook_last_test_error = ?,
          updated_at = ?
      WHERE id = ?`,
-  ).bind(prefix, name, description, webhookUrl, statusValue, verificationStatus,
+  ).bind(prefix, name, description, websiteUrl, webhookUrl, statusValue, verificationStatus,
     verificationTest.testedAt, verificationTest.verifiedAt, verificationTest.httpStatus,
     verificationTest.latencyMs, verificationTest.error, now, appId).run();
   await writeAudit(env, {
@@ -265,6 +268,7 @@ export async function updateApplication(request: Request, env: Env, appId: strin
     metadata: {
       prefix,
       status: statusValue,
+      website_url_changed: websiteUrl !== existing.website_url,
       webhook_configured: Boolean(webhookUrl),
       webhook_url_changed: webhookUrlChanged,
       webhook_verification_status: verificationStatus,
@@ -272,7 +276,7 @@ export async function updateApplication(request: Request, env: Env, appId: strin
     requestId,
   });
   return jsonResponse({ application: {
-    id: appId, prefix, name, description, webhook_url: webhookUrl, status: statusValue,
+    id: appId, prefix, name, description, website_url: websiteUrl, webhook_url: webhookUrl, status: statusValue,
     webhook_verification_status: verificationStatus,
     webhook_last_tested_at: verificationTest.testedAt,
     webhook_verified_at: verificationTest.verifiedAt,
