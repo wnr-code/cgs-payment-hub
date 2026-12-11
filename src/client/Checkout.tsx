@@ -104,12 +104,8 @@ export default function Checkout() {
   const showApplicationIcon = Boolean(applicationIconUrl && applicationIconUrl !== failedApplicationIconUrl);
   const amountDisplay = resolveCheckoutAmount(instructions, info?.amount ?? 0);
   const displayedAmount = amountDisplay.amount;
-  const qrReferenceAmount = instructions?.total_price ?? info?.amount ?? 0;
-  const qrAmountDifference = amountDisplay.source === 'qr' ? displayedAmount - qrReferenceAmount : 0;
-  const qrAmountDiffers = amountDisplay.source === 'qr' && qrAmountDifference !== 0;
-  const qrReferenceLabel = instructions?.total_price !== null && instructions?.total_price !== undefined
-    ? 'perkiraan total Trakteer'
-    : 'nominal transaksi';
+  const qrAmountDifference = amountDisplay.qrDifference ?? 0;
+  const qrAmountDiffers = amountDisplay.qrDifference !== null && amountDisplay.qrDifference !== 0;
 
   return <main className="checkout-page">
     <header className="checkout-header">
@@ -142,7 +138,7 @@ export default function Checkout() {
                 : info.description || 'Pembayaran melalui CGS Payment Hub'}</small>
               {qrAmountDiffers && <div className="checkout-amount-warning" role="status">
                 <AlertTriangle size={15} />
-                <span>QR mencantumkan {formatCurrency(displayedAmount, info.currency)}, {qrAmountDifference > 0 ? 'lebih tinggi' : 'lebih rendah'} {formatCurrency(Math.abs(qrAmountDifference), info.currency)} daripada {qrReferenceLabel}. Cocokkan nominal di aplikasi pembayaran sebelum konfirmasi.</span>
+                <span>Nominal QR {qrAmountDifference > 0 ? 'lebih tinggi' : 'lebih rendah'} {formatCurrency(Math.abs(qrAmountDifference), info.currency)} daripada nominal transaksi {formatCurrency(instructions?.amount ?? info.amount, info.currency)}. Gunakan nominal QR di atas sebagai acuan dan cocokkan biaya akhir sebelum konfirmasi.</span>
               </div>}
             </div>
             <div className={`checkout-status ${isPaid ? 'checkout-status--paid' : isPending ? 'checkout-status--pending' : 'checkout-status--closed'}`}>
@@ -170,9 +166,7 @@ export default function Checkout() {
             {isPending && instructions && <div className="provider-instructions">
               <span>Metode pembayaran · {instructions.payment_method_label}</span>
               {gatewayLabel(instructions.gateway) && <span>Gateway pembayaran · {gatewayLabel(instructions.gateway)}</span>}
-              {amountDisplay.source === 'qr' && instructions.total_price !== null && instructions.total_price !== displayedAmount &&
-                <span>Perkiraan total Trakteer · {formatCurrency(instructions.total_price, info.currency)}</span>}
-              {instructions.estimated_fee !== null && instructions.estimated_fee > 0 &&
+              {amountDisplay.showTrakteerPreview && instructions.estimated_fee !== null && instructions.estimated_fee > 0 &&
                 <span>Perkiraan biaya provider · {formatCurrency(instructions.estimated_fee, info.currency)}</span>}
               {instructions.qr_string
                 ? <div className="checkout-qr"><QRCodeSVG value={instructions.qr_string} size={220} level="M" includeMargin /><small>Scan QR menggunakan aplikasi pembayaran. Cocokkan nominal sebelum menyetujui.</small></div>
@@ -182,7 +176,7 @@ export default function Checkout() {
                   </a>
                   : <p className="provider-total-note">Instruksi QR atau tautan gateway terverifikasi belum tersedia. Jangan membayar melalui tautan yang tidak tercantum di halaman ini.</p>}
               {instructions.qr_string && (amountDisplay.source === 'qr'
-                ? <small className="provider-total-note">Nominal utama di atas dibaca dari jumlah yang tertanam di QRIS. Aplikasi pembayaran dapat menambahkan biaya terpisah; periksa total sebelum konfirmasi.</small>
+                ? <small className="provider-total-note">Nominal utama di atas dibaca langsung dari QRIS. Pratinjau biaya Trakteer tidak dipakai sebagai nominal QR; aplikasi pembayaran mungkin menambahkan biaya terpisah.</small>
                 : <small className="provider-total-note">CGS tidak dapat memverifikasi nominal yang tertanam di QR ini. Periksa jumlah di aplikasi setelah scan; jangan bayar jika berbeda dari nominal yang disepakati.</small>)}
               {!instructions.qr_string && instructions.total_price !== null &&
                 <small className="provider-total-note">Total dari Trakteer adalah perkiraan; ikuti jumlah akhir yang ditampilkan oleh halaman gateway sebelum membayar.</small>}
