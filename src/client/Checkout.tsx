@@ -71,9 +71,7 @@ export default function Checkout() {
   const [failedApplicationIconUrl, setFailedApplicationIconUrl] = useState('');
   const [qrDownloadError, setQrDownloadError] = useState('');
   const qrCanvasRef = useRef<HTMLCanvasElement | null>(null);
-  const qrBrandLogoRef = useRef<HTMLImageElement | null>(null);
-  const qrSquareLogoRef = useRef<HTMLImageElement | null>(null);
-  const qrHorizontalLogoRef = useRef<HTMLImageElement | null>(null);
+  const qrDownloadLogoRef = useRef<HTMLImageElement | null>(null);
 
   const refresh = useCallback(async () => {
     if (!token) {
@@ -112,14 +110,12 @@ export default function Checkout() {
 
   function downloadQris() {
     const qrCanvas = qrCanvasRef.current;
-    const squareLogo = qrSquareLogoRef.current;
-    const horizontalLogo = qrHorizontalLogoRef.current;
+    const logo = qrDownloadLogoRef.current;
     if (!qrCanvas || !qrCanvas.width || !qrCanvas.height) {
       setQrDownloadError('QRIS belum siap diunduh.');
       return;
     }
-    if (!squareLogo?.complete || !squareLogo.naturalWidth || !squareLogo.naturalHeight ||
-      !horizontalLogo?.complete || !horizontalLogo.naturalWidth || !horizontalLogo.naturalHeight) {
+    if (!logo?.complete || !logo.naturalWidth || !logo.naturalHeight) {
       setQrDownloadError('Logo belum siap. Coba unduh QRIS lagi sebentar.');
       return;
     }
@@ -128,18 +124,13 @@ export default function Checkout() {
       const scale = 2;
       const padding = 48;
       const qrSize = Math.min(qrCanvas.width, qrCanvas.height) * scale;
-      const logoRowHeight = 300;
-      const logoGap = 18;
-      const titleHeight = 52;
-      const subtitleHeight = 28;
+      const logoMaxWidth = qrSize;
+      const logoMaxHeight = 400;
       const captionHeight = 32;
-      const gapAfterLogos = 22;
-      const gapAfterTitle = 8;
       const gapBeforeQr = 26;
       const gapAfterQr = 22;
       const width = qrSize + padding * 2;
-      const logoSlotWidth = (qrSize - logoGap) / 2;
-      const height = padding * 2 + logoRowHeight + gapAfterLogos + titleHeight + gapAfterTitle + subtitleHeight + gapBeforeQr + qrSize + gapAfterQr + captionHeight;
+      const height = padding * 2 + logoMaxHeight + gapBeforeQr + qrSize + gapAfterQr + captionHeight;
       const brandedCanvas = document.createElement('canvas');
       brandedCanvas.width = width;
       brandedCanvas.height = height;
@@ -152,48 +143,24 @@ export default function Checkout() {
       context.lineWidth = 2;
       context.strokeRect(1, 1, width - 2, height - 2);
 
+      const logoScale = Math.min(logoMaxWidth / logo.naturalWidth, logoMaxHeight / logo.naturalHeight);
+      const logoWidth = logo.naturalWidth * logoScale;
+      const logoHeight = logo.naturalHeight * logoScale;
       let y = padding;
-      const drawLogoContain = (image: HTMLImageElement, x: number) => {
-        const logoScale = Math.min(logoSlotWidth / image.naturalWidth, logoRowHeight / image.naturalHeight);
-        const logoWidth = image.naturalWidth * logoScale;
-        const logoHeight = image.naturalHeight * logoScale;
-        context.drawImage(image, x + (logoSlotWidth - logoWidth) / 2, y + (logoRowHeight - logoHeight) / 2, logoWidth, logoHeight);
-      };
       context.imageSmoothingEnabled = true;
       context.imageSmoothingQuality = 'high';
-      drawLogoContain(squareLogo, padding);
-      drawLogoContain(horizontalLogo, padding + logoSlotWidth + logoGap);
-      y += logoRowHeight + gapAfterLogos;
+      context.drawImage(logo, (width - logoWidth) / 2, y + (logoMaxHeight - logoHeight) / 2, logoWidth, logoHeight);
+      y += logoMaxHeight + gapBeforeQr;
 
-      const titleBaseline = y + titleHeight / 2;
-      context.font = '700 42px Arial, sans-serif';
-      context.textBaseline = 'middle';
-      const bridgeText = 'BRIDGE';
-      const payText = 'CGSPAY';
-      const titleGap = 13;
-      const bridgeWidth = context.measureText(bridgeText).width;
-      const payWidth = context.measureText(payText).width;
-      const titleStart = (width - bridgeWidth - titleGap - payWidth) / 2;
-      context.textAlign = 'left';
-      context.fillStyle = '#102b4c';
-      context.fillText(bridgeText, titleStart, titleBaseline);
-      context.fillStyle = '#087fbe';
-      context.fillText(payText, titleStart + bridgeWidth + titleGap, titleBaseline);
-      y += titleHeight;
-
-      context.font = '600 20px Arial, sans-serif';
-      context.textAlign = 'center';
-      context.fillStyle = '#526b80';
-      context.fillText('PAYMENT HUB', width / 2, y + subtitleHeight / 2);
-      y += subtitleHeight + gapBeforeQr;
-
-      // Copy the provider QR canvas unchanged; the selected logo artwork stays outside its matrix.
+      // Copy the provider QR canvas unchanged; the selected logo stays outside its matrix.
       context.imageSmoothingEnabled = false;
       context.drawImage(qrCanvas, (width - qrSize) / 2, y, qrSize, qrSize);
       context.imageSmoothingEnabled = true;
       y += qrSize + gapAfterQr;
 
       context.font = '500 18px Arial, sans-serif';
+      context.textAlign = 'center';
+      context.textBaseline = 'middle';
       context.fillStyle = '#526b80';
       context.fillText('Scan QRIS untuk membayar', width / 2, y + captionHeight / 2);
 
@@ -284,11 +251,8 @@ export default function Checkout() {
               {instructions.qr_string
                 ? <div className="checkout-qr">
                   <div className="checkout-qr-brand">
-                    <img ref={qrBrandLogoRef} src="/bridge-cgspay-logo.png" alt="" />
-                    <span><strong>BRIDGE <em>CGSPAY</em></strong><small>PAYMENT HUB</small></span>
+                    <img ref={qrDownloadLogoRef} src="/bridge-cgspay-logo-primary.webp" alt="BRIDGE CGS PAY Payment Hub" />
                   </div>
-                  <img ref={qrSquareLogoRef} src="/bridge-cgspay-logo-square.webp" alt="" aria-hidden="true" hidden />
-                  <img ref={qrHorizontalLogoRef} src="/bridge-cgspay-logo-horizontal.webp" alt="" aria-hidden="true" hidden />
                   <div className="checkout-qr-code">
                     {/* Keep the provider payload unmodified; branding stays outside the QR matrix. */}
                     <QRCodeCanvas ref={qrCanvasRef} value={instructions.qr_string} size={300} level="M" includeMargin title="Kode QRIS untuk pembayaran" />
