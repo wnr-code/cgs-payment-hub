@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useState } from 'react';
 import { QRCodeSVG } from 'qrcode.react';
 import { AlertTriangle, ArrowUpRight, CheckCircle2, Clock3, LockKeyhole, RefreshCw, ShieldCheck } from 'lucide-react';
+import { resolveCheckoutAmount } from './checkout-amount';
 
 interface PaymentInstructions {
   provider: 'trakteer';
@@ -13,6 +14,7 @@ interface PaymentInstructions {
   amount: number;
   total_price: number | null;
   estimated_fee: number | null;
+  qr_amount?: number | null;
   checkout_url: string | null;
   qr_string: string | null;
 }
@@ -100,7 +102,14 @@ export default function Checkout() {
   const providerCheckoutMode = instructions?.qr_string ? 'qr' : instructions?.checkout_url ? 'gateway' : null;
   const applicationIconUrl = info?.application_icon_url ?? null;
   const showApplicationIcon = Boolean(applicationIconUrl && applicationIconUrl !== failedApplicationIconUrl);
-  const displayedAmount = instructions?.total_price ?? info?.amount ?? 0;
+  const amountDisplay = resolveCheckoutAmount(instructions, info?.amount ?? 0);
+  const displayedAmount = amountDisplay.amount;
+  const qrReferenceAmount = instructions?.total_price ?? info?.amount ?? 0;
+  const qrAmountDifference = amountDisplay.source === 'qr' ? displayedAmount - qrReferenceAmount : 0;
+  const qrAmountDiffers = amountDisplay.source === 'qr' && qrAmountDifference !== 0;
+  const qrReferenceLabel = instructions?.total_price !== null && instructions?.total_price !== undefined
+    ? 'perkiraan total Trakteer'
+    : 'nominal transaksi';
 
   return <main className="checkout-page">
     <header className="checkout-header">
@@ -126,11 +135,15 @@ export default function Checkout() {
               <div><span>PEMBAYARAN UNTUK</span><strong>{info.application_name}</strong></div>
             </div>
             <div className="checkout-amount">
-              <span>{instructions?.total_price ? 'Perkiraan total transfer' : 'Nominal pembayaran'}</span>
+              <span>{amountDisplay.label}</span>
               <strong>{formatCurrency(displayedAmount, info.currency)}</strong>
               <small>{instructions
                 ? `${instructions.payment_method_label} · nominal transaksi ${formatCurrency(instructions.amount, info.currency)}${info.requested_amount !== info.amount ? ` · nominal diminta ${formatCurrency(info.requested_amount, info.currency)}` : ''}`
                 : info.description || 'Pembayaran melalui CGS Payment Hub'}</small>
+              {qrAmountDiffers && <div className="checkout-amount-warning" role="status">
+                <AlertTriangle size={15} />
+                <span>QR mencantumkan {formatCurrency(displayedAmount, info.currency)}, {qrAmountDifference > 0 ? 'lebih tinggi' : 'lebih rendah'} {formatCurrency(Math.abs(qrAmountDifference), info.currency)} daripada {qrReferenceLabel}. Cocokkan nominal di aplikasi pembayaran sebelum konfirmasi.</span>
+              </div>}
             </div>
             <div className={`checkout-status ${isPaid ? 'checkout-status--paid' : isPending ? 'checkout-status--pending' : 'checkout-status--closed'}`}>
               {isPaid ? <CheckCircle2 size={20} /> : isPending ? <Clock3 size={20} /> : <AlertTriangle size={20} />}
@@ -148,7 +161,7 @@ export default function Checkout() {
               <div>
                 <strong>{providerCheckoutMode === 'qr' ? 'Instruksi QR tersedia' : providerCheckoutMode === 'gateway' ? 'Checkout gateway tersedia' : 'Instruksi pembayaran belum tersedia'}</strong>
                 <p>{providerCheckoutMode === 'qr'
-                  ? 'Scan QR dari aplikasi pembayaran yang didukung. Status CGS diperbarui setelah webhook Trakteer terautentikasi.'
+                  ? 'Scan QR dari aplikasi pembayaran yang didukung. Cocokkan nominal yang muncul sebelum konfirmasi; status CGS diperbarui setelah webhook Trakteer terautentikasi.'
                   : providerCheckoutMode === 'gateway'
                     ? 'Lanjutkan melalui halaman gateway terverifikasi yang dibuka di tab baru. Checkout CGS tetap terbuka untuk memeriksa status; status PAID hanya berasal dari webhook terautentikasi.'
                     : 'Sesi pembayaran belum siap ditampilkan di checkout CGS. Segarkan halaman atau hubungi aplikasi penerima.'}</p>
@@ -157,16 +170,22 @@ export default function Checkout() {
             {isPending && instructions && <div className="provider-instructions">
               <span>Metode pembayaran · {instructions.payment_method_label}</span>
               {gatewayLabel(instructions.gateway) && <span>Gateway pembayaran · {gatewayLabel(instructions.gateway)}</span>}
+              {amountDisplay.source === 'qr' && instructions.total_price !== null && instructions.total_price !== displayedAmount &&
+                <span>Perkiraan total Trakteer · {formatCurrency(instructions.total_price, info.currency)}</span>}
               {instructions.estimated_fee !== null && instructions.estimated_fee > 0 &&
                 <span>Perkiraan biaya provider · {formatCurrency(instructions.estimated_fee, info.currency)}</span>}
               {instructions.qr_string
-                ? <div className="checkout-qr"><QRCodeSVG value={instructions.qr_string} size={220} level="M" includeMargin /><small>Scan QR menggunakan aplikasi pembayaran yang didukung.</small></div>
+                ? <div className="checkout-qr"><QRCodeSVG value={instructions.qr_string} size={220} level="M" includeMargin /><small>Scan QR menggunakan aplikasi pembayaran. Cocokkan nominal sebelum menyetujui.</small></div>
                 : instructions.checkout_url
                   ? <a className="button button--primary provider-pay-link" href={instructions.checkout_url} target="_blank" rel="noopener noreferrer" referrerPolicy="no-referrer">
                     <ArrowUpRight size={16} /> Lanjutkan via {gatewayLabel(instructions.gateway) || 'gateway pembayaran'}
                   </a>
                   : <p className="provider-total-note">Instruksi QR atau tautan gateway terverifikasi belum tersedia. Jangan membayar melalui tautan yang tidak tercantum di halaman ini.</p>}
-              {instructions.total_price && <small className="provider-total-note">Perkiraan total termasuk biaya yang dilaporkan Trakteer; nominal akhir terlihat pada instruksi pembayaran.</small>}
+              {instructions.qr_string && (amountDisplay.source === 'qr'
+                ? <small className="provider-total-note">Nominal utama di atas dibaca dari jumlah yang tertanam di QRIS. Aplikasi pembayaran dapat menambahkan biaya terpisah; periksa total sebelum konfirmasi.</small>
+                : <small className="provider-total-note">CGS tidak dapat memverifikasi nominal yang tertanam di QR ini. Periksa jumlah di aplikasi setelah scan; jangan bayar jika berbeda dari nominal yang disepakati.</small>)}
+              {!instructions.qr_string && instructions.total_price !== null &&
+                <small className="provider-total-note">Total dari Trakteer adalah perkiraan; ikuti jumlah akhir yang ditampilkan oleh halaman gateway sebelum membayar.</small>}
             </div>}
             {isPaid && info.return_url && <div className="checkout-return">
               <a className="button button--primary" href={info.return_url} rel="noreferrer"><ArrowUpRight size={15} /> Kembali ke aplikasi</a>

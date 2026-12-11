@@ -10,6 +10,7 @@ import {
   type TrakteerPaymentMethod,
 } from './trakteer-client';
 import { HttpError } from './errors';
+import { getQrisAmount } from './qris';
 
 const PAYMENT_METHODS = new Set(['xendit', 'midtrans']);
 // The internal client calls these two Trakteer hosts directly. Redirects may reach only
@@ -201,6 +202,8 @@ export interface TrakteerPaymentInstructions {
   amount: number;
   total_price: number | null;
   estimated_fee: number | null;
+  /** Amount encoded in the verified EMVCo QR payload; a payer app may add a separate fee. */
+  qr_amount: number | null;
   /** Only a non-Trakteer hosted gateway URL may be shown as an external option. */
   checkout_url: string | null;
   qr_string: string | null;
@@ -555,6 +558,7 @@ export async function createTrakteerSession(
     const inlineQr = typeof qrString === 'string' && qrString.length <= 2000 && /^[\x20-\x7E]+$/.test(qrString)
       ? qrString
       : null;
+    const qrAmount = getQrisAmount(inlineQr);
     const gatewayCheckoutUrl = inlineQr ? null : sanitizeGatewayCheckoutUrl(url.toString());
 
     return {
@@ -568,6 +572,7 @@ export async function createTrakteerSession(
       amount: input.plan.amount,
       total_price: totalPrice,
       estimated_fee: estimatedFee,
+      qr_amount: qrAmount,
       checkout_url: gatewayCheckoutUrl,
       qr_string: inlineQr,
     };
