@@ -37,7 +37,7 @@ code, pre, .mono { font-family: var(--mono); }
 .brand-mark { width: 39px; height: 39px; display: grid; place-items: center; border: 1px solid rgba(84, 224, 191, .34); border-radius: 12px; background: linear-gradient(145deg, rgba(84, 224, 191, .16), rgba(105, 191, 255, .1)); color: var(--teal); box-shadow: 0 0 24px rgba(84, 224, 191, .08); }
 .brand-lockup strong, .checkout-brand strong { display: block; color: #f1f7ff; font: 700 18px/1 var(--display); letter-spacing: -.8px; }
 .brand-lockup strong span, .checkout-brand strong span { color: var(--teal); }
-.brand-lockup small, .checkout-brand small { display: block; margin-top: 5px; color: #8295a9; font: 500 8px/1 var(--mono); letter-spacing: 1.8px; }
+.brand-lockup small { display: block; margin-top: 5px; color: #8295a9; font: 500 8px/1 var(--mono); letter-spacing: 1.8px; }
 .mobile-close { display: none; margin-left: auto; border: 0; background: transparent; color: var(--muted); }
 .workspace-switch { min-height: 59px; display: flex; align-items: center; gap: 10px; padding: 9px 10px; border: 1px solid var(--line); border-radius: 13px; background: rgba(20, 37, 55, .61); }
 .workspace-avatar { width: 30px; height: 30px; display: grid; place-items: center; border-radius: 9px; background: #193747; color: #8be4d2; font: 700 14px var(--display); }
@@ -192,7 +192,7 @@ td code { color: #a9c6dc; font-size: 8px; white-space: nowrap; }
 /* Checkout surface — intentionally stays on the CGS domain. */
 .checkout-page { min-height: 100vh; padding: 0 20px 26px; background: radial-gradient(ellipse at 50% 10%, rgba(30, 87, 89, .18), transparent 42%), #07111e; color: var(--text); }
 .checkout-header { max-width: 990px; height: 76px; display: flex; align-items: center; justify-content: space-between; margin: 0 auto; border-bottom: 1px solid var(--line); }
-.checkout-brand { display: inline-flex; align-items: center; gap: 10px; color: inherit; text-decoration: none; }.checkout-brand .brand-mark { width: 36px; height: 36px; }.checkout-brand strong { font-size: 16px; }.checkout-secure { display: inline-flex; align-items: center; gap: 7px; color: #85a69f; font: 9px var(--mono); letter-spacing: .8px; }.checkout-secure svg { color: var(--teal); }
+.checkout-brand { display: inline-flex; align-items: center; min-width: 0; color: inherit; text-decoration: none; }.checkout-brand-logo { display: block; width: min(142px, 38vw); max-height: 62px; object-fit: contain; }.checkout-secure { display: inline-flex; align-items: center; gap: 7px; color: #85a69f; font: 9px var(--mono); letter-spacing: .8px; }.checkout-secure svg { color: var(--teal); }
 .checkout-card { max-width: 505px; margin: 37px auto 24px; padding: 24px; border: 1px solid rgba(133,166,189,.18); border-radius: 17px; background: linear-gradient(145deg, rgba(13,29,45,.98), rgba(8,21,35,.99)); box-shadow: 0 25px 80px rgba(0,0,0,.25); }
 .checkout-topline { display: flex; align-items: center; justify-content: space-between; padding-bottom: 15px; border-bottom: 1px solid var(--line); color: #748da2; font: 9px var(--mono); letter-spacing: .85px; }.no-redirect { display: inline-flex; align-items: center; gap: 5px; color: #77d7bd; }
 .checkout-merchant { display: flex; align-items: center; gap: 11px; margin: 21px 0; }.merchant-logo { width: 43px; height: 43px; display: grid; place-items: center; border: 1px solid rgba(105,191,255,.26); border-radius: 13px; background: linear-gradient(145deg, rgba(105,191,255,.16), rgba(84,224,191,.09)); color: #b5e8fc; font: 700 12px var(--mono); }.checkout-merchant span { display: block; color: #6f8296; font: 8px var(--mono); letter-spacing: .7px; }.checkout-merchant strong { display: block; margin-top: 4px; color: #e3eef7; font: 600 13px var(--display); }.checkout-amount { padding: 16px 0 18px; border-top: 1px solid rgba(156,180,207,.08); border-bottom: 1px solid rgba(156,180,207,.08); }.checkout-amount > span { display: block; color: #8598ab; font-size: 10px; }.checkout-amount > strong { display: block; margin-top: 7px; color: #f1f7ff; font: 600 30px/1.1 var(--display); letter-spacing: -1px; }.checkout-amount > small { display: block; margin-top: 7px; color: #76899e; font-size: 9px; }
@@ -325,7 +325,6 @@ td code { color: #a9c6dc; font-size: 8px; white-space: nowrap; }
   .app-footer { font-size: 11px; line-height: 1.5; }
 
   .checkout-secure, .checkout-topline { font-size: 11px; }
-  .checkout-brand small { font-size: 10px; }
   .checkout-merchant span { font-size: 10px; }
   .checkout-merchant strong { font-size: 15px; }
   .checkout-amount > span { font-size: 13px; }
