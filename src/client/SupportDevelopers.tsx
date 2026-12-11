@@ -21,7 +21,7 @@ interface SupportInfo {
   creator_handle: string;
   unit_price: number;
   currency: 'IDR';
-  payment_method: 'qris';
+  payment_method: 'midtrans-qris';
   payment_method_label: string;
   min_units: number;
   max_units: number;
@@ -55,7 +55,7 @@ export default function SupportDevelopers() {
         if (!Number.isSafeInteger(payload.unit_price) || payload.unit_price <= 0 ||
             !Number.isSafeInteger(payload.min_units) || payload.min_units < 1 ||
             !Number.isSafeInteger(payload.max_units) || payload.max_units < payload.min_units ||
-            payload.payment_method !== 'qris' || payload.checkout_mode !== 'inline_qris') {
+            payload.payment_method !== 'midtrans-qris' || payload.checkout_mode !== 'inline_qris') {
           throw new Error('Konfigurasi checkout dukungan tidak valid.');
         }
         if (mounted) {
@@ -88,7 +88,7 @@ export default function SupportDevelopers() {
     if (!idempotencyKey.current) idempotencyKey.current = `support-${crypto.randomUUID()}`;
 
     try {
-      const { response, payload } = await createSupportPaymentIntent(amount, idempotencyKey.current);
+      const { response, payload } = await createSupportPaymentIntent(amount, supportInfo.payment_method, idempotencyKey.current);
       if (!response.ok) {
         idempotencyKey.current = '';
         throw new Error(payload.error?.message || 'Checkout dukungan gagal dibuat.');
@@ -99,7 +99,7 @@ export default function SupportDevelopers() {
       }
       if (payload.amount !== amount || payload.requested_amount !== amount || payload.status !== 'PENDING' ||
           !payload.provider_checkout_ready || !payload.payment_instructions ||
-          payload.payment_instructions.payment_method !== 'qris' || !payload.payment_instructions.qr_string ||
+          payload.payment_instructions.payment_method !== supportInfo.payment_method || !payload.payment_instructions.qr_string ||
           payload.payment_instructions.checkout_url || !payload.checkout_url) {
         throw new Error('QRIS inline belum tersedia untuk nominal ini. Intent yang sama dipertahankan agar tidak membuat transaksi duplikat.');
       }

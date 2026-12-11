@@ -1,6 +1,6 @@
 import { HttpError } from './errors';
 import { jsonResponse } from './http';
-import { createPaymentForApp } from './payments';
+import { createPaymentForApp, PUBLIC_SUPPORT_PAYMENT_METHOD_ID } from './payments';
 import { getSupportedTrakteerMethod, getTrakteerUnitPrice } from './trakteer';
 import type { AppAuth, Env } from './types';
 
@@ -48,7 +48,7 @@ async function supportConfiguration(env: Env, requestId?: string): Promise<Suppo
   }
 
   const [method, unitPrice] = await Promise.all([
-    getSupportedTrakteerMethod('qris', requestId),
+    getSupportedTrakteerMethod(PUBLIC_SUPPORT_PAYMENT_METHOD_ID, requestId),
     getTrakteerUnitPrice(SUPPORT_CREATOR_USER_ID, requestId),
   ]);
   if (!Number.isSafeInteger(unitPrice) || unitPrice <= 0 || unitPrice > MAX_PAYMENT_AMOUNT) {
@@ -84,7 +84,7 @@ export async function getPublicSupportInfo(env: Env, requestId?: string): Promis
     creator_handle: SUPPORT_CREATOR_HANDLE,
     unit_price: support.unitPrice,
     currency: 'IDR',
-    payment_method: 'qris',
+    payment_method: PUBLIC_SUPPORT_PAYMENT_METHOD_ID,
     payment_method_label: support.paymentMethodLabel,
     min_units: support.minUnits,
     max_units: support.maxUnits,

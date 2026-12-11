@@ -21,12 +21,12 @@ describe('Support Developers payment intent recovery', () => {
         checkout_url: 'https://pay.cgs.my.id/checkout/cgs-checkout-token',
         status: 'PENDING',
         provider_checkout_ready: true,
-        payment_instructions: { payment_method: 'qris', qr_string: '000201test', checkout_url: null },
+        payment_instructions: { payment_method: 'midtrans-qris', qr_string: '000201test', checkout_url: null },
       }, 201),
     ];
     const fetcher = vi.fn(async (_input: RequestInfo | URL, _init?: RequestInit) => responses.shift()!);
 
-    const resultPromise = createSupportPaymentIntent(5000, 'support-idem-key-123', fetcher as typeof fetch);
+    const resultPromise = createSupportPaymentIntent(5000, 'midtrans-qris', 'support-idem-key-123', fetcher as typeof fetch);
     await vi.runAllTimersAsync();
     const result = await resultPromise;
 
@@ -37,6 +37,11 @@ describe('Support Developers payment intent recovery', () => {
     const secondInit = fetcher.mock.calls[1]?.[1];
     expect(firstInit?.headers).toEqual(secondInit?.headers);
     expect(firstInit?.headers).toMatchObject({ 'idempotency-key': 'support-idem-key-123' });
+    expect(JSON.parse(String(firstInit?.body))).toEqual({
+      amount: 5000,
+      currency: 'IDR',
+      payment_method: 'midtrans-qris',
+    });
   });
 
   it('bounds retries and returns a still-pending intent instead of making a new key', async () => {
@@ -44,7 +49,7 @@ describe('Support Developers payment intent recovery', () => {
     const fetcher = vi.fn(async (_input: RequestInfo | URL, _init?: RequestInit) =>
       jsonResponse({ status: 'PENDING', provider_checkout_ready: false }, 202));
 
-    const resultPromise = createSupportPaymentIntent(5000, 'support-idem-key-456', fetcher as typeof fetch);
+    const resultPromise = createSupportPaymentIntent(5000, 'midtrans-qris', 'support-idem-key-456', fetcher as typeof fetch);
     await vi.runAllTimersAsync();
     const result = await resultPromise;
 

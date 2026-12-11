@@ -49,7 +49,7 @@ const executionContext = {} as unknown as ExecutionContext;
 describe('public Support Developers checkout', () => {
   beforeEach(() => {
     vi.clearAllMocks();
-    supportMocks.getSupportedTrakteerMethod.mockResolvedValue({ id: 'qris', label: 'QRIS', min_price: 1000, max_price: null });
+    supportMocks.getSupportedTrakteerMethod.mockResolvedValue({ id: 'midtrans-qris', label: 'QRIS', min_price: 1000, max_price: null });
     supportMocks.getTrakteerUnitPrice.mockResolvedValue(5000);
     supportMocks.createPaymentForApp.mockResolvedValue(new Response(JSON.stringify({
       payment_id: 'pay_support_test',
@@ -58,7 +58,7 @@ describe('public Support Developers checkout', () => {
       status: 'PENDING',
       checkout_url: 'https://pay.cgs.my.id/checkout/support-test',
       provider_checkout_ready: true,
-      payment_instructions: { payment_method: 'qris', qr_string: '000201test' },
+      payment_instructions: { payment_method: 'midtrans-qris', qr_string: '000201test' },
     }), { headers: { 'content-type': 'application/json' } }));
   });
 
@@ -75,19 +75,20 @@ describe('public Support Developers checkout', () => {
       creator_handle: '@lanteraku',
       unit_price: 5000,
       currency: 'IDR',
-      payment_method: 'qris',
+      payment_method: 'midtrans-qris',
       payment_method_label: 'QRIS',
       min_units: 1,
       max_units: 20,
       checkout_mode: 'inline_qris',
     });
+    expect(supportMocks.getSupportedTrakteerMethod).toHaveBeenCalledWith('midtrans-qris', expect.any(String));
     expect(supportMocks.getTrakteerUnitPrice).toHaveBeenCalledWith('q07y4nvqzmk03wkx', expect.any(String));
   });
 
   it('reports a QRIS-safe unit range when provider limits exceed the creator unit price', async () => {
     const { env } = supportEnv();
     supportMocks.getSupportedTrakteerMethod.mockResolvedValueOnce({
-      id: 'qris', label: 'QRIS', min_price: 6000, max_price: 12000,
+      id: 'midtrans-qris', label: 'QRIS', min_price: 6000, max_price: 12000,
     });
 
     const response = await worker.fetch(
@@ -107,7 +108,7 @@ describe('public Support Developers checkout', () => {
   it('fails closed when no whole creator unit fits the QRIS method limits', async () => {
     const { env } = supportEnv();
     supportMocks.getSupportedTrakteerMethod.mockResolvedValueOnce({
-      id: 'qris', label: 'QRIS', min_price: 6000, max_price: 9000,
+      id: 'midtrans-qris', label: 'QRIS', min_price: 6000, max_price: 9000,
     });
     supportMocks.getTrakteerUnitPrice.mockResolvedValueOnce(10000);
 
@@ -132,7 +133,7 @@ describe('public Support Developers checkout', () => {
           'idempotency-key': 'support-test-key-0001',
           'content-type': 'application/json',
         },
-        body: JSON.stringify({ amount: 5000, currency: 'IDR', payment_method: 'qris' }),
+        body: JSON.stringify({ amount: 5000, currency: 'IDR', payment_method: 'midtrans-qris' }),
       }),
       env,
       executionContext,
@@ -173,7 +174,7 @@ describe('public Support Developers checkout', () => {
           'idempotency-key': 'support-test-key-0002',
           'content-type': 'application/json',
         },
-        body: JSON.stringify({ amount: 5000, currency: 'IDR', payment_method: 'qris' }),
+        body: JSON.stringify({ amount: 5000, currency: 'IDR', payment_method: 'midtrans-qris' }),
       }),
       env,
       executionContext,
