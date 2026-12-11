@@ -289,6 +289,18 @@ describe('Trakteer webhook authentication and settlement policy', () => {
       currency: 'IDR',
     }, 'shared-token')).toMatchObject({ amount: 15_000, price: 15_000 });
     expect(parseTrakteerProviderEvent({
+      transaction_id: 'trx-zero-net-amount',
+      supporter_message: `[${referenceCode}]`,
+      price: 15_000,
+      net_amount: 0,
+    }, 'shared-token')).toMatchObject({ amount: 15_000, netAmount: 0 });
+    expect(parseTrakteerProviderEvent({
+      transaction_id: 'trx-invalid-net-amount',
+      supporter_message: `[${referenceCode}]`,
+      price: 15_000,
+      net_amount: 'not available',
+    }, 'shared-token')).toMatchObject({ amount: 15_000, netAmount: null });
+    expect(parseTrakteerProviderEvent({
       transaction_id: 'trx-paid-amount-alias',
       supporter_message: `[${referenceCode}]`,
       paid_amount: '15000',

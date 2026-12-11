@@ -676,6 +676,14 @@ export async function createTrakteerPayment(
   const methods = await getTrakteerPaymentMethods({ fetch: fetcher });
   const method = methods[paymentMethod];
   if (!method) throw new Error('Invalid payment method');
+  if (method.status !== 'available' || method.login_required) {
+    throw new Error('Payment method not supported');
+  }
+  // Do not call creator/session endpoints for an upstream gateway whose Trakteer
+  // session protocol is not implemented and verified by this client.
+  if (method.gateway !== 'xendit' && method.gateway !== 'midtrans') {
+    throw new Error('Payment method not supported');
+  }
 
   const creator = await getTrakteerCreatorDetails(creatorId, { fetch: fetcher });
   const unitPrice = Number.parseFloat(creator.active_unit.data.price);
@@ -693,8 +701,6 @@ export async function createTrakteerPayment(
     case 'midtrans':
       url = await payWithMidtrans(fetcher, paymentMethod, payload);
       break;
-    case 'trakteer':
-      throw new Error('Payment method not supported (requires login)');
     default:
       throw new Error('Payment method not supported');
   }

@@ -389,7 +389,12 @@ export async function getCheckoutInfo(env: Env, token: string): Promise<Record<s
       env['bin-pay'].prepare("UPDATE orders SET status = 'EXPIRED', updated_at = ? WHERE id = ? AND status = 'PENDING' AND EXISTS (SELECT 1 FROM payments WHERE order_id = ? AND status = 'EXPIRED')")
         .bind(now, row.order_id, row.order_id),
     ]);
-    row.status = 'EXPIRED';
+    // A settlement webhook may win the race with the expiry update. Return the
+    // committed state instead of reporting EXPIRED when the payment is PAID.
+    const latest = await env['bin-pay'].prepare('SELECT status, paid_at FROM payments WHERE id = ? LIMIT 1')
+      .bind(row.payment_id).first<{ status: string; paid_at: string | null }>();
+    row.status = latest?.status ?? 'EXPIRED';
+    if (latest?.status === 'PAID') row.paid_at = latest.paid_at;
   }
 
   const paymentInstructions = parseTrakteerInstructions(row.instructions_json as string | null);

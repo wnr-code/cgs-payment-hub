@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { constantTimeEqual, constantTimeHexEqual, deriveCheckoutToken, encryptSecret, decryptSecret, hmacHex, sha256Hex } from '../../src/worker/crypto';
-import { validateApplicationWebsiteUrl, validateReturnUrl, validateWebhookUrl } from '../../src/worker/validation';
+import { validateApplicationWebsiteUrl, validateMetadata, validateReturnUrl, validateWebhookUrl } from '../../src/worker/validation';
 
 const encryptionKey = btoa(String.fromCharCode(...new Uint8Array(32).fill(7)));
 
@@ -22,6 +22,15 @@ describe('cryptographic helpers', () => {
     const ciphertext = await encryptSecret('trakteer-webhook-secret', encryptionKey);
     expect(ciphertext).not.toContain('trakteer-webhook-secret');
     expect(await decryptSecret(ciphertext, encryptionKey)).toBe('trakteer-webhook-secret');
+  });
+});
+
+describe('metadata validation', () => {
+  it('enforces the 4 KB limit using UTF-8 bytes rather than UTF-16 code units', () => {
+    const metadata = { note: '😀'.repeat(1024) };
+    expect(JSON.stringify(metadata).length).toBeLessThan(4096);
+    expect(() => validateMetadata(metadata)).toThrow(/metadata maksimal 4 KB/);
+    expect(validateMetadata({ note: 'plain text' })).toEqual({ note: 'plain text' });
   });
 });
 

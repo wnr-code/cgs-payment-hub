@@ -72,6 +72,34 @@ describe('public application icon proxy', () => {
     expect(fetchMock).toHaveBeenCalledTimes(2);
   });
 
+  it('resolves relative manifest icon URLs from the manifest directory', async () => {
+    const imageBytes = new Uint8Array([9, 8, 7, 6]);
+    const fetchMock = mockFetch((url) => {
+      if (url.pathname === '/') {
+        return new Response('<html><head><link rel="manifest" href="/assets/site.webmanifest"></head></html>', {
+          headers: { 'content-type': 'text/html' },
+        });
+      }
+      if (url.pathname === '/assets/site.webmanifest') {
+        return new Response(JSON.stringify({
+          icons: [{ src: 'icons/app.png', sizes: '512x512', type: 'image/png' }],
+        }), { headers: { 'content-type': 'application/manifest+json' } });
+      }
+      if (url.pathname === '/assets/icons/app.png') {
+        return new Response(imageBytes, { headers: { 'content-type': 'image/png' } });
+      }
+      return new Response(null, { status: 404 });
+    });
+
+    const response = await serveApplicationIcon(iconRequest(), iconEnv().env, appId);
+
+    expect(response.status).toBe(200);
+    expect(response.headers.get('content-type')).toBe('image/png');
+    expect([...new Uint8Array(await response.arrayBuffer())]).toEqual([...imageBytes]);
+    expect(fetchMock.mock.calls.map(([input]) => new URL(input instanceof Request ? input.url : String(input)).pathname))
+      .toEqual(['/', '/assets/site.webmanifest', '/assets/icons/app.png']);
+  });
+
   it('never follows cross-origin icon links or redirects and falls back to not found', async () => {
     const fetchMock = mockFetch((url) => {
       if (url.pathname === '/') {
