@@ -42,9 +42,14 @@ function isPrivateIpv4(hostname: string): boolean {
   if (parts.length !== 4 || parts.some((part) => !/^\d{1,3}$/.test(part))) return false;
   const octets = parts.map(Number);
   if (octets.some((part) => part < 0 || part > 255)) return true;
-  const [a, b] = octets;
-  return a === 0 || a === 10 || a === 127 || (a === 169 && b === 254) ||
-    (a === 172 && b >= 16 && b <= 31) || (a === 192 && b === 168) || a >= 224;
+  const [a, b, c] = octets;
+  return a === 0 || a === 10 || a === 127 ||
+    (a === 100 && b >= 64 && b <= 127) ||
+    (a === 169 && b === 254) ||
+    (a === 172 && b >= 16 && b <= 31) ||
+    (a === 192 && ((b === 0 && (c === 0 || c === 2)) || b === 168 || (b === 88 && c === 99))) ||
+    (a === 198 && (b === 18 || b === 19 || (b === 51 && c === 100))) ||
+    (a === 203 && b === 0 && c === 113) || a >= 224;
 }
 
 export function validateWebhookUrl(value: unknown): string | null {
@@ -66,6 +71,35 @@ export function validateWebhookUrl(value: unknown): string | null {
     throw new HttpError(400, 'invalid_webhook_url', 'Webhook harus memakai HTTPS dan hostname publik tanpa kredensial atau alamat privat.');
   }
   return url.toString();
+}
+
+export function validateApplicationWebsiteUrl(value: unknown): string | null {
+  if (value === undefined || value === null || value === '') return null;
+  if (typeof value !== 'string' || value.length > 2048) {
+    throw new HttpError(400, 'invalid_application_website_url', 'URL situs aplikasi tidak valid.');
+  }
+  const input = value.trim();
+  if (!input) return null;
+
+  let url: URL;
+  try {
+    url = new URL(input);
+  } catch {
+    throw new HttpError(400, 'invalid_application_website_url', 'URL situs aplikasi tidak valid.');
+  }
+
+  let hostname = url.hostname.toLowerCase();
+  if (hostname.startsWith('[') && hostname.endsWith(']')) hostname = hostname.slice(1, -1);
+  if (hostname.endsWith('.')) hostname = hostname.slice(0, -1);
+  const hostnameParts = hostname.split('.');
+  const ipLiteral = hostname.includes(':') || (hostnameParts.length <= 4 &&
+    hostnameParts.every((part) => part.length > 0 && [...part].every((character) => character >= '0' && character <= '9')));
+  const privateSuffixes = ['.localhost', '.local', '.internal', '.home.arpa', '.test', '.example', '.invalid', '.onion', '.arpa'];
+  if (url.protocol !== 'https:' || url.username || url.password || url.port || ipLiteral || !hostname.includes('.') ||
+      hostname === 'localhost' || privateSuffixes.some((suffix) => hostname.endsWith(suffix)) || isPrivateIpv4(hostname)) {
+    throw new HttpError(400, 'invalid_application_website_url', 'Situs aplikasi harus memakai HTTPS dan hostname publik tanpa IP, port khusus, atau alamat privat.');
+  }
+  return url.origin;
 }
 
 export function validateReturnUrl(value: unknown): string | null {

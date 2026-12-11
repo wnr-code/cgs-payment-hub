@@ -22,6 +22,7 @@ import { createPayment } from '../../src/worker/payments';
 const apiKey = `cgs_live_test_${'a'.repeat(36)}`;
 const checkoutSecret = 'checkout-create-test-secret-long-enough-for-hmac';
 const method = { id: 'qris', label: 'QRIS', min_price: 1000, max_price: null };
+const gopayMethod = { id: 'gopay', label: 'GoPay', gateway: 'midtrans', min_price: 1000, max_price: null };
 
 function paymentCreationEnv() {
   const queries: Array<{ sql: string; bindings: unknown[] }> = [];
@@ -262,6 +263,89 @@ describe('payment creation and explicit rounding', () => {
       requestedAmount: 500,
       plan: { units: 1, amount: 1000, requested_amount: 500, unit_price: 1000 },
     }), 'request-create-500');
+  });
+
+  it('creates a non-QRIS GoPay checkout through a trusted hosted Midtrans URL', async () => {
+    const { env, state } = paymentCreationEnv();
+    const gatewayCheckoutUrl = 'https://app.midtrans.com/snap/v4/redirection/snap-gopay-test';
+    trakteerMocks.getSupportedTrakteerMethod.mockResolvedValueOnce(gopayMethod);
+    trakteerMocks.createTrakteerSession.mockResolvedValueOnce({
+      provider: 'trakteer',
+      gateway: 'midtrans',
+      payment_method: 'gopay',
+      payment_method_label: 'GoPay',
+      units: 1,
+      unit_price: 1000,
+      requested_amount: 1000,
+      amount: 1000,
+      total_price: 1050,
+      estimated_fee: 50,
+      checkout_url: gatewayCheckoutUrl,
+      qr_string: null,
+    });
+
+    const response = await createPayment(
+      new Request('https://pay.cgs.my.id/api/v1/payments/create', {
+        method: 'POST',
+        headers: {
+          authorization: `Bearer ${apiKey}`,
+          'idempotency-key': 'order-key-gopay-1',
+          'content-type': 'application/json',
+        },
+        body: JSON.stringify({
+          amount: 1000,
+          currency: 'IDR',
+          payment_method: 'gopay',
+        }),
+      }),
+      env,
+      'request-create-gopay',
+    );
+    const payload = await response.json() as Record<string, unknown> & {
+      payment_instructions: Record<string, unknown>;
+    };
+
+    expect(response.status).toBe(201);
+    expect(state.payment).toMatchObject({ amount: 1000, status: 'PENDING' });
+    expect(payload).toMatchObject({
+      status: 'PENDING',
+      provider_checkout_ready: true,
+      payment_instructions: {
+        provider: 'trakteer',
+        gateway: 'midtrans',
+        payment_method: 'gopay',
+        checkout_url: gatewayCheckoutUrl,
+        qr_string: null,
+      },
+    });
+    expect(payload.checkout_url).toMatch(/^https:\/\/pay\.cgs\.my\.id\/checkout\//);
+    expect(trakteerMocks.getSupportedTrakteerMethod).toHaveBeenCalledWith('gopay', 'request-create-gopay');
+    expect(trakteerMocks.createTrakteerSession).toHaveBeenCalledWith(expect.objectContaining({
+      paymentMethod: 'gopay',
+      phone: null,
+    }), 'request-create-gopay');
+  });
+
+  it('fails closed when a non-QRIS session has only an untrusted or Trakteer-hosted link', async () => {
+    const { env, state } = paymentCreationEnv();
+    trakteerMocks.createTrakteerSession.mockResolvedValueOnce({
+      provider: 'trakteer',
+      gateway: 'xendit',
+      payment_method: 'qris',
+      payment_method_label: 'QRIS',
+      units: 1,
+      unit_price: 1000,
+      requested_amount: 1000,
+      amount: 1000,
+      total_price: null,
+      estimated_fee: null,
+      checkout_url: 'https://trakteer.id/payment-status/private-order',
+      qr_string: null,
+    });
+
+    await expect(createPayment(paymentRequest('order-key-unsafe-link', 1000), env))
+      .rejects.toMatchObject({ code: 'trakteer_checkout_unavailable', status: 502 });
+    expect(state.payment?.instructions_json).toBeNull();
   });
 
   it('rounds Rp1,500 to Rp2,000 at the creator price of Rp1,000 per unit', async () => {

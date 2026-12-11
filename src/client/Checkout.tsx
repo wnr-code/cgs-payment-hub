@@ -12,6 +12,7 @@ interface PaymentInstructions {
   requested_amount: number;
   amount: number;
   total_price: number | null;
+  estimated_fee: number | null;
   checkout_url: string | null;
   qr_string: string | null;
 }
@@ -32,6 +33,7 @@ interface CheckoutInfo {
   provider: string;
   description: string | null;
   application_name: string;
+  application_icon_url: string | null;
 }
 
 function gatewayLabel(gateway: PaymentInstructions['gateway']) {
@@ -54,12 +56,17 @@ function formatDate(value: string | null) {
   return Number.isNaN(date.getTime()) ? value : new Intl.DateTimeFormat('id-ID', { dateStyle: 'medium', timeStyle: 'short' }).format(date);
 }
 
+function applicationInitials(name: string) {
+  return name.trim().split(/\s+/).filter(Boolean).slice(0, 2).map((part) => [...part][0]?.toUpperCase() ?? '').join('') || 'APP';
+}
+
 export default function Checkout() {
   const token = decodeURIComponent(window.location.pathname.split('/').filter(Boolean).at(-1) || '');
   const [info, setInfo] = useState<CheckoutInfo | null>(null);
   const [error, setError] = useState('');
   const [loading, setLoading] = useState(true);
   const [checkedAt, setCheckedAt] = useState('');
+  const [failedApplicationIconUrl, setFailedApplicationIconUrl] = useState('');
 
   const refresh = useCallback(async () => {
     if (!token) {
@@ -90,6 +97,9 @@ export default function Checkout() {
   const isPaid = info?.status === 'PAID';
   const isPending = info?.status === 'PENDING';
   const instructions = info?.payment_instructions;
+  const providerCheckoutMode = instructions?.qr_string ? 'qr' : instructions?.checkout_url ? 'gateway' : null;
+  const applicationIconUrl = info?.application_icon_url ?? null;
+  const showApplicationIcon = Boolean(applicationIconUrl && applicationIconUrl !== failedApplicationIconUrl);
   const displayedAmount = instructions?.total_price ?? info?.amount ?? 0;
 
   return <main className="checkout-page">
@@ -108,7 +118,11 @@ export default function Checkout() {
         : error && !info ? <div className="checkout-error"><AlertTriangle size={20} /><strong>Checkout tidak tersedia</strong><span>{error}</span></div>
           : info ? <>
             <div className="checkout-merchant">
-              <div className="merchant-logo">CGS</div>
+              <div className={`merchant-logo ${showApplicationIcon ? 'merchant-logo--image' : ''}`} aria-hidden="true">
+                {showApplicationIcon && applicationIconUrl
+                  ? <img src={applicationIconUrl} alt="" decoding="async" onError={() => setFailedApplicationIconUrl(applicationIconUrl)} />
+                  : <span>{applicationInitials(info.application_name)}</span>}
+              </div>
               <div><span>PEMBAYARAN UNTUK</span><strong>{info.application_name}</strong></div>
             </div>
             <div className="checkout-amount">
@@ -132,18 +146,26 @@ export default function Checkout() {
             {isPending && <div className="provider-notice">
               <div className="notice-icon"><LockKeyhole size={17} /></div>
               <div>
-                <strong>{info.provider_checkout_ready ? 'Instruksi pembayaran tersedia' : 'Instruksi pembayaran belum tersedia'}</strong>
-                <p>{info.provider_checkout_ready
-                  ? 'Scan QR dari aplikasi pembayaran yang didukung. Anda tetap berada di halaman CGS; status diperbarui setelah server memverifikasi webhook.'
-                  : 'Sesi pembayaran belum siap ditampilkan di checkout CGS. Segarkan halaman atau hubungi aplikasi penerima.'}</p>
+                <strong>{providerCheckoutMode === 'qr' ? 'Instruksi QR tersedia' : providerCheckoutMode === 'gateway' ? 'Checkout gateway tersedia' : 'Instruksi pembayaran belum tersedia'}</strong>
+                <p>{providerCheckoutMode === 'qr'
+                  ? 'Scan QR dari aplikasi pembayaran yang didukung. Status CGS diperbarui setelah webhook Trakteer terautentikasi.'
+                  : providerCheckoutMode === 'gateway'
+                    ? 'Lanjutkan melalui halaman gateway terverifikasi yang dibuka di tab baru. Checkout CGS tetap terbuka untuk memeriksa status; status PAID hanya berasal dari webhook terautentikasi.'
+                    : 'Sesi pembayaran belum siap ditampilkan di checkout CGS. Segarkan halaman atau hubungi aplikasi penerima.'}</p>
               </div>
             </div>}
             {isPending && instructions && <div className="provider-instructions">
               <span>Metode pembayaran · {instructions.payment_method_label}</span>
               {gatewayLabel(instructions.gateway) && <span>Gateway pembayaran · {gatewayLabel(instructions.gateway)}</span>}
+              {instructions.estimated_fee !== null && instructions.estimated_fee > 0 &&
+                <span>Perkiraan biaya provider · {formatCurrency(instructions.estimated_fee, info.currency)}</span>}
               {instructions.qr_string
                 ? <div className="checkout-qr"><QRCodeSVG value={instructions.qr_string} size={220} level="M" includeMargin /><small>Scan QR menggunakan aplikasi pembayaran yang didukung.</small></div>
-                : <p className="provider-total-note">QR pembayaran belum dapat ditampilkan. Halaman provider eksternal tidak akan dibuka.</p>}
+                : instructions.checkout_url
+                  ? <a className="button button--primary provider-pay-link" href={instructions.checkout_url} target="_blank" rel="noopener noreferrer" referrerPolicy="no-referrer">
+                    <ArrowUpRight size={16} /> Lanjutkan via {gatewayLabel(instructions.gateway) || 'gateway pembayaran'}
+                  </a>
+                  : <p className="provider-total-note">Instruksi QR atau tautan gateway terverifikasi belum tersedia. Jangan membayar melalui tautan yang tidak tercantum di halaman ini.</p>}
               {instructions.total_price && <small className="provider-total-note">Perkiraan total termasuk biaya yang dilaporkan Trakteer; nominal akhir terlihat pada instruksi pembayaran.</small>}
             </div>}
             {isPaid && info.return_url && <div className="checkout-return">

@@ -2,7 +2,7 @@
 
 Panduan ini merangkum perilaku yang ditemukan di source code, cara aplikasi pihak ketiga membuat pembayaran dan menerima callback, serta cara memasang dashboard sebagai PWA/TWA. Secret asli tidak pernah dicantumkan di dokumentasi.
 
-> **Batas audit:** ini audit source code branch kerja, bukan audit keamanan independen atau bukti bahwa seluruh alur sudah diuji terhadap transaksi live Trakteer. Endpoint dan payload provider dapat berubah karena integrasi memakai client komunitas `@fomnn/trakteer@0.0.3` dengan endpoint yang tidak resmi.
+> **Batas audit:** ini audit source code branch kerja, bukan audit keamanan independen atau bukti bahwa seluruh alur sudah diuji terhadap transaksi live Trakteer. CGS mengelola sendiri client checkout terbatas di `src/worker/trakteer-client.ts` dan tidak lagi bergantung pada paket `@fomnn/trakteer`; endpoint/payload yang dipanggil tetap unofficial dan tidak terdokumentasi resmi, sehingga dapat berubah.
 
 ## 1. Ringkasan sistem
 
@@ -17,7 +17,7 @@ Trakteer → webhook native terautentikasi → D1: PAID
 D1 outbox → webhook aplikasi bertanda tangan HMAC-SHA256
 ```
 
-> **Batas implementasi:** aplikasi memiliki nama, prefix, API key, URL webhook, dan `whSecret` masing-masing, tetapi checkout tetap memakai brand/domain bersama CGS dan hanya menampilkan nama aplikasi sebagai penerima. Semua aplikasi memakai satu konfigurasi Trakteer utama. Belum ada logo/tema/domain checkout per aplikasi, akun provider per aplikasi, atau portal tenant mandiri; jadi sistem saat ini adalah multi-app dengan checkout bersama, bukan white-label penuh. Detailnya ada di [ringkasan platform](cgs-pay-platform-overview.md).
+> **Batas implementasi:** aplikasi memiliki nama, prefix, API key, URL webhook, dan `whSecret` masing-masing. URL situs publik opsional dapat dipakai CGS untuk menemukan ikon situs yang didukung dan menampilkannya lewat proxy/cache same-origin; tanpa URL atau ikon yang valid, checkout menampilkan inisial aplikasi. Tidak ada unggah gambar manual. Brand/domain checkout tetap milik CGS dan satu konfigurasi Trakteer utama dipakai bersama. Tema/domain checkout per aplikasi, akun provider per aplikasi, dan portal tenant mandiri belum tersedia; sistem ini bukan white-label penuh. Detailnya ada di [ringkasan platform](cgs-pay-platform-overview.md).
 
 API key aplikasi hanya untuk backend server-to-server. Jangan taruh API key atau `whSecret` di browser, PWA, APK, atau repository publik.
 
@@ -29,8 +29,8 @@ API key aplikasi hanya untuk backend server-to-server. Jangan taruh API key atau
 |---|---|
 | **Bridge / Overview** | Ringkasan jumlah pembayaran, total nominal `PAID`, pending, status Trakteer, dan beberapa delivery terbaru. |
 | **Mutasi** | Riwayat payment lintas aplikasi dengan filter status. Menampilkan requested amount bila berbeda dari amount yang ditagih. |
-| **Daftar App** | Membuat aplikasi dengan nama, slug, prefix korelasi 2–5 karakter, dan URL webhook HTTPS publik. API key serta `whSecret` ditampilkan sekali saat aplikasi dibuat. |
-| **Aplikasi** | Mengubah konfigurasi, prefix, URL webhook, deskripsi, dan status `ACTIVE`/`SUSPENDED`. Aplikasi harus ditangguhkan sebelum dihapus; penghapusan permanen hanya diizinkan jika belum memiliki order, payment, atau delivery. Riwayat aplikasi yang pernah digunakan dipertahankan; nonaktifkan dengan status `SUSPENDED`. Tidak ada API publik untuk tenant mengubah aplikasi sendiri. |
+| **Daftar App** | Membuat aplikasi dengan nama, slug, prefix korelasi 2–5 karakter, URL webhook HTTPS publik, dan URL situs publik opsional untuk penemuan ikon checkout. API key serta `whSecret` ditampilkan sekali saat aplikasi dibuat. |
+| **Aplikasi** | Mengubah konfigurasi, prefix, URL webhook, deskripsi, URL situs publik opsional, dan status `ACTIVE`/`SUSPENDED`. Ikon checkout diambil otomatis dengan batas keamanan dan fallback inisial; file gambar tidak diunggah. Aplikasi harus ditangguhkan sebelum dihapus; penghapusan permanen hanya diizinkan jika belum memiliki order, payment, atau delivery. Riwayat aplikasi yang pernah digunakan dipertahankan; nonaktifkan dengan status `SUSPENDED`. Tidak ada API publik untuk tenant mengubah aplikasi sendiri. |
 | **Relay** | Memantau status `PENDING`, `IN_FLIGHT`, `DELIVERED`, `DEAD`; admin dapat memasukkan delivery non-`IN_FLIGHT` kembali ke antrean. |
 | **Trakteer Connector** | Mengatur Creator user ID, token native `X-Webhook-Token`, serta secret HMAC adapter opsional. Secret fallback disimpan terenkripsi; nilainya tidak ditampilkan kembali. |
 | **Audit Logs** | Membaca payment events masuk dan log perubahan/hasil sistem dari D1; raw payload dan secret tidak ditampilkan. |
@@ -44,7 +44,9 @@ Koneksi dashboard memakai admin key hanya saat autentikasi awal. Worker menerbit
 - Aplikasi terautentikasi membuat payment intent IDR dan menerima CGS checkout URL.
 - `Idempotency-Key` wajib dan disimpan selama 48 jam sejak dibuat. Dalam jendela itu, key + payload sama mengembalikan intent yang sama, sedangkan payload berbeda menghasilkan konflik. Setelah expiry, key dapat dipakai untuk request baru; `external_reference` non-null tetap unik per app, jadi nilai lama tetap ditolak.
 - Harga unit minimum dan langkah pembulatan mengikuti harga unit kreator Trakteer yang aktif, bukan angka tetap. Pembulatan ke atas harus diminta secara eksplisit dengan `rounding: "up"`; `requested_amount` dan amount tagihan disimpan terpisah.
-- Checkout pelanggan bersifat publik, token-scoped, tetap di `pay.cgs.my.id`, dan menampilkan QR/instruksi inline. Hub tidak mengirim URL checkout Trakteer ke browser. Jika instruksi QR inline tidak tersedia, pembuatan payment gagal dengan aman.
+- Pratinjau biaya hanya ditampilkan jika respons Trakteer mengembalikan metode dan nominal dasar yang sama dengan checkout; `estimated_fee` dihitung sebagai `total_price - amount`. Ini perkiraan, bukan jaminan biaya akhir—nominal pada instruksi provider tetap menjadi acuan pembayaran.
+- Lookup, profil unit, token CSRF, QR, dan pratinjau biaya boleh dicoba ulang satu kali untuk kegagalan sementara; `Retry-After` dibatasi maksimum satu detik. POST pembuat sesi tidak diulang otomatis pada timeout/network error karena Trakteer mungkin sudah membuat order; hanya penolakan token CSRF `403`/`419` yang mendapat satu refresh dan retry.
+- Checkout pelanggan bersifat publik, token-scoped, dan tetap terbuka di `pay.cgs.my.id`. Instruksi berupa QR inline bila tersedia; jika tidak, halaman hanya menawarkan tombol untuk URL HTTPS pada host exact `checkout.xendit.co` atau `app.midtrans.com`, dibuka di tab baru dengan `noopener`, `noreferrer`, dan tanpa referrer. URL halaman status Trakteer, short link, serta host lain tidak dikirim ke browser. Jika tidak ada QR atau link gateway terverifikasi, pembuatan payment gagal aman. Ikon aplikasi tetap same-origin, opsional, dan memakai fallback inisial bila tidak tersedia.
 - Payment normal kedaluwarsa setelah 30 menit. Cron memproses payment pending yang kedaluwarsa.
 - Status `PAID` tidak dapat ditentukan oleh frontend pelanggan. Hanya event provider terautentikasi yang lolos idempotensi, referensi, amount/currency, expiry, dan status pending yang dapat menyelesaikan payment.
 
@@ -53,7 +55,7 @@ Koneksi dashboard memakai admin key hanya saat autentikasi awal. Worker menerbit
 - **Ingress:** Trakteer → CGS memakai header native `X-Webhook-Token`. Kontrak yang didokumentasikan Trakteer ada di [Panduan Webhook resmi](https://help.trakteer.id/help-center/articles/70/panduan-webhook): payload tip memakai `transaction_id`, `type`, `created_at`, `supporter_message`, `price` (total harga unit), dan `net_amount` (hasil bersih setelah potongan). Contoh resmi tidak menyertakan `currency` atau `status`; untuk webhook native yang terautentikasi, CGS menganggap mata uangnya IDR dan menggunakan `created_at` jika `paid_at` tidak ada.
 - Settlement memprioritaskan nominal gross `price`; bila tidak ada, parser menerima alias `amount`, `paid_amount`, atau `support_amount` pada root atau di dalam `data`. Nilai gross terpilih harus sama persis dengan tagihan. `net_amount` hanya disimpan untuk audit karena dokumentasi Trakteer mendefinisikannya sebagai nilai setelah potongan; CGS tidak memberi toleransi nominal.
 - Tombol **Send Webhook Test** mengirim event sintetis (contoh resmi memakai `transaction_id` berawalan `test-`), bukan pembayaran CGS. CGS membalas HTTP 200 dengan `accepted:false`, `disposition: EVENT_IGNORED`, dan `reason_code: trakteer_test_event`; artinya delivery diterima tetapi tidak ada payment yang disettlement. Event autentik lain yang tidak membawa referensi CGS mendapat `payment_reference_required`. Trakteer menyatakan respons HTTP `>=300` dianggap gagal, dicoba ulang hingga tiga kali, lalu webhook dapat dimatikan.
-- JSR [`@fomnn/trakteer@0.0.3`](https://jsr.io/@fomnn/trakteer/0.0.3) dipakai sebagai referensi client untuk lookup metode dan pembuatan sesi. JSR menyebut client/payment endpoints itu unofficial dan dapat berubah; jangan menganggapnya kontrak resmi Trakteer. `TrakteerPublicApi` di package tersebut adalah jalur terpisah.
+- Lookup metode, harga unit kreator, pembuatan sesi, pembacaan QR inline, validasi URL gateway, dan pratinjau biaya dilakukan oleh client internal `src/worker/trakteer-client.ts`/adapter CGS dengan `fetch` bawaan Worker dan cache lokal; tidak ada import atau dependency paket `@fomnn/trakteer`. Client ini hanya mencakup alur yang digunakan CGS, bukan seluruh API paket komunitas. Implementasi lokal tetap berbicara dengan endpoint web Trakteer yang tidak terdokumentasi resmi dan dapat berubah; jangan menganggapnya kontrak resmi Trakteer. Catatan MIT dan provenance historis ada di `licenses/fomnn-trakteer-MIT.txt`.
 - **Egress:** CGS → aplikasi memakai `X-CGS-Signature` dengan `whSecret` khusus aplikasi.
 - Callback disimpan di D1 outbox. Retry menggunakan exponential backoff dari 60 detik, dibatasi maksimum 6 jam dan 10 attempt; request redirect tidak diikuti dan timeout 8 detik.
 - Cron `* * * * *` memproses delivery jatuh tempo (maksimum 20 per jadwal). Request eligible juga dapat memicu maintenance sebagai fallback.
@@ -65,7 +67,7 @@ Koneksi dashboard memakai admin key hanya saat autentikasi awal. Worker menerbit
 - `GET /.well-known/assetlinks.json` tersedia. Respons masih `[]` sampai package name Android dan fingerprint sertifikat resmi disetel.
 - API response memakai `no-store`; file statis mendapat security headers/CSP.
 - API key aplikasi di-hash di D1; secret webhook/Trakteer fallback dienkripsi; checkout token yang disimpan di D1 hanya berupa hash.
-- Permintaan callback ke URL aplikasi harus menggunakan HTTPS publik. Checkout URL provider tidak diikuti oleh browser; fetch SDK Trakteer dibatasi ke host allowlist untuk mengurangi risiko SSRF.
+- Permintaan callback ke URL aplikasi harus menggunakan HTTPS publik. Browser hanya menampilkan link checkout pada host gateway yang exact dan sudah di-allowlist saat pelanggan mengkliknya; fetch client Trakteer internal mengikuti redirect secara manual dan dibatasi host allowlist untuk mengurangi risiko SSRF.
 
 ### Peta source code yang diaudit
 
@@ -73,13 +75,15 @@ Koneksi dashboard memakai admin key hanya saat autentikasi awal. Worker menerbit
 |---|---|
 | `src/worker/index.ts` | Routing API/asset, security wrapper, Cron, dan request-driven maintenance fallback. |
 | `src/worker/payments.ts` | Auth aplikasi, idempotensi, validasi input, create payment, checkout/status, dan payment listing. |
-| `src/worker/trakteer.ts` | Daftar metode, harga unit/pembulatan, pembuatan QR, allowlist host provider. |
+| `src/worker/trakteer.ts` | Validasi metode/nominal, pembulatan unit, aturan redirect/host allowlist, dan translasi error provider. |
+| `src/worker/trakteer-client.ts` | Client internal tanpa package SDK: lookup metode/unit, CSRF, sesi pembayaran, QR opsional, fee preview, timeout, dan parsing respons. |
 | `src/worker/webhooks.ts` | Auth ingress, normalisasi payload, deduplikasi transaction, exact match, transisi `PAID`, audit, dan enqueue relay. |
 | `src/worker/outbox.ts` | Lease, HMAC relay, timeout, backoff/retry, expiry payment, dan scheduled delivery. |
 | `src/worker/admin.ts`, `src/worker/auth.ts` | API admin, app/connector management, admin key/session, overview, ledger, dan audit query. |
 | `src/client/App.tsx`, `src/client/styles.css` | Admin PWA modules, API Docs, responsive UI, dashboard session behavior. |
 | `public/manifest.webmanifest`, `public/service-worker.js`, `src/worker/assetlinks.ts` | PWA manifest/cache policy dan Digital Asset Links untuk TWA. |
-| `migrations/0001`–`0004` | D1 tables, idempotency, provider events, audit/outbox, settlement guards, checkout, application prefixes, and outgoing webhook endpoint verification. |
+| `src/worker/application-icon.ts` | Automatic same-origin app-icon discovery/proxy, response size/type/redirect restrictions, and edge cache. |
+| `migrations/0001`–`0005` | D1 tables, idempotency, provider events, audit/outbox, settlement guards, checkout, application prefixes/website URL, and outgoing webhook endpoint verification. |
 
 ### Fitur lanjutan yang belum tersedia
 
@@ -92,7 +96,7 @@ Rancangan fitur lanjutan dicatat pada [`feature-flow-reference-white-label.md`](
 
 ## 3. Onboarding aplikasi pihak ketiga saat ini
 
-1. Pemilik CGS mendaftarkan aplikasi di admin **Daftar App**: nama, prefix unik 2–5 karakter, dan endpoint webhook HTTPS publik.
+1. Pemilik CGS mendaftarkan aplikasi di admin **Daftar App**: nama, prefix unik 2–5 karakter, endpoint webhook HTTPS publik, dan bila diinginkan URL situs publik HTTPS untuk ikon checkout. URL situs boleh dikosongkan; checkout akan memakai inisial aplikasi.
 2. Simpan API key (`cgs_live_…`) di secret manager backend aplikasi dan `whSecret` di konfigurasi server penerima webhook. Keduanya ditampilkan satu kali; jika hilang, source code saat ini tidak menyediakan tombol untuk melihat ulang secret.
 3. Jangan mengirim API key ke frontend/browser. Backend aplikasi berkomunikasi dengan API CGS memakai TLS.
 4. Endpoint webhook aplikasi harus dapat menerima `POST application/json`, memverifikasi HMAC, dan mendeduplikasi event.
@@ -132,7 +136,7 @@ curl --fail-with-body -X POST https://pay.cgs.my.id/api/v1/payments/create \
   -d '{
     "amount": 15000,
     "currency": "IDR",
-    "payment_method": "qris",
+    "payment_method": "<ID_METODE_DARI_GET_PAYMENT_METHODS>",
     "external_reference": "INV-2026-0042",
     "description": "Pesanan INV-2026-0042",
     "return_url": "https://merchant.example.com/payment/return"
@@ -155,7 +159,7 @@ Body `app_id` (`application_id` alias juga diterima) tidak wajib karena aplikasi
 
 Jika nominal perlu dibulatkan ke unit kreator aktif dan pelanggan menyetujui nominal akhir, kirim `rounding: "up"` secara eksplisit. Contoh angka Rp1.500 menjadi Rp2.000 hanya berlaku jika unit kreator Rp1.000; harga unit lain menghasilkan pembulatan/minimum yang berbeda. Selalu tampilkan `requested_amount` dan `amount` dari respons kepada pengguna.
 
-Respons sukses normal `201` berisi `payment_id`, `order_id`, `reference_code`, `amount`, `requested_amount`, `status`, `expires_at`, `payment_instructions`, `checkout_token`, dan `checkout_url`. Dalam kondisi intent sebelumnya sedang menyelesaikan sesi provider, respons dapat `202`; polling intent/order menggunakan ID yang sama. Arahkan pelanggan ke `checkout_url` CGS, bukan ke Trakteer.
+Respons sukses normal `201` berisi `payment_id`, `order_id`, `reference_code`, `amount`, `requested_amount`, `status`, `expires_at`, `payment_instructions`, `checkout_token`, dan `checkout_url` CGS. `payment_instructions` memuat `payment_method`/`gateway` serta salah satu instruksi aman: `qr_string` inline atau `checkout_url` partner (null kecuali host exact terverifikasi). `provider_checkout_ready: true` hanya berarti salah satu instruksi tersebut tersedia, bukan berarti pembayaran sudah selesai. Jika fee preview cocok dengan metode serta amount, instruksi juga memuat `total_price` dan `estimated_fee`; keduanya hanya perkiraan. Dalam kondisi intent sebelumnya sedang menyelesaikan sesi provider, respons dapat `202`; polling intent/order menggunakan ID yang sama. Arahkan pelanggan ke URL checkout CGS, bukan langsung ke Trakteer atau URL buatan integrator.
 
 ### 4.3 Cek status dan daftar transaksi aplikasi
 
@@ -198,7 +202,7 @@ export async function createCgsCheckout(order) {
     body: JSON.stringify({
       amount: order.totalIdr,
       currency: 'IDR',
-      payment_method: 'qris', // Validasi metode lewat GET /api/v1/payment-methods.
+      payment_method: order.paymentMethod, // id dinamis dari GET /api/v1/payment-methods.
       external_reference: String(order.id),
       description: `Order ${order.id}`,
       return_url: 'https://merchant.example.com/payment/return',
@@ -255,8 +259,8 @@ Contoh payload:
     "currency": "IDR",
     "status": "PAID",
     "provider": "trakteer",
-    "payment_method": "qris",
-    "gateway": "midtrans",
+    "payment_method": "<ID_METODE_DARI_DAFTAR>",
+    "gateway": "<xendit_atau_midtrans>",
     "provider_reference": "trx_example",
     "paid_at": "2026-12-10T07:00:00.000Z"
   }

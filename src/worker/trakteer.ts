@@ -1,25 +1,28 @@
 import {
   TrakteerBlockedError,
   TrakteerHttpError,
-  TrakteerPayment,
-  TrakteerUser,
-  type CreatePaymentConfig,
-  type FetchLike,
-  type PaymentMethod,
-} from '@fomnn/trakteer';
+  createTrakteerPayment,
+  getTrakteerCreatorDetails,
+  getTrakteerPaymentMethods,
+  getTrakteerPaymentTotal,
+  type TrakteerCreatePaymentConfig,
+  type TrakteerFetch,
+  type TrakteerPaymentMethod,
+} from './trakteer-client';
 import { HttpError } from './errors';
 
 const PAYMENT_METHODS = new Set(['xendit', 'midtrans']);
-// The SDK calls these two Trakteer hosts directly. Redirects may reach only
+// The internal client calls these two Trakteer hosts directly. Redirects may reach only
 // the exact checkout hosts below; returned checkout URLs are validated separately.
 const TRUSTED_UPSTREAM_HOSTS = new Set(['trakteer.id', 'api.trakteer.id']);
-// Exact production checkout hosts from the SDK flow and partner documentation.
+// Exact production checkout hosts from the observed flow and partner documentation.
 const TRUSTED_CHECKOUT_HOSTS = new Set([
   'trakteer.id',
   'checkout.xendit.co',
   'xen.to',
   'app.midtrans.com',
 ]);
+const TRUSTED_EXTERNAL_GATEWAY_HOSTS = new Set(['checkout.xendit.co', 'app.midtrans.com']);
 const REDIRECT_STATUSES = new Set([301, 302, 303, 307, 308]);
 const MAX_UPSTREAM_REDIRECTS = 3;
 const MAX_PAYMENT_AMOUNT = 10_000_000;
@@ -64,7 +67,7 @@ function requestUrl(input: RequestInfo | URL): URL {
     const raw = input instanceof Request ? input.url : input instanceof URL ? input.href : input;
     return new URL(raw);
   } catch {
-    throw new Error('The Trakteer SDK attempted to request an invalid URL.');
+    throw new Error('The CGS Trakteer client attempted to request an invalid URL.');
   }
 }
 
@@ -93,7 +96,7 @@ function redirectMethod(status: number, method: string): string {
 // Trakteer orchestrates the selected Xendit/Midtrans method. Follow only a
 // small number of HTTPS redirects to exact, verified upstream/checkout hosts.
 // Cross-origin redirects are GET/HEAD only and receive no request credentials.
-export const guardedTrakteerFetch: FetchLike = async (input, init) => {
+export const guardedTrakteerFetch: TrakteerFetch = async (input, init) => {
   let currentInput: RequestInfo | URL = input;
   let currentInit: RequestInit | undefined = init ? { ...init } : undefined;
   let redirectsFollowed = 0;
@@ -183,7 +186,7 @@ export interface CreateTrakteerSessionInput {
   cashtag: string | null;
   requestedAmount: number;
   plan: TrakteerUnitPlan;
-  method: PaymentMethod;
+  method: TrakteerPaymentMethod;
 }
 
 export interface TrakteerPaymentInstructions {
@@ -197,6 +200,7 @@ export interface TrakteerPaymentInstructions {
   requested_amount: number;
   amount: number;
   total_price: number | null;
+  estimated_fee: number | null;
   /** Only a non-Trakteer hosted gateway URL may be shown as an external option. */
   checkout_url: string | null;
   qr_string: string | null;
@@ -206,12 +210,14 @@ type TrakteerOperation =
   | 'list_payment_methods'
   | 'resolve_payment_method'
   | 'read_creator_unit'
+  | 'read_payment_total'
   | 'create_payment_session';
 
 const OPERATION_LABELS: Record<TrakteerOperation, string> = {
   list_payment_methods: 'mengambil daftar metode pembayaran dari Trakteer',
   resolve_payment_method: 'memeriksa ketersediaan metode pembayaran melalui Trakteer',
   read_creator_unit: 'membaca profil kreator dan harga unit dari Trakteer',
+  read_payment_total: 'menghitung perkiraan biaya metode pembayaran Trakteer',
   create_payment_session: 'meminta Trakteer membuat sesi pembayaran',
 };
 
@@ -236,13 +242,13 @@ function isInvalidResponseError(error: unknown): boolean {
   return /unexpected non-json response|(?:invalid|unexpected) .* response/i.test(error.message);
 }
 
-function gatewayLabel(gateway: PaymentMethod['gateway'] | undefined): string | null {
+function gatewayLabel(gateway: TrakteerPaymentMethod['gateway'] | undefined): string | null {
   if (gateway === 'xendit') return 'Xendit';
   if (gateway === 'midtrans') return 'Midtrans';
   return null;
 }
 
-function paymentRoute(operation: TrakteerOperation, gateway?: PaymentMethod['gateway']): string {
+function paymentRoute(operation: TrakteerOperation, gateway?: TrakteerPaymentMethod['gateway']): string {
   if (operation === 'create_payment_session') {
     const label = gatewayLabel(gateway);
     return label ? `CGS → Trakteer → ${label}` : 'CGS → Trakteer → payment gateway';
@@ -254,7 +260,7 @@ function logTrakteerFailure(
   error: unknown,
   operation: TrakteerOperation,
   requestId?: string,
-  gateway?: PaymentMethod['gateway'],
+  gateway?: TrakteerPaymentMethod['gateway'],
 ): void {
   if (!requestId) return;
   const chain = errorChain(error);
@@ -268,7 +274,10 @@ function logTrakteerFailure(
   if (label) diagnostic.payment_gateway = gateway as string;
 
   const upstreamError = chain.find((candidate) => candidate instanceof TrakteerHttpError);
-  if (upstreamError instanceof TrakteerHttpError) diagnostic.upstream_status = upstreamError.status;
+  if (upstreamError instanceof TrakteerHttpError) {
+    diagnostic.upstream_status = upstreamError.status;
+    if (upstreamError.retryAfterMs !== undefined) diagnostic.upstream_retry_after_ms = upstreamError.retryAfterMs;
+  }
   if (upstreamError instanceof TrakteerBlockedError && upstreamError.rayId) {
     diagnostic.upstream_ray_id = upstreamError.rayId;
   }
@@ -303,7 +312,7 @@ function toHttpError(
   error: unknown,
   operation: TrakteerOperation,
   requestId?: string,
-  gateway?: PaymentMethod['gateway'],
+  gateway?: TrakteerPaymentMethod['gateway'],
 ): HttpError {
   if (error instanceof HttpError) return error;
   logTrakteerFailure(error, operation, requestId, gateway);
@@ -361,16 +370,16 @@ function toHttpError(
   );
 }
 
-function isSupportedMethod(method: PaymentMethod): boolean {
+function isSupportedMethod(method: TrakteerPaymentMethod): boolean {
   return method.status === 'available' && !method.login_required && Boolean(method.gateway && PAYMENT_METHODS.has(method.gateway));
 }
 
 async function paymentMethods(
   operation: TrakteerOperation,
   requestId?: string,
-): Promise<Record<string, PaymentMethod>> {
+): Promise<Record<string, TrakteerPaymentMethod>> {
   try {
-    return await TrakteerPayment.getPaymentMethods({ fetch: guardedTrakteerFetch });
+    return await getTrakteerPaymentMethods({ fetch: guardedTrakteerFetch });
   } catch (error) {
     throw toHttpError(error, operation, requestId);
   }
@@ -393,11 +402,11 @@ export async function listTrakteerPaymentMethods(requestId?: string): Promise<Pu
     }));
 }
 
-export async function getSupportedTrakteerMethod(methodId: string, requestId?: string): Promise<PaymentMethod> {
+export async function getSupportedTrakteerMethod(methodId: string, requestId?: string): Promise<TrakteerPaymentMethod> {
   const methods = await paymentMethods('resolve_payment_method', requestId);
   const method = methods[methodId];
   if (!method || !isSupportedMethod(method)) {
-    throw new HttpError(400, 'unsupported_payment_method', 'Metode pembayaran tidak tersedia melalui Trakteer.');
+    throw new HttpError(400, 'unsupported_payment_method', 'Metode pembayaran tidak tersedia atau belum didukung oleh checkout CGS.');
   }
   return method;
 }
@@ -411,7 +420,7 @@ export function validateTrakteerMethodFields(methodId: string, phone: string | n
   }
 }
 
-export function validateTrakteerMethodAmount(method: PaymentMethod, amount: number): void {
+export function validateTrakteerMethodAmount(method: TrakteerPaymentMethod, amount: number): void {
   if (method.min_price !== null && amount < method.min_price) {
     throw new HttpError(400, 'amount_below_method_minimum', `Nominal minimal untuk metode ${method.label} adalah Rp ${method.min_price.toLocaleString('id-ID')}.`);
   }
@@ -423,7 +432,7 @@ export function validateTrakteerMethodAmount(method: PaymentMethod, amount: numb
 export async function getTrakteerUnitPrice(creatorUserId: string, requestId?: string): Promise<number> {
   let creator;
   try {
-    creator = await TrakteerUser.getUserDetails(creatorUserId, { fetch: guardedTrakteerFetch });
+    creator = await getTrakteerCreatorDetails(creatorUserId, { fetch: guardedTrakteerFetch });
   } catch (error) {
     throw toHttpError(error, 'read_creator_unit', requestId);
   }
@@ -473,11 +482,25 @@ export function validateTrakteerCheckoutUrl(value: URL | string): string {
   return url.toString();
 }
 
+/**
+ * Return only an exact, HTTPS partner-hosted payment URL. Trakteer status pages
+ * and short-link hosts are intentionally never exposed to the checkout client.
+ */
+export function sanitizeGatewayCheckoutUrl(value: unknown): string | null {
+  if (typeof value !== 'string' || value.length > 2048) return null;
+  try {
+    const url = new URL(value);
+    return isTrustedHttpsUrl(url, TRUSTED_EXTERNAL_GATEWAY_HOSTS) ? url.toString() : null;
+  } catch {
+    return null;
+  }
+}
+
 export async function createTrakteerSession(
   input: CreateTrakteerSessionInput,
   requestId?: string,
 ): Promise<TrakteerPaymentInstructions> {
-  const config: CreatePaymentConfig = {
+  const config: TrakteerCreatePaymentConfig = {
     display_name: 'CGS Payment',
     is_anonym: true,
     is_private: true,
@@ -489,31 +512,50 @@ export async function createTrakteerSession(
   if (input.paymentMethod === 'jenius' && input.cashtag) config.cashtag = input.cashtag;
 
   try {
-    const { url, qrString } = await TrakteerPayment.createPayment(
+    const { url, qrString } = await createTrakteerPayment(
       input.creatorUserId,
       input.paymentMethod,
       input.plan.units,
       config,
       { fetch: guardedTrakteerFetch },
     );
-    // Validate upstream origin before accepting the SDK's inline QR payload.
-    // The hosted checkout URL is deliberately never returned to the browser.
+    // Validate the upstream origin first. A URL is exposed only later if it
+    // passes the stricter exact-host partner checkout sanitizer.
     validateTrakteerCheckoutUrl(url);
     let totalPrice: number | null = null;
+    let estimatedFee: number | null = null;
     try {
-      const total = await TrakteerPayment.getTotalAmount(
+      const total = await getTrakteerPaymentTotal(
         input.paymentMethod,
         input.plan.amount,
         true,
         { fetch: guardedTrakteerFetch },
       );
-      if (Number.isSafeInteger(total.total_price) && total.total_price >= input.plan.amount) {
+      const methodMatches = total.payment_method === input.paymentMethod;
+      const amountMatches = total.price === input.plan.amount;
+      if (!methodMatches || !amountMatches) {
+        if (requestId) {
+          console.warn('CGS Trakteer fee preview did not match the checkout request', {
+            request_id: requestId,
+            operation: 'read_payment_total',
+            payment_method_matches: methodMatches,
+            amount_matches: amountMatches,
+          });
+        }
+      } else if (Number.isSafeInteger(total.total_price) && total.total_price >= total.price) {
         totalPrice = total.total_price;
+        estimatedFee = total.total_price - total.price;
       }
-    } catch {
+    } catch (error) {
       // The total preview is informational. A failure must not invalidate a
       // checkout session the upstream has already created.
+      logTrakteerFailure(error, 'read_payment_total', requestId, input.method.gateway);
     }
+
+    const inlineQr = typeof qrString === 'string' && qrString.length <= 2000 && /^[\x20-\x7E]+$/.test(qrString)
+      ? qrString
+      : null;
+    const gatewayCheckoutUrl = inlineQr ? null : sanitizeGatewayCheckoutUrl(url.toString());
 
     return {
       provider: 'trakteer',
@@ -525,8 +567,9 @@ export async function createTrakteerSession(
       requested_amount: input.requestedAmount,
       amount: input.plan.amount,
       total_price: totalPrice,
-      checkout_url: null,
-      qr_string: typeof qrString === 'string' && qrString.length <= 2000 && /^[\x20-\x7E]+$/.test(qrString) ? qrString : null,
+      estimated_fee: estimatedFee,
+      checkout_url: gatewayCheckoutUrl,
+      qr_string: inlineQr,
     };
   } catch (error) {
     throw toHttpError(error, 'create_payment_session', requestId, input.method.gateway);

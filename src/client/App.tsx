@@ -46,6 +46,18 @@ interface Summary {
   deliveries_dead: number;
 }
 
+interface PublicPaymentMethod {
+  id: string;
+  label: string;
+  description: string;
+  group_label: string;
+  gateway: string | null;
+  min_price: number | null;
+  max_price: number | null;
+  fee: number | null;
+  fee_percent: number | null;
+}
+
 interface OverviewData {
   environment: string;
   public_base_url: string | null;
@@ -125,6 +137,7 @@ interface Application {
   prefix: string | null;
   name: string;
   description: string | null;
+  website_url: string | null;
   webhook_url: string | null;
   status: AppStatus;
   webhook_verification_status: 'UNVERIFIED' | 'VERIFIED' | 'FAILED';
@@ -304,12 +317,13 @@ function App() {
   const [applications, setApplications] = useState<Application[]>([]);
   const [selectedApplicationId, setSelectedApplicationId] = useState(() => readPreference('selected-application-id').slice(0, 180));
   const [applicationSearch, setApplicationSearch] = useState(() => readPreference('application-search').slice(0, 200));
-  const [applicationDraft, setApplicationDraft] = useState({ prefix: '', name: '', description: '', webhook_url: '', status: 'ACTIVE' as AppStatus });
+  const [applicationDraft, setApplicationDraft] = useState({ prefix: '', name: '', description: '', website_url: '', webhook_url: '', status: 'ACTIVE' as AppStatus });
   const [createAppOpen, setCreateAppOpen] = useState(false);
   const [newAppName, setNewAppName] = useState('');
   const [newAppSlug, setNewAppSlug] = useState('');
   const [newAppPrefix, setNewAppPrefix] = useState('');
   const [newAppDescription, setNewAppDescription] = useState('');
+  const [newAppWebsiteUrl, setNewAppWebsiteUrl] = useState('');
   const [newAppWebhookUrl, setNewAppWebhookUrl] = useState('');
   const [savingApplication, setSavingApplication] = useState(false);
   const [checkingWebhook, setCheckingWebhook] = useState(false);
@@ -449,13 +463,14 @@ function App() {
 
   useEffect(() => {
     if (!selectedApplication) {
-      setApplicationDraft({ prefix: '', name: '', description: '', webhook_url: '', status: 'ACTIVE' });
+      setApplicationDraft({ prefix: '', name: '', description: '', website_url: '', webhook_url: '', status: 'ACTIVE' });
       return;
     }
     setApplicationDraft({
       prefix: selectedApplication.prefix ?? '',
       name: selectedApplication.name,
       description: selectedApplication.description ?? '',
+      website_url: selectedApplication.website_url ?? '',
       webhook_url: selectedApplication.webhook_url ?? '',
       status: selectedApplication.status,
     });
@@ -464,6 +479,7 @@ function App() {
     selectedApplication?.prefix,
     selectedApplication?.name,
     selectedApplication?.description,
+    selectedApplication?.website_url,
     selectedApplication?.webhook_url,
     selectedApplication?.status,
   ]);
@@ -529,6 +545,7 @@ function App() {
           prefix: string;
           name: string;
           description: string | null;
+          website_url: string | null;
           webhook_url: string | null;
           status: AppStatus;
           webhook_verification_status: 'UNVERIFIED';
@@ -546,6 +563,7 @@ function App() {
           slug: newAppSlug.trim() || undefined,
           prefix: newAppPrefix.trim().toUpperCase(),
           description: newAppDescription.trim() || undefined,
+          website_url: newAppWebsiteUrl.trim() || null,
           webhook_url: newAppWebhookUrl.trim() || null,
         }),
       });
@@ -572,6 +590,7 @@ function App() {
       setNewAppPrefix('');
       setNewAppDescription('');
       setApplicationSearch('');
+      setNewAppWebsiteUrl('');
       setNewAppWebhookUrl('');
       setCreateAppOpen(false);
       setNotice('Aplikasi dibuat. Simpan API key dan whSecret yang hanya ditampilkan sekali.');
@@ -598,6 +617,7 @@ function App() {
             prefix: applicationDraft.prefix.trim().toUpperCase(),
             name: applicationDraft.name.trim(),
             description: applicationDraft.description.trim() || null,
+            website_url: applicationDraft.website_url.trim() || null,
             webhook_url: applicationDraft.webhook_url.trim() || null,
             status: applicationDraft.status,
           }),
@@ -808,7 +828,7 @@ function App() {
         <div className="hero-copy">
           <div className="eyebrow"><span className="live-indicator" /> PAYMENT ORCHESTRATION / D1</div>
           <h2>Semua pembayaran,<br /><em>satu jalur tepercaya.</em></h2>
-          <p>CGS Payment Hub memproses konfirmasi pembayaran terverifikasi dan meneruskannya ke aplikasi Anda. Checkout tetap di pay.cgs.my.id; tidak ada redirect ke Trakteer.</p>
+          <p>CGS Payment Hub menampilkan daftar metode provider yang tersedia dinamis, lalu menyiapkan QR inline atau tombol handoff gateway terverifikasi bila sesi mendukung. Konfirmasi pembayaran diteruskan ke aplikasi Anda; halaman status CGS tetap di pay.cgs.my.id dan URL halaman Trakteer tidak dibuka oleh browser.</p>
           <div className="hero-actions">
             <button className="button button--primary" onClick={() => openModule('webhooks')}><Webhook size={16} /> Pantau webhook</button>
             <button className="button button--ghost" onClick={() => openModule('docs')}><BookOpen size={16} /> Buka API Docs</button>
@@ -816,6 +836,7 @@ function App() {
         </div>
         <div className="hero-mark" aria-hidden="true"><div className="hero-ring hero-ring--one" /><div className="hero-ring hero-ring--two" /><div className="hero-orbit"><span /><i /><b /></div><div className="hero-core"><GitFork size={29} /></div><span className="orbit-caption orbit-caption--top">D1 / bin-pay</span><span className="orbit-caption orbit-caption--bottom">HMAC VERIFIED</span></div>
       </section>
+      <LivePaymentMethodsPanel />
       <div className="stat-grid">
         {stats.map(({ label, value, meta, icon: Icon, tone }) => <article className={`stat-card stat-card--${tone}`} key={label}>
           <div className="stat-top"><span>{label}</span><span className="stat-icon"><Icon size={17} /></span></div>
@@ -893,6 +914,7 @@ function App() {
         <label>Nama aplikasi<input value={newAppName} onChange={(event) => setNewAppName(event.target.value)} maxLength={120} placeholder="Contoh: Quran Digital" required /></label>
         <label>Prefix korelasi<input value={newAppPrefix} onChange={(event) => setNewAppPrefix(event.target.value.toUpperCase().replace(/[^A-Z0-9]/g, '').slice(0, 5))} minLength={2} maxLength={5} pattern="[A-Z0-9]{2,5}" placeholder="QRN" autoComplete="off" required /></label>
         <label>Slug <small>Opsional; dibuat otomatis dari nama</small><input value={newAppSlug} onChange={(event) => setNewAppSlug(event.target.value)} maxLength={63} placeholder="quran-digital" autoComplete="off" /></label>
+        <label>Situs publik untuk ikon checkout <small>Opsional; masukkan situs HTTPS. Ikon dicari otomatis; jika kosong/tidak tersedia, checkout memakai inisial aplikasi.</small><input value={newAppWebsiteUrl} onChange={(event) => setNewAppWebsiteUrl(event.target.value)} maxLength={2048} type="url" placeholder="https://app.example.com" autoComplete="url" /></label>
         <label>URL webhook keluar <small>HTTPS publik; wajib untuk relay status PAID</small><input value={newAppWebhookUrl} onChange={(event) => setNewAppWebhookUrl(event.target.value)} maxLength={2048} type="url" placeholder="https://app.example.com/webhooks/cgs" autoComplete="url" required /></label>
         <label>Deskripsi <small>Opsional</small><input value={newAppDescription} onChange={(event) => setNewAppDescription(event.target.value)} maxLength={255} placeholder="Aplikasi tujuan pembayaran" /></label>
       </div>
@@ -931,6 +953,7 @@ function App() {
           <label>Prefix korelasi · 2–5 huruf/angka<input value={applicationDraft.prefix} onChange={(event) => setApplicationDraft((draft) => ({ ...draft, prefix: event.target.value.toUpperCase().replace(/[^A-Z0-9]/g, '').slice(0, 5) }))} minLength={2} maxLength={5} pattern="[A-Z0-9]{2,5}" placeholder="QRN" required /></label>
           <label>Nama aplikasi<input value={applicationDraft.name} onChange={(event) => setApplicationDraft((draft) => ({ ...draft, name: event.target.value }))} maxLength={120} required /></label>
           <label>Deskripsi<input value={applicationDraft.description} onChange={(event) => setApplicationDraft((draft) => ({ ...draft, description: event.target.value }))} maxLength={255} placeholder="Deskripsi singkat" /></label>
+          <label>Situs publik untuk ikon checkout <small>Opsional; ikon dicari otomatis dari situs HTTPS. Kosongkan untuk memakai inisial aplikasi.</small><input value={applicationDraft.website_url} onChange={(event) => setApplicationDraft((draft) => ({ ...draft, website_url: event.target.value }))} maxLength={2048} type="url" placeholder="https://app.example.com" autoComplete="url" /></label>
           <label>Webhook URL<input value={applicationDraft.webhook_url} onChange={(event) => setApplicationDraft((draft) => ({ ...draft, webhook_url: event.target.value }))} maxLength={2048} type="url" placeholder="https://app.example.com/webhooks/cgs" required /></label>
           <div className={`webhook-verification webhook-verification--${visibleWebhookVerificationStatus.toLowerCase()}`}>
             <div className="webhook-verification-heading">
@@ -1015,7 +1038,7 @@ export async function createCgsCheckout(order) {
     body: JSON.stringify({
       amount: order.totalIdr,
       currency: 'IDR',
-      payment_method: 'qris', // cek GET /api/v1/payment-methods
+      payment_method: order.paymentMethod, // id yang dipilih dari GET /api/v1/payment-methods
       external_reference: String(order.id),
       description: 'Order ' + order.id,
       return_url: 'https://merchant.example.com/payment/return',
@@ -1090,7 +1113,7 @@ bubblewrap build
           <summary><span><strong>Fitur yang tersedia dan fungsinya</strong><small>Ringkasan audit source code</small></span><ChevronDown size={17} /></summary>
           <div className="docs-section-body">
             <ul className="docs-feature-list">
-              <li><CheckCircle2 size={16} /><span><strong>Payments & checkout:</strong> API membuat intent IDR, idempotensi, harga unit Trakteer, QR inline, halaman checkout token, polling status, expiry otomatis.</span></li>
+              <li><CheckCircle2 size={16} /><span><strong>Payments & checkout:</strong> daftar metode dinamis, intent IDR/idempotensi, harga unit Trakteer, QR inline atau handoff ke gateway HTTPS terverifikasi, halaman checkout token, polling status, dan expiry otomatis.</span></li>
               <li><CheckCircle2 size={16} /><span><strong>Integrasi Trakteer:</strong> daftar metode live, creator ID, webhook native bertoken, pencocokan reference/currency/nominal, deduplikasi event.</span></li>
               <li><CheckCircle2 size={16} /><span><strong>Outgoing relay:</strong> outbox D1, HMAC per aplikasi, retry/backoff, pemantauan, replay admin, dan Cron per menit.</span></li>
               <li><CheckCircle2 size={16} /><span><strong>Admin PWA:</strong> overview, mutasi, daftar/detail aplikasi, hapus app tanpa riwayat, connector, audit logs, settings, sesi admin HttpOnly 8 jam.</span></li>
@@ -1110,7 +1133,7 @@ bubblewrap build
   -H 'Authorization: Bearer <CGS_APP_API_KEY>' \\
   -H 'Idempotency-Key: order-INV-2026-0042' \\
   -H 'Content-Type: application/json' \\
-  -d '{"amount":15000,"currency":"IDR","payment_method":"qris","external_reference":"INV-2026-0042","return_url":"https://merchant.example.com/payment/return"}'`} onCopy={copy} copied={copied} />
+  -d '{"amount":15000,"currency":"IDR","payment_method":"<ID_METODE_DARI_GET_PAYMENT_METHODS>","external_reference":"INV-2026-0042","return_url":"https://merchant.example.com/payment/return"}'`} onCopy={copy} copied={copied} />
             <DocBlock method="GET" path="/api/v1/payments/{payment_id}" note="Baca status payment milik aplikasi yang terautentikasi." code={`curl --fail-with-body https://pay.cgs.my.id/api/v1/payments/pay_<payment-id> \\
   -H 'Authorization: Bearer <CGS_APP_API_KEY>'`} onCopy={copy} copied={copied} />
             <DocBlock method="GET" path="/api/v1/orders/{order_id}/status" note="Polling status order dari backend merchant; jangan menganggap return_url sebagai konfirmasi pembayaran." code={`curl --fail-with-body https://pay.cgs.my.id/api/v1/orders/ord_<order-id>/status \\
@@ -1164,7 +1187,7 @@ bubblewrap build
       </section>
       <aside className="panel panel--dark docs-aside">
         <span className="eyebrow">QUICK AUDIT</span><h3>Alur tepercaya</h3>
-        <ol className="docs-quick-steps"><li>Backend app membuat payment intent dengan idempotency key.</li><li>Pelanggan membayar pada checkout CGS dengan QR inline.</li><li>Webhook Trakteer yang terautentikasi menentukan status PAID.</li><li>Outbox mengirim callback HMAC ke aplikasi dan retry otomatis bila perlu.</li></ol>
+        <ol className="docs-quick-steps"><li>Backend app mengambil ID dari daftar metode dinamis lalu membuat payment intent.</li><li>Pelanggan membayar dengan QR inline atau tombol ke gateway HTTPS yang di-allowlist pada checkout CGS.</li><li>Webhook Trakteer yang terautentikasi menentukan status PAID.</li><li>Outbox mengirim callback HMAC ke aplikasi dan retry otomatis bila perlu.</li></ol>
         <div className="security-callout"><ShieldCheck size={16} /><span><strong>Ingress ≠ egress.</strong> <code>X-Webhook-Token</code> mengautentikasi Trakteer→CGS; <code>X-CGS-Signature</code> menandatangani CGS→aplikasi.</span></div>
         <div className="security-callout"><Clock3 size={16} /><span>Order pending berlaku sekitar 30 menit. Outgoing delivery memiliki retry terbatas dan dapat dipantau/replay oleh admin.</span></div>
         <div className="security-callout"><LockKeyhole size={16} /><span>API docs ini untuk integrator server. Tidak ada Login/Register tenant atau portal pihak ketiga yang aktif saat ini.</span></div>
@@ -1182,7 +1205,7 @@ bubblewrap build
         <SettingRow title="Credential encryption" value={settings.encryption_key_configured ? 'Configured · AES-GCM' : 'Missing'} ok={settings.encryption_key_configured} />
         <SettingRow title="Checkout token secret" value={settings.checkout_token_secret_configured ? 'Configured' : 'Missing'} ok={settings.checkout_token_secret_configured} />
         <SettingRow title="Trakteer ingress token · X-Webhook-Token" value={settings.trakteer_webhook_token_source} ok={settings.trakteer_webhook_token_configured} />
-        <SettingRow title="Trakteer checkout" value={settings.trakteer_checkout_ready ? 'Ready · @fomnn/trakteer 0.0.3' : 'Creator user ID missing'} ok={settings.trakteer_checkout_ready} />
+        <SettingRow title="Trakteer checkout" value={settings.trakteer_checkout_ready ? 'Ready · CGS Trakteer client' : 'Creator user ID missing'} ok={settings.trakteer_checkout_ready} />
         <SettingRow title="Admin access" value={settings.admin_key_configured ? 'Configured · HttpOnly session (8 hours)' : 'Missing'} ok={settings.admin_key_configured} />
       </div>}
     </section>
@@ -1251,6 +1274,69 @@ bubblewrap build
       {notice && <div className="snackbar snackbar--success" role="status"><CheckCircle2 size={18} /><span>{notice}</span><button onClick={() => setNotice('')} aria-label="Tutup notifikasi"><X size={16} /></button></div>}
     </div>
   </div>;
+}
+
+function LivePaymentMethodsPanel() {
+  const [methods, setMethods] = useState<PublicPaymentMethod[]>([]);
+  const [loading, setLoading] = useState(true);
+  const [error, setError] = useState('');
+  const [checkedAt, setCheckedAt] = useState('');
+
+  const loadMethods = useCallback(async () => {
+    setLoading(true);
+    setError('');
+    try {
+      const response = await fetch('/api/v1/payment-methods', { cache: 'no-store' });
+      const payload = await response.json().catch(() => ({})) as {
+        data?: unknown;
+        error?: { message?: string };
+      };
+      if (!response.ok) throw new Error(payload.error?.message || `Daftar metode gagal dimuat (${response.status}).`);
+      if (!Array.isArray(payload.data)) throw new Error('Respons daftar metode tidak valid.');
+      setMethods(payload.data.filter((item): item is PublicPaymentMethod => Boolean(item && typeof item === 'object' &&
+        typeof (item as PublicPaymentMethod).id === 'string' && typeof (item as PublicPaymentMethod).label === 'string')));
+      setCheckedAt(new Date().toISOString());
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Tidak dapat memeriksa metode pembayaran sekarang.');
+    } finally {
+      setLoading(false);
+    }
+  }, []);
+
+  useEffect(() => {
+    void loadMethods();
+    const timer = window.setInterval(() => void loadMethods(), 60_000);
+    return () => window.clearInterval(timer);
+  }, [loadMethods]);
+
+  const nonQrisCount = methods.filter((method) => method.id.toLowerCase() !== 'qris').length;
+  return <section className="panel public-methods-panel" aria-labelledby="public-methods-title">
+    <div className="panel-heading panel-heading--wrap public-methods-heading">
+      <div><span className="eyebrow">PUBLIC LIVE FEED · GET /api/v1/payment-methods</span><h3 id="public-methods-title">Metode pembayaran tersedia</h3></div>
+      <button className="button button--secondary" onClick={() => void loadMethods()} disabled={loading}>
+        <RefreshCw size={14} className={loading ? 'spin' : ''} /> Periksa lagi
+      </button>
+    </div>
+    <div className="public-methods-summary" aria-live="polite">
+      <strong>{loading && methods.length === 0 ? 'Memeriksa daftar upstream…' : nonQrisCount > 0 ? `${nonQrisCount} metode selain QRIS dilaporkan tersedia` : 'Belum ada metode selain QRIS yang dilaporkan tersedia'}</strong>
+      <span>{checkedAt ? `Diperiksa ${formatDate(checkedAt)}` : 'Daftar tanpa API key; diperbarui berkala.'}</span>
+    </div>
+    {error && <p className="public-methods-error" role="status"><AlertTriangle size={14} /> {error}</p>}
+    {methods.length > 0 ? <div className="public-method-grid">{methods.map((method) => <article className="public-method-card" key={method.id}>
+      <div className="public-method-card-top">
+        <strong>{method.label}</strong>
+        <span className={`public-method-kind ${method.id.toLowerCase() === 'qris' ? '' : 'public-method-kind--alternate'}`}>
+          {method.id.toLowerCase() === 'qris' ? 'QRIS' : 'NON-QRIS'}
+        </span>
+      </div>
+      <code>{method.id}</code>
+      <small>{method.gateway === 'xendit' ? 'Xendit' : method.gateway === 'midtrans' ? 'Midtrans' : method.gateway || 'Gateway upstream'}{method.min_price !== null ? ` · minimum ${formatCurrency(method.min_price)}` : ''}</small>
+      {method.description && <p>{method.description}</p>}
+    </article>)}</div>
+      : loading ? <div className="public-methods-loading"><CircleDashed size={17} className="spin" /> Mengambil metode saat ini…</div>
+        : !error && <EmptyState title="Daftar metode sedang kosong" detail="Upstream belum melaporkan metode yang tersedia saat ini." />}
+    <p className="public-methods-caveat">Daftar ini menunjukkan status upstream, bukan jaminan sesi checkout atau pembayaran selesai. Integrasi CGS saat ini hanya mendukung gateway Xendit dan Midtrans; nama mitra lain di syarat Trakteer belum berarti sesi, checkout, dan settlement-nya sudah terintegrasi di CGS. Status PAID tetap memerlukan webhook terautentikasi.</p>
+  </section>;
 }
 
 function ConnectPrompt() {

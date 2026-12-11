@@ -12,7 +12,6 @@
     "deploy": "npm run build && wrangler deploy"
   },
   "dependencies": {
-    "@fomnn/trakteer": "file:vendor/fomnn-trakteer",
     "@fontsource-variable/jetbrains-mono": "^5.3.1",
     "@fontsource-variable/plus-jakarta-sans": "^5.3.1",
     "lucide-react": "^1.89.0",

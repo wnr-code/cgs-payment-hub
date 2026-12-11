@@ -2,7 +2,7 @@
 
 > Acuan tambahan untuk rancangan white-label/kuota tenant, Login/Register, dan dasbor Owner/Tenant: [feature-flow-reference-white-label.md](feature-flow-reference-white-label.md). Catatan keamanan dan rekonsiliasi status disertakan di dokumen tersebut.
 >
-> **Batas saat ini:** implementasi mendukung banyak aplikasi dengan konfigurasi API/callback per aplikasi, tetapi checkout memakai brand/domain CGS bersama dan satu konfigurasi Trakteer utama. Ini belum white-label penuh; lihat [ringkasan platform](cgs-pay-platform-overview.md).
+> **Batas saat ini:** implementasi mendukung banyak aplikasi dengan konfigurasi API/callback per aplikasi. Checkout memakai brand/domain CGS bersama dan satu konfigurasi Trakteer utama; URL situs publik opsional dapat digunakan untuk menemukan ikon situs secara otomatis, dengan fallback inisial dan tanpa unggah gambar. Ini belum white-label penuh; lihat [ringkasan platform](cgs-pay-platform-overview.md).
 
 Acuan proyek: Cloudflare Workers + D1 (`bin-pay` → `paycgs-hub`), satu akun Trakteer untuk multi-aplikasi (Quran Digital, Cybersecurity, Buku Tamu, Shortlink/Bio), PWA dan TWA Android.
 
@@ -27,8 +27,8 @@ Acuan proyek: Cloudflare Workers + D1 (`bin-pay` → `paycgs-hub`), satu akun Tr
 ## 3. Checkout CGS dan nominal bebas/ganjil
 
 1. Backend aplikasi memakai API key server-side dan `Idempotency-Key` untuk membuat intent IDR. Record key disimpan 48 jam; retry dalam jendela itu harus memakai key/payload sama, sedangkan `external_reference` non-null tetap unik per app.
-2. Checkout publik berada di `https://pay.cgs.my.id/checkout/{token}`, tanpa login dan tanpa redirect ke Trakteer. Browser tidak dapat mengubah status pembayaran.
-3. QR/instruksi provider ditampilkan di halaman CGS. URL checkout provider tidak dikirim ke browser; jika QR inline tidak tersedia, sesi lokal gagal dengan aman.
+2. Checkout publik berada di `https://pay.cgs.my.id/checkout/{token}` tanpa login. Browser tidak dapat mengubah status pembayaran. Jika URL situs publik aplikasi dikonfigurasi, ikon raster yang lolos pemeriksaan ditampilkan; jika tidak ada atau gagal diambil, halaman memakai inisial aplikasi.
+3. Halaman CGS menampilkan QR inline bila tersedia, atau tombol handoff di tab baru hanya untuk URL HTTPS pada host exact `checkout.xendit.co`/`app.midtrans.com` dengan `noopener`, `noreferrer`, dan no-referrer. URL Trakteer, short link, serta host lain tidak dikirim ke browser. Jika kedua jenis instruksi aman tidak tersedia, intent gagal dengan `trakteer_checkout_unavailable`.
 4. Nominal harus positif; nominal gratis Rp0 ditolak tanpa membuat order. Trakteer mensyaratkan whole unit, sehingga minimum dan langkah pembulatan mengikuti harga unit kreator yang aktif—bukan angka Rp5.000 yang di-hardcode dan bukan quantity pecahan. Jika kreator menetapkan Rp1.000/unit, `rounding: "up"` mengubah Rp500 menjadi Rp1.000 dan Rp1.500 menjadi Rp2.000. Jika unit kreator Rp2.500, minimum Rp2.500 dan Rp1.500 dibulatkan ke Rp2.500; jika unit Rp10.000 atau lebih, minimum mengikuti harga tersebut. `requested_amount` dan nominal yang dibebankan (`amount`) dicatat terpisah di D1 dan ditampilkan transparan. Minimum metode pembayaran yang lebih tinggi tetap berlaku.
 5. Status checkout diperbarui dari server setelah event terautentikasi; setelah `PAID`, pengguna dapat kembali ke `return_url` yang tervalidasi.
 
