@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useState } from 'react';
 import { QRCodeSVG } from 'qrcode.react';
-import { AlertTriangle, ArrowUpRight, CheckCircle2, Clock3, GitFork, LockKeyhole, RefreshCw, ShieldCheck } from 'lucide-react';
+import { AlertTriangle, ArrowUpRight, CheckCircle2, Clock3, LockKeyhole, RefreshCw, ShieldCheck } from 'lucide-react';
 
 interface PaymentInstructions {
   provider: 'trakteer';
@@ -94,9 +94,8 @@ export default function Checkout() {
 
   return <main className="checkout-page">
     <header className="checkout-header">
-      <a className="checkout-brand" href="/cgs_payment_hub.html" aria-label="CGS Payment Hub">
-        <span className="brand-mark"><GitFork size={20} /></span>
-        <span><strong>CGS<span>PAY</span></strong><small>PAYMENT HUB</small></span>
+      <a className="checkout-brand" href="/cgs_payment_hub.html" aria-label="CGS Pay Payment Hub">
+        <img className="checkout-brand-logo" src="/cgs-pay-checkout-logo.png" alt="CGS Pay Payment Hub" />
       </a>
       <span className="checkout-secure"><LockKeyhole size={14} /> SECURE CHECKOUT</span>
     </header>
