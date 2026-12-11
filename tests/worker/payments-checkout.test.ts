@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { getCheckoutInfo } from '../../src/worker/payments';
+import { makeQrisPayload } from '../helpers/qris';
 import type { Env } from '../../src/worker/types';
 
 const checkoutTokenSecret = 'checkout-token-secret-that-is-at-least-32-chars';
@@ -7,7 +8,7 @@ const checkoutTokenSecret = 'checkout-token-secret-that-is-at-least-32-chars';
 function checkoutEnv(
   instructions: Record<string, unknown>,
   websiteUrl: string | null = null,
-  options: { status?: string; expiresAt?: string; statusAfterExpiry?: string; paidAtAfterExpiry?: string } = {},
+  options: { status?: string; expiresAt?: string; statusAfterExpiry?: string; paidAtAfterExpiry?: string; amount?: number; requestedAmount?: number } = {},
 ) {
   let currentStatus = options.status ?? 'PENDING';
   let currentPaidAt: string | null = null;
@@ -25,8 +26,8 @@ function checkoutEnv(
             payment_id: 'pay_123',
             order_id: 'ord_123',
             reference_code: 'QRN-ABC123DEFG',
-            amount: 2000,
-            requested_amount: 1500,
+            amount: options.amount ?? 2000,
+            requested_amount: options.requestedAmount ?? 1500,
             currency: 'IDR',
             status: options.status ?? 'PENDING',
             expires_at: options.expiresAt ?? '2027-01-01T00:00:00.000Z',
@@ -83,6 +84,29 @@ describe('public checkout response', () => {
       },
     });
     expect(JSON.stringify(result)).not.toContain('should-not-leak');
+  });
+
+  it('exposes the amount encoded in the QR separately from a lower Trakteer fee preview', async () => {
+    const result = await getCheckoutInfo(checkoutEnv({
+      provider: 'trakteer',
+      payment_method: 'midtrans-qris',
+      payment_method_label: 'QRIS',
+      amount: 5040,
+      requested_amount: 5040,
+      total_price: 5040,
+      checkout_url: null,
+      qr_string: makeQrisPayload('5292.00'),
+    }, null, { amount: 5040, requestedAmount: 5040 }), 'checkout-token');
+
+    expect(result).toMatchObject({
+      amount: 5040,
+      payment_instructions: {
+        amount: 5040,
+        total_price: 5040,
+        estimated_fee: 0,
+        qr_amount: 5292,
+      },
+    });
   });
 
   it('returns only exact allowlisted gateway URLs for a pending non-QRIS checkout', async () => {

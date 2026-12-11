@@ -1,5 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { HttpError } from '../../src/worker/errors';
+import { makeQrisPayload } from '../helpers/qris';
 
 const trakteerApi = vi.hoisted(() => ({
   getPaymentMethods: vi.fn(),
@@ -219,6 +220,46 @@ describe('CGS Trakteer integration adapter', () => {
       'creator-1', 'qris', 3,
       expect.objectContaining({ support_message: '[CGSABC123DEFG]', is_private: true, is_anonym: true }),
       expect.objectContaining({ fetch: expect.any(Function) }),
+    );
+  });
+
+  it('keeps the payer-facing QR amount separate from Trakteer transaction and fee-preview amounts', async () => {
+    const methodDetails = {
+      label: 'QRIS', description: 'Siapkan app yang mendukung scan QRIS', group_label: 'E-wallet and QRIS',
+      gateway: 'midtrans', min_price: 1500, max_price: 10_000_000,
+      fee: null, fee_percent: null, status: 'available' as const, login_required: false,
+    };
+    trakteerApi.getPaymentMethods.mockResolvedValueOnce({ 'midtrans-qris': methodDetails });
+    trakteerApi.createPayment.mockResolvedValueOnce({
+      url: new URL('https://trakteer.id/payment-status/order-qris-amount'),
+      qrString: makeQrisPayload('5292.00'),
+    });
+    trakteerApi.getPaymentTotal.mockResolvedValueOnce({
+      payment_method: 'midtrans-qris', price: 5040, total_price: 5040,
+    });
+    const method = await getSupportedTrakteerMethod('midtrans-qris');
+    const plan = planTrakteerUnits(5040, 5040, null);
+
+    const result = await createTrakteerSession({
+      creatorUserId: 'creator-1',
+      paymentMethod: 'midtrans-qris',
+      referenceCode: 'CGSQRIS123456',
+      phone: null,
+      cashtag: null,
+      requestedAmount: 5040,
+      plan,
+      method,
+    });
+
+    expect(result).toMatchObject({
+      amount: 5040,
+      total_price: 5040,
+      estimated_fee: 0,
+      qr_amount: 5292,
+      qr_string: makeQrisPayload('5292.00'),
+    });
+    expect(trakteerApi.getPaymentTotal).toHaveBeenCalledWith(
+      'midtrans-qris', 5040, true, expect.objectContaining({ fetch: expect.any(Function) }),
     );
   });
 

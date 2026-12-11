@@ -1,6 +1,7 @@
 import { authenticateApp } from './auth';
 import { randomId, sha256Hex, deriveCheckoutToken, hmacHex } from './crypto';
 import { HttpError } from './errors';
+import { getQrisAmount } from './qris';
 import { jsonResponse, readJson } from './http';
 import { asRecord, optionalString, positiveInteger, validateCurrency, validateMetadata, validateReturnUrl, validateWebhookUrl } from './validation';
 import type { AppAuth, Env, PaymentRow } from './types';
@@ -134,6 +135,7 @@ function parseTrakteerInstructions(value: string | null): TrakteerPaymentInstruc
       /^[\x20-\x7E]+$/.test(parsed.qr_string)
       ? parsed.qr_string
       : null;
+    const qrAmount = getQrisAmount(qrString);
     const amount = typeof parsed.amount === 'number' && Number.isSafeInteger(parsed.amount) && parsed.amount >= 0
       ? parsed.amount
       : null;
@@ -146,6 +148,7 @@ function parseTrakteerInstructions(value: string | null): TrakteerPaymentInstruc
       gateway: parsed.gateway === 'xendit' || parsed.gateway === 'midtrans' ? parsed.gateway : null,
       total_price: totalPrice,
       estimated_fee: totalPrice !== null && amount !== null ? totalPrice - amount : null,
+      qr_amount: qrAmount,
       checkout_url: sanitizeGatewayCheckoutUrl(parsed.checkout_url),
       qr_string: qrString,
     } as TrakteerPaymentInstructions;
