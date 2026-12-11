@@ -35,6 +35,7 @@ API key aplikasi hanya untuk backend server-to-server. Jangan taruh API key atau
 | **Trakteer Connector** | Mengatur Creator user ID, token native `X-Webhook-Token`, serta secret HMAC adapter opsional. Secret fallback disimpan terenkripsi; nilainya tidak ditampilkan kembali. |
 | **Audit Logs** | Membaca payment events masuk dan log perubahan/hasil sistem dari D1; raw payload dan secret tidak ditampilkan. |
 | **API Docs** | Referensi endpoint, contoh request, panduan callback bertanda tangan, dan instalasi PWA/TWA. |
+| **Laporan Bug/Error** | Form publik kategori bug, error, crash, feature request, security, performance, atau other. Worker meneruskan laporan ke WNR Central Report Relay; app key tetap server-side dan browser tidak dapat memilih repository. |
 | **Settings** | Melihat kesehatan binding D1 dan status konfigurasi runtime/secret tanpa menampilkan nilai secret. |
 
 Koneksi dashboard memakai admin key hanya saat autentikasi awal. Worker menerbitkan sesi cookie host-only `HttpOnly`, `Secure`, `SameSite=Strict` selama 8 jam; raw admin key tidak disimpan di `localStorage`.
@@ -67,6 +68,7 @@ Koneksi dashboard memakai admin key hanya saat autentikasi awal. Worker menerbit
 - `GET /.well-known/assetlinks.json` tersedia. Respons masih `[]` sampai package name Android dan fingerprint sertifikat resmi disetel.
 - API response memakai `no-store`; file statis mendapat security headers/CSP.
 - API key aplikasi di-hash di D1; secret webhook/Trakteer fallback dienkripsi; checkout token yang disimpan di D1 hanya berupa hash.
+- `LAPORAN_APIKEY` untuk WNR Central Report Relay dibaca oleh Worker dan hanya dikirim sebagai header server-to-server; `LAPORAN_APP_ID` dibaca dari konfigurasi Worker. Nilai keduanya tidak pernah dimasukkan ke HTML/JavaScript. Endpoint report memvalidasi kategori/field, membatasi origin dan rate, memakai host relay tetap, serta menolak redirect upstream.
 - Permintaan callback ke URL aplikasi harus menggunakan HTTPS publik. Browser hanya menampilkan link checkout pada host gateway yang exact dan sudah di-allowlist saat pelanggan mengkliknya; fetch client Trakteer internal mengikuti redirect secara manual dan dibatasi host allowlist untuk mengurangi risiko SSRF.
 
 ### Peta source code yang diaudit
@@ -79,11 +81,13 @@ Koneksi dashboard memakai admin key hanya saat autentikasi awal. Worker menerbit
 | `src/worker/trakteer-client.ts` | Client internal tanpa package SDK: lookup metode/unit, CSRF, sesi pembayaran, QR opsional, fee preview, timeout, dan parsing respons. |
 | `src/worker/webhooks.ts` | Auth ingress, normalisasi payload, deduplikasi transaction, exact match, transisi `PAID`, audit, dan enqueue relay. |
 | `src/worker/outbox.ts` | Lease, HMAC relay, timeout, backoff/retry, expiry payment, dan scheduled delivery. |
+| `src/worker/reports.ts` | Validasi dan rate limit laporan, proxy server-side ke WNR Central Report Relay, serta cleanup window. |
 | `src/worker/admin.ts`, `src/worker/auth.ts` | API admin, app/connector management, admin key/session, overview, ledger, dan audit query. |
 | `src/client/App.tsx`, `src/client/styles.css` | Admin PWA modules, API Docs, responsive UI, dashboard session behavior. |
+| `src/client/BugReport.tsx`, `src/client/report.css`, `report.html` | Form publik kategori bug/error yang memakai endpoint proxy same-origin. |
 | `public/manifest.webmanifest`, `public/service-worker.js`, `src/worker/assetlinks.ts` | PWA manifest/cache policy dan Digital Asset Links untuk TWA. |
 | `src/worker/application-icon.ts` | Automatic same-origin app-icon discovery/proxy, response size/type/redirect restrictions, and edge cache. |
-| `migrations/0001`–`0005` | D1 tables, idempotency, provider events, audit/outbox, settlement guards, checkout, application prefixes/website URL, and outgoing webhook endpoint verification. |
+| `migrations/0001`–`0007` | D1 tables, idempotency, provider events, audit/outbox, settlement guards, checkout, application prefixes/website URL, webhook verification, and public support/report rate limits. |
 
 ### Fitur lanjutan yang belum tersedia
 
@@ -178,6 +182,12 @@ curl --fail-with-body 'https://pay.cgs.my.id/api/v1/payments?limit=50&status=PAI
 ```
 
 Urutan yang disarankan: simpan `payment_id`/`order_id` pada order merchant, arahkan pelanggan ke `checkout_url`, lalu gunakan webhook sebagai notifikasi cepat dan endpoint status sebagai rekonsiliasi. Jangan menganggap kembali ke `return_url` sebagai bukti pembayaran.
+
+### Halaman laporan bug/error
+
+Halaman publik tersedia pada `/report` (alias `/bug-report` dan `/laporan`). Browser mengirim form ke `POST /api/v1/public/reports` pada origin CGS; Worker meneruskan request ke WNR Central Report Relay di server-to-server dan memasang `X-App-ID` serta `X-App-Key`. Konfigurasikan `LAPORAN_APIKEY` sebagai Worker secret dan `LAPORAN_APP_ID` sebagai Worker secret yang berisi ID persis seperti aplikasi yang didaftarkan di relay. App ID memang bukan rahasia; nilai ini disimpan server-side dan diperiksa oleh workflow deploy. Jangan menambahkan app key ke Vite, HTML, JavaScript, query string, atau `localStorage`.
+
+Kategori yang didukung: `bug`, `error`, `crash`, `feature_request`, `security`, `performance`, dan `other`. Request memerlukan `Idempotency-Key`; gunakan key yang sama ketika mengulang pengiriman laporan yang sama. Batas publik adalah lima submission per IP per 15 menit. Tujuan repository diputuskan oleh registry relay, bukan oleh form/browser. Jangan sertakan password, token, data pribadi, atau isi database pengguna. Migrasi D1 `0007_public_report_rate_limits.sql` harus diterapkan sebelum endpoint diaktifkan.
 
 ### 4.4 Contoh backend Node.js membuat payment
 

@@ -1,0 +1,93 @@
+import { HttpError } from './errors';
+import { jsonResponse } from './http';
+import { createPaymentForApp } from './payments';
+import { getSupportedTrakteerMethod, getTrakteerUnitPrice } from './trakteer';
+import type { AppAuth, Env } from './types';
+
+export const SUPPORT_APPLICATION_ID = 'app_support_developers';
+export const SUPPORT_APPLICATION_SLUG = 'support-developers';
+export const SUPPORT_CREATOR_USER_ID = 'q07y4nvqzmk03wkx';
+const SUPPORT_CREATOR_HANDLE = '@lanteraku';
+const SUPPORT_MAX_UNITS = 20;
+const MAX_PAYMENT_AMOUNT = 10_000_000;
+
+interface SupportApplicationRow {
+  id: string;
+  name: string;
+  status: string;
+}
+
+interface SupportProviderRow {
+  creator_user_id: string | null;
+}
+
+interface SupportConfiguration {
+  auth: AppAuth;
+  creatorUserId: string;
+  unitPrice: number;
+  paymentMethodLabel: string;
+}
+
+async function supportConfiguration(env: Env, requestId?: string): Promise<SupportConfiguration> {
+  const app = await env['bin-pay'].prepare(
+    `SELECT id, name, status FROM applications
+     WHERE id = ? AND slug = ? LIMIT 1`,
+  ).bind(SUPPORT_APPLICATION_ID, SUPPORT_APPLICATION_SLUG).first<SupportApplicationRow>();
+  if (!app || app.status !== 'ACTIVE') {
+    throw new HttpError(503, 'support_checkout_not_configured', 'Checkout Support Developers belum diaktifkan di D1.');
+  }
+
+  const provider = await env['bin-pay'].prepare(
+    `SELECT creator_user_id FROM provider_accounts
+     WHERE provider = 'trakteer' AND account_key = 'primary' AND is_active = 1 LIMIT 1`,
+  ).first<SupportProviderRow>();
+  if (provider?.creator_user_id !== SUPPORT_CREATOR_USER_ID) {
+    throw new HttpError(503, 'support_creator_not_configured', 'Connector Trakteer utama belum cocok dengan profil @lanteraku.');
+  }
+
+  const [method, unitPrice] = await Promise.all([
+    getSupportedTrakteerMethod('qris', requestId),
+    getTrakteerUnitPrice(SUPPORT_CREATOR_USER_ID, requestId),
+  ]);
+  if (!Number.isSafeInteger(unitPrice) || unitPrice <= 0 || unitPrice > MAX_PAYMENT_AMOUNT) {
+    throw new HttpError(503, 'support_unit_price_unavailable', 'Harga unit dukungan Trakteer belum dapat digunakan untuk checkout.');
+  }
+
+  return {
+    auth: { appId: app.id, appName: app.name, credentialId: '' },
+    creatorUserId: SUPPORT_CREATOR_USER_ID,
+    unitPrice,
+    paymentMethodLabel: method.label,
+  };
+}
+
+export async function getPublicSupportInfo(env: Env, requestId?: string): Promise<Response> {
+  const support = await supportConfiguration(env, requestId);
+  return jsonResponse({
+    creator_handle: SUPPORT_CREATOR_HANDLE,
+    unit_price: support.unitPrice,
+    currency: 'IDR',
+    payment_method: 'qris',
+    payment_method_label: support.paymentMethodLabel,
+    max_units: Math.min(SUPPORT_MAX_UNITS, Math.floor(MAX_PAYMENT_AMOUNT / support.unitPrice)),
+    checkout_mode: 'inline_qris',
+  });
+}
+
+function isSameOriginRequest(request: Request): boolean {
+  const origin = request.headers.get('origin');
+  if (origin && origin !== new URL(request.url).origin) return false;
+  const fetchSite = request.headers.get('sec-fetch-site');
+  return !fetchSite || fetchSite === 'same-origin' || fetchSite === 'none';
+}
+
+export async function createPublicSupportPayment(request: Request, env: Env, requestId?: string): Promise<Response> {
+  if (!isSameOriginRequest(request)) {
+    throw new HttpError(403, 'support_origin_invalid', 'Permintaan dukungan harus berasal dari halaman CGS Pay.');
+  }
+  const support = await supportConfiguration(env, requestId);
+  return createPaymentForApp(request, env, support.auth, requestId, {
+    publicSupport: true,
+    expectedCreatorUserId: support.creatorUserId,
+  });
+}

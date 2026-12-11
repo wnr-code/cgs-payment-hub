@@ -72,7 +72,7 @@ jobs:
           const secrets = Array.isArray(payload) ? payload : payload?.result ?? payload?.secrets;
           if (!Array.isArray(secrets)) throw new Error('Worker secret listing did not return a list.');
           const names = new Set(secrets.map((secret) => secret?.name ?? secret?.binding).filter(Boolean));
-          const required = ['ADMIN_API_KEY', 'CHECKOUT_TOKEN_SECRET', 'CREDENTIALS_ENCRYPTION_KEY'];
+          const required = ['ADMIN_API_KEY', 'CHECKOUT_TOKEN_SECRET', 'CREDENTIALS_ENCRYPTION_KEY', 'LAPORAN_APIKEY', 'LAPORAN_APP_ID'];
           const missing = required.filter((name) => !names.has(name));
           if (missing.length) throw new Error(`Required Worker secrets are missing: ${missing.join(', ')}`);
           console.log('Required Worker secret names are present; secret values were not read or displayed.');

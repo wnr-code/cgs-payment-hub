@@ -1,0 +1,271 @@
+import { useEffect, useMemo, useRef, useState, type FormEvent } from 'react';
+import {
+  ArrowLeft,
+  ArrowRight,
+  Check,
+  CircleHelp,
+  CreditCard,
+  HeartHandshake,
+  LockKeyhole,
+  Minus,
+  Plus,
+  QrCode,
+  RefreshCw,
+  ShieldCheck,
+  Sparkles,
+  WalletCards,
+} from 'lucide-react';
+
+interface SupportInfo {
+  creator_handle: string;
+  unit_price: number;
+  currency: 'IDR';
+  payment_method: 'qris';
+  payment_method_label: string;
+  max_units: number;
+  checkout_mode: 'inline_qris';
+}
+
+interface CreatePaymentResponse {
+  amount?: number;
+  requested_amount?: number;
+  checkout_url?: string;
+  provider_checkout_ready?: boolean;
+  payment_instructions?: { payment_method?: string; qr_string?: string | null; checkout_url?: string | null } | null;
+  status?: string;
+  error?: { message?: string };
+}
+
+function formatCurrency(value: number): string {
+  return new Intl.NumberFormat('id-ID', {
+    style: 'currency',
+    currency: 'IDR',
+    maximumFractionDigits: 0,
+  }).format(value);
+}
+
+export default function SupportDevelopers() {
+  const [supportInfo, setSupportInfo] = useState<SupportInfo | null>(null);
+  const [loadingInfo, setLoadingInfo] = useState(true);
+  const [infoError, setInfoError] = useState('');
+  const [unitCount, setUnitCount] = useState(1);
+  const [creating, setCreating] = useState(false);
+  const [createError, setCreateError] = useState('');
+  const [createNotice, setCreateNotice] = useState('');
+  const idempotencyKey = useRef('');
+
+  useEffect(() => {
+    let mounted = true;
+    void fetch('/api/v1/public/support/info', { cache: 'no-store', credentials: 'same-origin' })
+      .then(async (response) => {
+        const payload = await response.json() as SupportInfo & { error?: { message?: string } };
+        if (!response.ok) throw new Error(payload.error?.message || 'Info checkout dukungan belum tersedia.');
+        if (!Number.isSafeInteger(payload.unit_price) || payload.unit_price <= 0 ||
+            !Number.isSafeInteger(payload.max_units) || payload.max_units < 1 ||
+            payload.payment_method !== 'qris' || payload.checkout_mode !== 'inline_qris') {
+          throw new Error('Konfigurasi checkout dukungan tidak valid.');
+        }
+        if (mounted) {
+          setSupportInfo(payload);
+          setUnitCount(1);
+          setInfoError('');
+        }
+      })
+      .catch((error: unknown) => {
+        if (mounted) setInfoError(error instanceof Error ? error.message : 'Tidak dapat memuat konfigurasi dukungan.');
+      })
+      .finally(() => { if (mounted) setLoadingInfo(false); });
+    return () => { mounted = false; };
+  }, []);
+
+  const amount = supportInfo ? supportInfo.unit_price * unitCount : 0;
+  const quickUnits = useMemo(() => [1, 2, 3, 5, 10].filter((units) => units <= (supportInfo?.max_units ?? 0)), [supportInfo]);
+
+  async function createCheckout(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    if (!supportInfo || creating || amount <= 0) return;
+    setCreating(true);
+    setCreateError('');
+    setCreateNotice('');
+    if (!idempotencyKey.current) idempotencyKey.current = `support-${crypto.randomUUID()}`;
+
+    try {
+      const response = await fetch('/api/v1/public/support/payments', {
+        method: 'POST',
+        credentials: 'same-origin',
+        headers: {
+          'content-type': 'application/json',
+          'idempotency-key': idempotencyKey.current,
+        },
+        body: JSON.stringify({ amount, currency: 'IDR', payment_method: 'qris' }),
+      });
+      const payload = await response.json() as CreatePaymentResponse;
+      if (!response.ok) {
+        idempotencyKey.current = '';
+        throw new Error(payload.error?.message || 'Checkout dukungan gagal dibuat.');
+      }
+      if (payload.amount !== amount || payload.requested_amount !== amount || payload.status !== 'PENDING' ||
+          !payload.provider_checkout_ready || !payload.payment_instructions ||
+          payload.payment_instructions.payment_method !== 'qris' || !payload.payment_instructions.qr_string ||
+          payload.payment_instructions.checkout_url || !payload.checkout_url) {
+        idempotencyKey.current = '';
+        throw new Error('QRIS inline belum tersedia untuk nominal ini. Tidak ada pengalihan ke gateway.');
+      }
+      const target = new URL(payload.checkout_url, window.location.origin);
+      if (target.origin !== window.location.origin || !target.pathname.startsWith('/checkout/')) {
+        idempotencyKey.current = '';
+        throw new Error('Checkout tidak berada di domain CGS Pay. Transaksi dihentikan.');
+      }
+      setCreateNotice('Checkout CGS Pay siap. Membuka halaman pembayaran…');
+      window.location.assign(`${target.pathname}${target.search}${target.hash}`);
+    } catch (error) {
+      setCreateError(error instanceof Error ? error.message : 'Tidak dapat membuat checkout. Coba lagi.');
+    } finally {
+      setCreating(false);
+    }
+  }
+
+  function changeUnits(next: number) {
+    if (!supportInfo) return;
+    const bounded = Math.min(supportInfo.max_units, Math.max(1, Math.floor(next)));
+    if (bounded !== unitCount) idempotencyKey.current = '';
+    setUnitCount(bounded);
+    setCreateError('');
+    setCreateNotice('');
+  }
+
+  return (
+    <main className="support-page">
+      <div className="support-ambient support-ambient--one" aria-hidden="true" />
+      <div className="support-ambient support-ambient--two" aria-hidden="true" />
+
+      <div className="support-shell">
+        <header className="support-header">
+          <a className="support-brand" href="/cgs_payment_hub.html" aria-label="Kembali ke CGS Payment Hub">
+            <span className="support-brand-mark"><Sparkles size={19} strokeWidth={1.8} /></span>
+            <span className="support-brand-copy"><strong>CGS<span>PAY</span></strong><small>BUILD IN PUBLIC</small></span>
+          </a>
+          <div className="support-header-actions">
+            <span className="support-live"><i /> CGS CHECKOUT</span>
+            <a className="support-header-link" href="/cgs_payment_hub.html"><ArrowLeft size={15} /> Developer hub</a>
+          </div>
+        </header>
+
+        <section className="support-hero" aria-labelledby="support-title">
+          <div className="support-hero-copy">
+            <div className="support-eyebrow"><span className="support-eyebrow-line" /> COMMUNITY / DEVELOPER SUPPORT</div>
+            <h1 id="support-title">Bantu kami terus<br /><em>membangun hal baik.</em></h1>
+            <p className="support-lede">
+              Dukunganmu membantu waktu, infrastruktur, dan eksperimen kecil yang membuat produk digital terus tumbuh.
+              Pilih jumlah unit yang nyaman; nominal akhir ditampilkan dengan jelas sebelum membayar.
+            </p>
+
+            <div className="support-creator-card">
+              <div className="support-creator-avatar" aria-hidden="true"><HeartHandshake size={22} /></div>
+              <div className="support-creator-meta">
+                <span>SUPPORT ACCOUNT</span>
+                <strong>{supportInfo?.creator_handle ?? '@lanteraku'}</strong>
+              </div>
+              <span className="support-creator-tag">CGS PAY <ShieldCheck size={13} /></span>
+            </div>
+
+            <form className="support-donation-form" onSubmit={(event) => void createCheckout(event)}>
+              <div className="support-amount-panel">
+                <div className="support-amount-heading">
+                  <span>PILIH DUKUNGAN</span>
+                  <span className="support-unit-label">{supportInfo ? `${formatCurrency(supportInfo.unit_price)} / unit` : 'Memuat harga unit…'}</span>
+                </div>
+                <div className="support-amount-stepper">
+                  <button type="button" className="support-stepper-button" onClick={() => changeUnits(unitCount - 1)} disabled={!supportInfo || unitCount <= 1} aria-label="Kurangi jumlah unit">
+                    <Minus size={17} />
+                  </button>
+                  <div className="support-amount-value" aria-live="polite">
+                    <small>{unitCount} {unitCount === 1 ? 'UNIT DUKUNGAN' : 'UNIT DUKUNGAN'}</small>
+                    <strong>{supportInfo ? formatCurrency(amount) : '—'}</strong>
+                  </div>
+                  <button type="button" className="support-stepper-button" onClick={() => changeUnits(unitCount + 1)} disabled={!supportInfo || unitCount >= (supportInfo?.max_units ?? 0)} aria-label="Tambah jumlah unit">
+                    <Plus size={17} />
+                  </button>
+                </div>
+                {quickUnits.length > 1 && <div className="support-quick-amounts" aria-label="Pilihan jumlah unit">
+                  {quickUnits.map((units) => <button type="button" key={units} className={unitCount === units ? 'support-quick-amount support-quick-amount--active' : 'support-quick-amount'} onClick={() => changeUnits(units)}>{units} unit</button>)}
+                </div>}
+              </div>
+
+              <div className="support-payment-method">
+                <span className="support-method-icon"><QrCode size={18} /></span>
+                <span><small>METODE PEMBAYARAN</small><strong>{supportInfo?.payment_method_label ?? 'QRIS'}</strong></span>
+                <span className="support-method-badge">INLINE</span>
+              </div>
+
+              {(infoError || createError) && <div className="support-form-alert" role="alert"><CircleHelp size={15} /><span>{infoError || createError}</span></div>}
+              {createNotice && <div className="support-form-notice" role="status"><Check size={15} /><span>{createNotice}</span></div>}
+
+              <button className="support-primary-cta" type="submit" disabled={!supportInfo || loadingInfo || Boolean(infoError) || creating}>
+                {creating ? <RefreshCw className="support-spin" size={18} /> : <HeartHandshake size={19} />}
+                <span>{creating ? 'Menyiapkan checkout…' : 'Lanjut ke checkout CGS Pay'}</span>
+                {!creating && <ArrowRight size={18} />}
+              </button>
+              <div className="support-cta-note"><LockKeyhole size={13} /><span>Checkout tetap di CGS Pay; API key tidak pernah dikirim ke browser.</span></div>
+            </form>
+          </div>
+
+          <aside className="support-visual" aria-label="Informasi checkout CGS Pay">
+            <div className="support-visual-glow" aria-hidden="true" />
+            <div className="support-orbit support-orbit--outer" aria-hidden="true" />
+            <div className="support-orbit support-orbit--inner" aria-hidden="true" />
+            <div className="support-orbit-dot support-orbit-dot--top" aria-hidden="true" />
+            <div className="support-orbit-dot support-orbit-dot--side" aria-hidden="true" />
+            <div className="support-visual-center"><QrCode size={37} strokeWidth={1.6} /></div>
+            <div className="support-floating-chip support-floating-chip--top"><span className="support-chip-icon"><CreditCard size={14} /></span><span><small>PAYMENT ROUTE</small><strong>CGS Pay → QRIS</strong></span></div>
+            <div className="support-floating-chip support-floating-chip--bottom"><span className="support-chip-icon support-chip-icon--blue"><ShieldCheck size={15} /></span><span><small>CHECKOUT</small><strong>Tetap di CGS Pay</strong></span></div>
+            <div className="support-visual-caption"><span>SUPPORT CHECKOUT</span><strong>@lanteraku</strong></div>
+          </aside>
+        </section>
+
+        <section className="support-how" aria-labelledby="support-how-title">
+          <div className="support-section-heading">
+            <div><span className="support-section-kicker">ALUR DUKUNGAN</span><h2 id="support-how-title">Ringkas, langsung, transparan.</h2></div>
+            <p>Nominal unit mengikuti harga aktif kreator. Tidak ada pembulatan diam-diam.</p>
+          </div>
+          <div className="support-steps">
+            <article className="support-step">
+              <div className="support-step-top"><span>01</span><CreditCard size={18} /></div>
+              <h3>Pilih jumlah unit</h3>
+              <p>Harga unit dimuat dari konfigurasi Trakteer aktif dan nominalnya ditampilkan di halaman ini.</p>
+            </article>
+            <article className="support-step">
+              <div className="support-step-top"><span>02</span><WalletCards size={18} /></div>
+              <h3>Buat checkout CGS</h3>
+              <p>CGS menyiapkan intent QRIS lewat server. Kredensial aplikasi tidak berada di browser.</p>
+            </article>
+            <article className="support-step">
+              <div className="support-step-top"><span>03</span><QrCode size={18} /></div>
+              <h3>Bayar di halaman CGS</h3>
+              <p>QRIS tampil inline jika data QR tersedia. Status lunas menunggu webhook provider terverifikasi.</p>
+            </article>
+          </div>
+        </section>
+
+        <section className="support-payment-note" aria-label="Catatan metode pembayaran">
+          <span className="support-note-icon"><CircleHelp size={19} /></span>
+          <div>
+            <span className="support-section-kicker">TANPA PENGALIHAN KE PROVIDER</span>
+            <p>
+              Halaman dukungan saat ini menyediakan QRIS inline saja. Nomor rekening atau virtual account belum tersedia
+              sebagai data terstruktur pada integrasi yang terverifikasi; metode transfer disembunyikan sampai instruksinya
+              bisa ditampilkan dengan aman di CGS Pay. Jika QRIS inline tidak tersedia, checkout dihentikan tanpa membuka
+              halaman Trakteer atau gateway lain.
+            </p>
+          </div>
+          <span className="support-note-lock"><LockKeyhole size={16} /></span>
+        </section>
+
+        <footer className="support-footer">
+          <div><span className="support-footer-brand">CGS<span>PAY</span></span><span className="support-footer-separator">/</span><span>Support Developers</span></div>
+          <span className="support-footer-trust"><Check size={14} /> QRIS · checkout dan status tetap di CGS Pay.</span>
+        </footer>
+      </div>
+    </main>
+  );
+}

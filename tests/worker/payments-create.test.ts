@@ -17,14 +17,14 @@ vi.mock('../../src/worker/trakteer', async (importOriginal) => {
   };
 });
 
-import { createPayment } from '../../src/worker/payments';
+import { createPayment, createPaymentForApp } from '../../src/worker/payments';
 
 const apiKey = `cgs_live_test_${'a'.repeat(36)}`;
 const checkoutSecret = 'checkout-create-test-secret-long-enough-for-hmac';
 const method = { id: 'qris', label: 'QRIS', min_price: 1000, max_price: null };
 const gopayMethod = { id: 'gopay', label: 'GoPay', gateway: 'midtrans', min_price: 1000, max_price: null };
 
-function paymentCreationEnv() {
+function paymentCreationEnv(rateLimitChanges = 1) {
   const queries: Array<{ sql: string; bindings: unknown[] }> = [];
   const state: {
     idempotency: { request_hash: string; order_id: string; payment_id: string; created_at: string; expires_at: string } | null;
@@ -55,11 +55,12 @@ function paymentCreationEnv() {
             return matches ? { id: state.order?.id } as T : null;
           }
           if (sql.includes('FROM provider_accounts p')) {
+            const supportApp = bindings[0] === 'app_support_developers';
             return {
               id: 'prov_trakteer_primary',
               creator_user_id: 'creator-test-id',
-              prefix: 'QRN',
-              webhook_url: 'https://quran.cgs.my.id/api/payment-webhook',
+              prefix: supportApp ? 'SUP' : 'QRN',
+              webhook_url: supportApp ? null : 'https://quran.cgs.my.id/api/payment-webhook',
             } as T;
           }
           if (sql.includes('SELECT request_hash, payment_id FROM idempotency_records')) {
@@ -100,7 +101,8 @@ function paymentCreationEnv() {
           } else if (sql.includes('UPDATE payments SET instructions_json')) {
             if (state.payment) state.payment.instructions_json = bindings[0];
           }
-          return { success: true, meta: { changes: 1 } };
+          const changes = sql.includes('INSERT INTO public_support_rate_limits') ? rateLimitChanges : 1;
+          return { success: true, meta: { changes } };
         },
       };
       return statement;
@@ -135,6 +137,17 @@ function paymentRequest(idempotencyKey: string, amount: number, externalReferenc
       payment_method: 'qris',
       ...(externalReference ? { external_reference: externalReference } : {}),
     }),
+  });
+}
+
+function publicSupportPaymentRequest(idempotencyKey: string, body: Record<string, unknown>): Request {
+  return new Request('https://pay.cgs.my.id/api/v1/public/support/payments', {
+    method: 'POST',
+    headers: {
+      'idempotency-key': idempotencyKey,
+      'content-type': 'application/json',
+    },
+    body: JSON.stringify(body),
   });
 }
 
@@ -421,5 +434,116 @@ describe('payment creation and explicit rounding', () => {
     )).rejects.toMatchObject({ code: 'amount_requires_rounding' });
     expect(state.payment).toBeNull();
     expect(state.order).toBeNull();
+  });
+
+  it('creates a public support payment only for an exact QRIS unit and returns a CGS checkout URL', async () => {
+    const { env, state, queries } = paymentCreationEnv();
+    trakteerMocks.getTrakteerUnitPrice.mockResolvedValueOnce(5000);
+    trakteerMocks.createTrakteerSession.mockResolvedValueOnce({
+      provider: 'trakteer',
+      gateway: 'midtrans',
+      payment_method: 'qris',
+      payment_method_label: 'QRIS',
+      units: 1,
+      unit_price: 5000,
+      requested_amount: 5000,
+      amount: 5000,
+      total_price: 5200,
+      checkout_url: 'https://app.midtrans.com/snap/v4/redirection/should-not-reach-browser',
+      qr_string: '000201support-inline-qr',
+    });
+
+    const response = await createPaymentForApp(
+      publicSupportPaymentRequest('support-payment-key-0001', { amount: 5000, currency: 'IDR', payment_method: 'qris' }),
+      env,
+      { appId: 'app_support_developers', appName: 'Support Developers', credentialId: '' },
+      'req-public-support',
+      { publicSupport: true, expectedCreatorUserId: 'creator-test-id' },
+    );
+    const payload = await response.json() as Record<string, unknown>;
+
+    expect(response.status).toBe(201);
+    expect(state.order).toMatchObject({ app_id: 'app_support_developers', amount: 5000, status: 'PENDING' });
+    expect(state.payment).toMatchObject({ app_id: 'app_support_developers', amount: 5000, requested_amount: 5000, status: 'PENDING' });
+    expect(payload).toMatchObject({
+      amount: 5000,
+      requested_amount: 5000,
+      provider_checkout_ready: true,
+      payment_instructions: { payment_method: 'qris', gateway: null, checkout_url: null, qr_string: '000201support-inline-qr' },
+    });
+    expect(JSON.stringify(payload)).not.toContain('should-not-reach-browser');
+    expect(String(payload.checkout_url)).toMatch(/^https:\/\/pay\.cgs\.my\.id\/checkout\//);
+    expect(queries.some(({ sql }) => sql.includes('INSERT INTO public_support_rate_limits'))).toBe(true);
+    expect(trakteerMocks.createTrakteerSession).toHaveBeenCalledWith(expect.objectContaining({
+      creatorUserId: 'creator-test-id',
+      paymentMethod: 'qris',
+      plan: { units: 1, amount: 5000, requested_amount: 5000, unit_price: 5000 },
+    }), 'req-public-support');
+  });
+
+  it('rejects public support intents after the per-IP rate limit is exhausted', async () => {
+    const { env, state, queries } = paymentCreationEnv(0);
+    await expect(createPaymentForApp(
+      publicSupportPaymentRequest('support-rate-limited-1', { amount: 1000, currency: 'IDR', payment_method: 'qris' }),
+      env,
+      { appId: 'app_support_developers', appName: 'Support Developers', credentialId: '' },
+      'req-support-rate-limited',
+      { publicSupport: true, expectedCreatorUserId: 'creator-test-id' },
+    )).rejects.toMatchObject({ code: 'support_rate_limited', status: 429 });
+
+    expect(queries.some(({ sql }) => sql.includes('INSERT INTO public_support_rate_limits'))).toBe(true);
+    expect(state.payment).toBeNull();
+    expect(state.order).toBeNull();
+    expect(trakteerMocks.createTrakteerSession).not.toHaveBeenCalled();
+  });
+
+  it('rejects public support payment methods and extra app-controlled fields', async () => {
+    const { env, state } = paymentCreationEnv();
+    const supportAuth = { appId: 'app_support_developers', appName: 'Support Developers', credentialId: '' };
+
+    await expect(createPaymentForApp(
+      publicSupportPaymentRequest('support-invalid-method-1', { amount: 1000, currency: 'IDR', payment_method: 'gopay' }),
+      env,
+      supportAuth,
+      'req-support-invalid',
+      { publicSupport: true, expectedCreatorUserId: 'creator-test-id' },
+    )).rejects.toMatchObject({ code: 'support_payment_request_invalid' });
+    await expect(createPaymentForApp(
+      publicSupportPaymentRequest('support-extra-field-1', { amount: 1000, currency: 'IDR', payment_method: 'qris', return_url: 'https://attacker.example' }),
+      env,
+      supportAuth,
+      'req-support-extra',
+      { publicSupport: true, expectedCreatorUserId: 'creator-test-id' },
+    )).rejects.toMatchObject({ code: 'support_payment_request_invalid' });
+    expect(state.payment).toBeNull();
+    expect(state.order).toBeNull();
+  });
+
+  it('refuses non-unit amounts and never falls back to an external gateway checkout', async () => {
+    const { env, state } = paymentCreationEnv();
+    trakteerMocks.getTrakteerUnitPrice.mockResolvedValue(5000);
+    const supportAuth = { appId: 'app_support_developers', appName: 'Support Developers', credentialId: '' };
+    await expect(createPaymentForApp(
+      publicSupportPaymentRequest('support-fractional-unit-1', { amount: 1500, currency: 'IDR', payment_method: 'qris' }),
+      env,
+      supportAuth,
+      'req-support-unit',
+      { publicSupport: true, expectedCreatorUserId: 'creator-test-id' },
+    )).rejects.toMatchObject({ code: 'amount_requires_rounding' });
+    expect(state.payment).toBeNull();
+
+    trakteerMocks.createTrakteerSession.mockResolvedValueOnce({
+      provider: 'trakteer', gateway: 'midtrans', payment_method: 'qris', payment_method_label: 'QRIS',
+      units: 1, unit_price: 5000, requested_amount: 5000, amount: 5000, total_price: null,
+      checkout_url: 'https://app.midtrans.com/snap/v4/redirection/test-token', qr_string: null,
+    });
+    await expect(createPaymentForApp(
+      publicSupportPaymentRequest('support-no-inline-qr-1', { amount: 5000, currency: 'IDR', payment_method: 'qris' }),
+      env,
+      supportAuth,
+      'req-support-no-qr',
+      { publicSupport: true, expectedCreatorUserId: 'creator-test-id' },
+    )).rejects.toMatchObject({ code: 'support_qr_unavailable', status: 502 });
+    expect(state.payment?.instructions_json).toBeNull();
   });
 });

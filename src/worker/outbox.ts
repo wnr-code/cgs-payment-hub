@@ -156,3 +156,10 @@ export async function cleanupExpiredIdempotencyRecords(env: Env): Promise<void> 
      )`,
   ).bind(now, IDEMPOTENCY_CLEANUP_BATCH_SIZE).run();
 }
+
+export async function cleanupExpiredPublicSupportRateLimits(env: Env): Promise<void> {
+  const cutoff = new Date(Date.now() - 24 * 60 * 60 * 1000).toISOString();
+  await env['bin-pay'].prepare(
+    'DELETE FROM public_support_rate_limits WHERE window_start < ?',
+  ).bind(cutoff).run();
+}

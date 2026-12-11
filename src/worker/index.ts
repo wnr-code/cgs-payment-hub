@@ -5,7 +5,9 @@ import { getAssetLinks } from './assetlinks';
 import { serveApplicationIcon } from './application-icon';
 import { errorResponse, jsonResponse, requestId as getRequestId, withSecurityHeaders } from './http';
 import { createPayment, getCheckoutInfo, getOrderStatus, getPayment, listAppPayments } from './payments';
-import { cleanupExpiredIdempotencyRecords, expirePendingPayments, processPendingDeliveries } from './outbox';
+import { createPublicSupportPayment, getPublicSupportInfo } from './support';
+import { cleanupExpiredPublicReportRateLimits, submitPublicReport } from './reports';
+import { cleanupExpiredIdempotencyRecords, cleanupExpiredPublicSupportRateLimits, expirePendingPayments, processPendingDeliveries } from './outbox';
 import { handleTrakteerWebhook, replayWebhookDelivery } from './webhooks';
 import { listTrakteerPaymentMethods } from './trakteer';
 import { verifyApplicationWebhook } from './webhook-verification';
@@ -43,6 +45,8 @@ function scheduleRequestMaintenance(env: Env, executionContext: ExecutionContext
       await expirePendingPayments(env);
       await processPendingDeliveries(env, 20);
       await cleanupExpiredIdempotencyRecords(env);
+      await cleanupExpiredPublicSupportRateLimits(env);
+      await cleanupExpiredPublicReportRateLimits(env);
     } catch {
       lastRequestMaintenanceAt = 0;
       console.error('CGS Payment Hub request-driven maintenance failed');
@@ -66,6 +70,14 @@ async function route(request: Request, env: Env, executionContext: ExecutionCont
   }
 
   if (path === '/.well-known/assetlinks.json') return getAssetLinks(request, env);
+  if (path === '/support' || path === '/support-developers') {
+    if (method !== 'GET') throw new HttpError(405, 'method_not_allowed', 'Gunakan GET.');
+    return serveAsset(request, env, '/support-developers.html');
+  }
+  if (path === '/report' || path === '/bug-report' || path === '/laporan') {
+    if (method !== 'GET') throw new HttpError(405, 'method_not_allowed', 'Gunakan GET.');
+    return serveAsset(request, env, '/report.html');
+  }
   if (path === '/api/v1/admin/session' && method === 'DELETE') return revokeAdminSession(request);
 
   if (!env['bin-pay'] && (path.startsWith('/api/') || path.startsWith('/checkout/'))) {
@@ -81,6 +93,18 @@ async function route(request: Request, env: Env, executionContext: ExecutionCont
   if (path === '/api/v1/payment-methods') {
     if (method !== 'GET') throw new HttpError(405, 'method_not_allowed', 'Gunakan GET.');
     return jsonResponse({ data: await listTrakteerPaymentMethods(reqId) });
+  }
+  if (path === '/api/v1/public/support/info') {
+    if (method !== 'GET') throw new HttpError(405, 'method_not_allowed', 'Gunakan GET.');
+    return getPublicSupportInfo(env, reqId);
+  }
+  if (path === '/api/v1/public/support/payments') {
+    if (method !== 'POST') throw new HttpError(405, 'method_not_allowed', 'Gunakan POST.');
+    return createPublicSupportPayment(request, env, reqId);
+  }
+  if (path === '/api/v1/public/reports') {
+    if (method !== 'POST') throw new HttpError(405, 'method_not_allowed', 'Gunakan POST.');
+    return submitPublicReport(request, env, reqId);
   }
 
   if (path === '/api/v1/payments/create' || path === '/api/v1/intents') {
@@ -184,6 +208,8 @@ const worker = {
       await expirePendingPayments(env);
       await processPendingDeliveries(env, 20);
       await cleanupExpiredIdempotencyRecords(env);
+      await cleanupExpiredPublicSupportRateLimits(env);
+      await cleanupExpiredPublicReportRateLimits(env);
     })());
   },
 };
