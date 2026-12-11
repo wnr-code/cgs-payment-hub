@@ -25,6 +25,8 @@ interface SupportConfiguration {
   auth: AppAuth;
   creatorUserId: string;
   unitPrice: number;
+  minUnits: number;
+  maxUnits: number;
   paymentMethodLabel: string;
 }
 
@@ -53,10 +55,25 @@ async function supportConfiguration(env: Env, requestId?: string): Promise<Suppo
     throw new HttpError(503, 'support_unit_price_unavailable', 'Harga unit dukungan Trakteer belum dapat digunakan untuk checkout.');
   }
 
+  const methodMinimum = method.min_price ?? 1;
+  const methodMaximum = Math.min(MAX_PAYMENT_AMOUNT, method.max_price ?? MAX_PAYMENT_AMOUNT);
+  if (!Number.isSafeInteger(methodMinimum) || methodMinimum < 0 ||
+      !Number.isSafeInteger(methodMaximum) || methodMaximum < methodMinimum) {
+    throw new HttpError(503, 'support_qris_limits_invalid', 'Batas nominal QRIS Trakteer belum dapat digunakan untuk checkout.');
+  }
+
+  const minUnits = Math.max(1, Math.ceil(methodMinimum / unitPrice));
+  const maxUnits = Math.min(SUPPORT_MAX_UNITS, Math.floor(methodMaximum / unitPrice));
+  if (minUnits > maxUnits) {
+    throw new HttpError(503, 'support_qris_amount_unavailable', 'Harga unit kreator tidak cocok dengan batas nominal QRIS Trakteer.');
+  }
+
   return {
     auth: { appId: app.id, appName: app.name, credentialId: '' },
     creatorUserId: SUPPORT_CREATOR_USER_ID,
     unitPrice,
+    minUnits,
+    maxUnits,
     paymentMethodLabel: method.label,
   };
 }
@@ -69,7 +86,8 @@ export async function getPublicSupportInfo(env: Env, requestId?: string): Promis
     currency: 'IDR',
     payment_method: 'qris',
     payment_method_label: support.paymentMethodLabel,
-    max_units: Math.min(SUPPORT_MAX_UNITS, Math.floor(MAX_PAYMENT_AMOUNT / support.unitPrice)),
+    min_units: support.minUnits,
+    max_units: support.maxUnits,
     checkout_mode: 'inline_qris',
   });
 }
