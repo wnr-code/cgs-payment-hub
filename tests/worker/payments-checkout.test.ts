@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { getCheckoutInfo } from '../../src/worker/payments';
+import { getCheckoutInfo, PUBLIC_SUPPORT_APPLICATION_ID } from '../../src/worker/payments';
 import { makeQrisPayload } from '../helpers/qris';
 import type { Env } from '../../src/worker/types';
 
@@ -8,7 +8,7 @@ const checkoutTokenSecret = 'checkout-token-secret-that-is-at-least-32-chars';
 function checkoutEnv(
   instructions: Record<string, unknown>,
   websiteUrl: string | null = null,
-  options: { status?: string; expiresAt?: string; statusAfterExpiry?: string; paidAtAfterExpiry?: string; amount?: number; requestedAmount?: number } = {},
+  options: { status?: string; expiresAt?: string; statusAfterExpiry?: string; paidAtAfterExpiry?: string; amount?: number; requestedAmount?: number; applicationId?: string } = {},
 ) {
   let currentStatus = options.status ?? 'PENDING';
   let currentPaidAt: string | null = null;
@@ -36,7 +36,7 @@ function checkoutEnv(
             instructions_json: JSON.stringify(instructions),
             description: 'Test checkout',
             return_url: 'https://quran.cgs.my.id/payment-return',
-            application_id: 'app_quran',
+            application_id: options.applicationId ?? 'app_quran',
             application_website_url: websiteUrl,
             application_updated_at: '2026-12-09T00:00:00.000Z',
             application_name: 'Quran Digital',
@@ -168,5 +168,13 @@ describe('public checkout response', () => {
 
     expect(configured.application_icon_url).toBe('/api/v1/public/applications/app_quran/icon?v=2026-12-09T00%3A00%3A00.000Z');
     expect(optionalFallback.application_icon_url).toBeNull();
+  });
+
+  it('uses the Bridge CGS Pay logo on Support Developers checkout without a configured website icon', async () => {
+    const result = await getCheckoutInfo(checkoutEnv({ provider: 'trakteer' }, null, {
+      applicationId: PUBLIC_SUPPORT_APPLICATION_ID,
+    }), 'checkout-token');
+
+    expect(result.application_icon_url).toBe('/bridge-cgspay-logo.png');
   });
 });
