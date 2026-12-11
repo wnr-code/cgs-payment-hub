@@ -122,13 +122,13 @@ export default function Checkout() {
 
     try {
       const scale = 2;
-      const padding = 48;
+      const padding = 40;
       const qrSize = Math.min(qrCanvas.width, qrCanvas.height) * scale;
-      const logoMaxWidth = qrSize;
-      const logoMaxHeight = 400;
-      const captionHeight = 32;
-      const gapBeforeQr = 26;
-      const gapAfterQr = 22;
+      const logoMaxWidth = 280;
+      const logoMaxHeight = 187;
+      const captionHeight = 38;
+      const gapBeforeQr = 24;
+      const gapAfterQr = 18;
       const width = qrSize + padding * 2;
       const height = padding * 2 + logoMaxHeight + gapBeforeQr + qrSize + gapAfterQr + captionHeight;
       const brandedCanvas = document.createElement('canvas');
@@ -137,9 +137,12 @@ export default function Checkout() {
       const context = brandedCanvas.getContext('2d');
       if (!context) throw new Error('Canvas unavailable');
 
-      context.fillStyle = '#ffffff';
+      const background = context.createLinearGradient(0, 0, width, height);
+      background.addColorStop(0, '#071725');
+      background.addColorStop(1, '#0d2944');
+      context.fillStyle = background;
       context.fillRect(0, 0, width, height);
-      context.strokeStyle = '#d8e5f1';
+      context.strokeStyle = '#1b5278';
       context.lineWidth = 2;
       context.strokeRect(1, 1, width - 2, height - 2);
 
@@ -152,16 +155,19 @@ export default function Checkout() {
       context.drawImage(logo, (width - logoWidth) / 2, y + (logoMaxHeight - logoHeight) / 2, logoWidth, logoHeight);
       y += logoMaxHeight + gapBeforeQr;
 
+      const qrX = (width - qrSize) / 2;
+      context.fillStyle = '#ffffff';
+      context.fillRect(qrX - 10, y - 10, qrSize + 20, qrSize + 20);
       // Copy the provider QR canvas unchanged; the selected logo stays outside its matrix.
       context.imageSmoothingEnabled = false;
-      context.drawImage(qrCanvas, (width - qrSize) / 2, y, qrSize, qrSize);
+      context.drawImage(qrCanvas, qrX, y, qrSize, qrSize);
       context.imageSmoothingEnabled = true;
       y += qrSize + gapAfterQr;
 
       context.font = '500 18px Arial, sans-serif';
       context.textAlign = 'center';
       context.textBaseline = 'middle';
-      context.fillStyle = '#526b80';
+      context.fillStyle = '#c0d4e3';
       context.fillText('Scan QRIS untuk membayar', width / 2, y + captionHeight / 2);
 
       const safeReference = info?.reference_code.replace(/[^a-zA-Z0-9_-]/g, '-') || 'payment';
@@ -181,8 +187,7 @@ export default function Checkout() {
     <header className="checkout-header">
       <div className="checkout-header-brand">
         <a className="checkout-brand" href="/cgs_payment_hub.html" aria-label="Bridge CGS Pay Payment Hub">
-          <img className="checkout-brand-logo" src="/bridge-cgspay-logo.png" alt="" />
-          <span className="checkout-brand-copy"><strong>BRIDGE <span>CGS PAY</span></strong><small>PAYMENT HUB</small></span>
+          <img className="checkout-brand-logo" src="/bridge-cgspay-logo-primary.webp" alt="" />
         </a>
         <div className="checkout-header-tagline" aria-label="One bridge. Many payments.">
           <span>ONE BRIDGE.</span><strong>MANY PAYMENTS.</strong>
