@@ -442,7 +442,7 @@ describe('payment creation and explicit rounding', () => {
     trakteerMocks.createTrakteerSession.mockResolvedValueOnce({
       provider: 'trakteer',
       gateway: 'midtrans',
-      payment_method: 'qris',
+      payment_method: 'midtrans-qris',
       payment_method_label: 'QRIS',
       units: 1,
       unit_price: 5000,
@@ -454,7 +454,7 @@ describe('payment creation and explicit rounding', () => {
     });
 
     const response = await createPaymentForApp(
-      publicSupportPaymentRequest('support-payment-key-0001', { amount: 5000, currency: 'IDR', payment_method: 'qris' }),
+      publicSupportPaymentRequest('support-payment-key-0001', { amount: 5000, currency: 'IDR', payment_method: 'midtrans-qris' }),
       env,
       { appId: 'app_support_developers', appName: 'Support Developers', credentialId: '' },
       'req-public-support',
@@ -469,14 +469,14 @@ describe('payment creation and explicit rounding', () => {
       amount: 5000,
       requested_amount: 5000,
       provider_checkout_ready: true,
-      payment_instructions: { payment_method: 'qris', gateway: null, checkout_url: null, qr_string: '000201support-inline-qr' },
+      payment_instructions: { payment_method: 'midtrans-qris', gateway: null, checkout_url: null, qr_string: '000201support-inline-qr' },
     });
     expect(JSON.stringify(payload)).not.toContain('should-not-reach-browser');
     expect(String(payload.checkout_url)).toMatch(/^https:\/\/pay\.cgs\.my\.id\/checkout\//);
     expect(queries.some(({ sql }) => sql.includes('INSERT INTO public_support_rate_limits'))).toBe(true);
     expect(trakteerMocks.createTrakteerSession).toHaveBeenCalledWith(expect.objectContaining({
       creatorUserId: 'creator-test-id',
-      paymentMethod: 'qris',
+      paymentMethod: 'midtrans-qris',
       plan: { units: 1, amount: 5000, requested_amount: 5000, unit_price: 5000 },
     }), 'req-public-support');
   });
@@ -484,7 +484,7 @@ describe('payment creation and explicit rounding', () => {
   it('rejects public support intents after the per-IP rate limit is exhausted', async () => {
     const { env, state, queries } = paymentCreationEnv(0);
     await expect(createPaymentForApp(
-      publicSupportPaymentRequest('support-rate-limited-1', { amount: 1000, currency: 'IDR', payment_method: 'qris' }),
+      publicSupportPaymentRequest('support-rate-limited-1', { amount: 1000, currency: 'IDR', payment_method: 'midtrans-qris' }),
       env,
       { appId: 'app_support_developers', appName: 'Support Developers', credentialId: '' },
       'req-support-rate-limited',
@@ -509,7 +509,7 @@ describe('payment creation and explicit rounding', () => {
       { publicSupport: true, expectedCreatorUserId: 'creator-test-id' },
     )).rejects.toMatchObject({ code: 'support_payment_request_invalid' });
     await expect(createPaymentForApp(
-      publicSupportPaymentRequest('support-extra-field-1', { amount: 1000, currency: 'IDR', payment_method: 'qris', return_url: 'https://attacker.example' }),
+      publicSupportPaymentRequest('support-extra-field-1', { amount: 1000, currency: 'IDR', payment_method: 'midtrans-qris', return_url: 'https://attacker.example' }),
       env,
       supportAuth,
       'req-support-extra',
@@ -524,7 +524,7 @@ describe('payment creation and explicit rounding', () => {
     trakteerMocks.getTrakteerUnitPrice.mockResolvedValue(5000);
     const supportAuth = { appId: 'app_support_developers', appName: 'Support Developers', credentialId: '' };
     await expect(createPaymentForApp(
-      publicSupportPaymentRequest('support-fractional-unit-1', { amount: 1500, currency: 'IDR', payment_method: 'qris' }),
+      publicSupportPaymentRequest('support-fractional-unit-1', { amount: 1500, currency: 'IDR', payment_method: 'midtrans-qris' }),
       env,
       supportAuth,
       'req-support-unit',
@@ -533,12 +533,12 @@ describe('payment creation and explicit rounding', () => {
     expect(state.payment).toBeNull();
 
     trakteerMocks.createTrakteerSession.mockResolvedValueOnce({
-      provider: 'trakteer', gateway: 'midtrans', payment_method: 'qris', payment_method_label: 'QRIS',
+      provider: 'trakteer', gateway: 'midtrans', payment_method: 'midtrans-qris', payment_method_label: 'QRIS',
       units: 1, unit_price: 5000, requested_amount: 5000, amount: 5000, total_price: null,
       checkout_url: 'https://app.midtrans.com/snap/v4/redirection/test-token', qr_string: null,
     });
     await expect(createPaymentForApp(
-      publicSupportPaymentRequest('support-no-inline-qr-1', { amount: 5000, currency: 'IDR', payment_method: 'qris' }),
+      publicSupportPaymentRequest('support-no-inline-qr-1', { amount: 5000, currency: 'IDR', payment_method: 'midtrans-qris' }),
       env,
       supportAuth,
       'req-support-no-qr',

@@ -15,6 +15,8 @@ import {
   type TrakteerPaymentInstructions,
 } from './trakteer';
 
+export const PUBLIC_SUPPORT_PAYMENT_METHOD_ID = 'midtrans-qris';
+
 const IDEMPOTENCY_RETENTION_MS = 48 * 60 * 60 * 1000;
 const PUBLIC_SUPPORT_RATE_WINDOW_MS = 15 * 60 * 1000;
 const PUBLIC_SUPPORT_RATE_LIMIT = 5;
@@ -214,7 +216,7 @@ export async function createPaymentForApp(
   if (options.publicSupport) {
     const body = asRecord(value);
     const allowedFields = new Set(['amount', 'currency', 'payment_method']);
-    if (Object.keys(body).some((field) => !allowedFields.has(field)) || body.payment_method !== 'qris') {
+    if (Object.keys(body).some((field) => !allowedFields.has(field)) || body.payment_method !== PUBLIC_SUPPORT_PAYMENT_METHOD_ID) {
       throw new HttpError(400, 'support_payment_request_invalid', 'Halaman dukungan hanya menerima nominal IDR dan metode QRIS.');
     }
   }
@@ -365,7 +367,7 @@ export async function createPaymentForApp(
       method,
     }, requestId);
     const safeInstructions = parseTrakteerInstructions(JSON.stringify(instructions));
-    const supportInstructionsReady = safeInstructions?.payment_method === 'qris' && Boolean(safeInstructions.qr_string);
+    const supportInstructionsReady = safeInstructions?.payment_method === PUBLIC_SUPPORT_PAYMENT_METHOD_ID && Boolean(safeInstructions.qr_string);
     if (options.publicSupport ? !supportInstructionsReady : !safeInstructions?.qr_string && !safeInstructions?.checkout_url) {
       throw new HttpError(
         502,

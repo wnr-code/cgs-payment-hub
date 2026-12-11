@@ -23,6 +23,7 @@ function delay(milliseconds: number): Promise<void> {
  */
 export async function createSupportPaymentIntent(
   amount: number,
+  paymentMethod: string,
   idempotencyKey: string,
   fetcher: typeof fetch = fetch,
 ): Promise<SupportPaymentIntentResult> {
@@ -33,7 +34,7 @@ export async function createSupportPaymentIntent(
       'content-type': 'application/json',
       'idempotency-key': idempotencyKey,
     },
-    body: JSON.stringify({ amount, currency: 'IDR', payment_method: 'qris' }),
+    body: JSON.stringify({ amount, currency: 'IDR', payment_method: paymentMethod }),
   };
 
   let response = await fetcher('/api/v1/public/support/payments', requestInit);

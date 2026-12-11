@@ -101,6 +101,20 @@ describe('CGS Trakteer integration adapter', () => {
     await expect(getSupportedTrakteerMethod('synthetic_ipay88_fixture')).rejects.toMatchObject({ code: 'unsupported_payment_method' });
   });
 
+  it('accepts the current Midtrans QRIS method ID returned by Trakteer', async () => {
+    trakteerApi.getPaymentMethods.mockResolvedValueOnce({
+      'midtrans-qris': {
+        label: 'QRIS', description: 'Siapkan app yang mendukung scan QRIS', group_label: 'E-wallet and QRIS',
+        gateway: 'midtrans', min_price: 1500, max_price: 10_000_000,
+        fee: null, fee_percent: null, status: 'available', login_required: false,
+      },
+    });
+
+    await expect(getSupportedTrakteerMethod('midtrans-qris')).resolves.toMatchObject({
+      label: 'QRIS', gateway: 'midtrans', min_price: 1500, max_price: 10_000_000,
+    });
+  });
+
   it('explains an unreadable Trakteer response and logs only safe diagnostics', async () => {
     const log = vi.spyOn(console, 'error').mockImplementation(() => {});
     trakteerApi.getPaymentMethods.mockRejectedValueOnce(
