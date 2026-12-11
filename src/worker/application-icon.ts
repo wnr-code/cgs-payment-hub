@@ -260,7 +260,8 @@ async function loadManifestCandidates(manifestUrl: URL, base: URL): Promise<Icon
   const bytes = await readBoundedBody(response, MAX_HTML_BYTES);
   if (!bytes) return [];
   try {
-    return collectManifestCandidates(JSON.parse(new TextDecoder().decode(bytes)), base);
+    // Manifest icon URLs are relative to the manifest file, not the site's homepage.
+    return collectManifestCandidates(JSON.parse(new TextDecoder().decode(bytes)), manifestUrl);
   } catch {
     return [];
   }

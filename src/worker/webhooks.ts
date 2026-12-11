@@ -65,6 +65,17 @@ function parseProviderAmount(value: unknown): number {
   return positiveInteger(normalized, 'amount', 1, 10_000_000);
 }
 
+// net_amount is optional audit data, not a settlement input. Preserve a valid
+// non-negative integer, but never reject a valid gross payment because this
+// provider-side reporting field is zero or malformed.
+function parseOptionalNetAmount(value: unknown): number | null {
+  if (value === undefined || value === null) return null;
+  const normalized = typeof value === 'string' && /^\d+$/.test(value.trim()) ? Number(value.trim()) : value;
+  return typeof normalized === 'number' && Number.isSafeInteger(normalized) && normalized >= 0 && normalized <= 10_000_000
+    ? normalized
+    : null;
+}
+
 export function parseTrakteerProviderEvent(value: unknown, authMethod: ProviderAuthMethod): ProviderEventInput {
   const root = asRecord(value);
   const data = eventObject(root);
@@ -124,9 +135,7 @@ export function parseTrakteerProviderEvent(value: unknown, authMethod: ProviderA
   const priceValue = data.price ?? root.price;
   const price = priceValue === undefined || priceValue === null ? null : parseProviderAmount(priceValue);
   const netAmountValue = data.net_amount ?? root.net_amount;
-  const netAmount = netAmountValue === undefined || netAmountValue === null
-    ? null
-    : parseProviderAmount(netAmountValue);
+  const netAmount = parseOptionalNetAmount(netAmountValue);
   // The official Trakteer webhook example omits currency; native Trakteer tips are IDR.
   // The separately authenticated settlement adapter must always state its currency.
   const currencyValue = data.currency ?? root.currency ?? (authMethod === 'shared-token' ? 'IDR' : undefined);

@@ -14,7 +14,7 @@ function jsonResponse(value: unknown, status = 200): Response {
   });
 }
 
-function paymentMethod(gateway: 'xendit' | 'midtrans' = 'midtrans') {
+function paymentMethod(gateway: 'xendit' | 'midtrans' | 'flip' = 'midtrans') {
   return {
     description: 'Scan with your banking app',
     fee: 400,
@@ -196,6 +196,38 @@ describe('CGS-maintained Trakteer client', () => {
     expect(result.url.toString()).toBe('https://app.midtrans.com/snap/v4/redirection/snap-token-123');
     expect(tokenCount).toBe(2);
     expect(postCount).toBe(2);
+  });
+
+  it('rejects disabled and login-required methods before reading creator details', async () => {
+    const fetcher = vi.fn<typeof fetch>().mockResolvedValue(jsonResponse({
+      data: {
+        disabled: { ...paymentMethod(), status: 'disabled' },
+        login_only: { ...paymentMethod('xendit'), login_required: true },
+      },
+    }));
+
+    await expect(createTrakteerPayment('creator-disabled', 'disabled', 1, {}, { fetch: fetcher }))
+      .rejects.toThrow('Payment method not supported');
+    await expect(createTrakteerPayment('creator-login', 'login_only', 1, {}, { fetch: fetcher }))
+      .rejects.toThrow('Payment method not supported');
+    expect(fetcher).toHaveBeenCalledOnce();
+    expect(String(fetcher.mock.calls[0]?.[0])).toBe('https://api.trakteer.id/v2/fe/payment-methods');
+  });
+
+  it('fails closed when Trakteer advertises an unimplemented Flip gateway', async () => {
+    const fetcher = vi.fn<typeof fetch>().mockImplementation(async (input) => {
+      const url = input instanceof Request ? input.url : String(input);
+      if (url.endsWith('/payment-methods')) {
+        return jsonResponse({ data: { ovo: { ...paymentMethod('flip'), label: 'OVO', group_label: 'E-wallet' } } });
+      }
+      throw new Error(`Unexpected test URL: ${url}`);
+    });
+
+    await expect(createTrakteerPayment('creator-flip', 'ovo', 1, { ovo_phone: '081234567890' }, { fetch: fetcher }))
+      .rejects.toThrow('Payment method not supported');
+    expect(fetcher.mock.calls.map(([input]) => String(input))).toEqual([
+      'https://api.trakteer.id/v2/fe/payment-methods',
+    ]);
   });
 
   it('creates a non-QRIS GoPay session with a hosted Midtrans Snap checkout URL', async () => {

@@ -4,39 +4,54 @@ import type { Env } from '../../src/worker/types';
 
 const checkoutTokenSecret = 'checkout-token-secret-that-is-at-least-32-chars';
 
-function checkoutEnv(instructions: Record<string, unknown>, websiteUrl: string | null = null) {
+function checkoutEnv(
+  instructions: Record<string, unknown>,
+  websiteUrl: string | null = null,
+  options: { status?: string; expiresAt?: string; statusAfterExpiry?: string; paidAtAfterExpiry?: string } = {},
+) {
+  let currentStatus = options.status ?? 'PENDING';
+  let currentPaidAt: string | null = null;
+  const database = {
+    prepare(sql: string) {
+      return {
+        bind() {
+          return this;
+        },
+        async first() {
+          if (sql.includes('SELECT status, paid_at FROM payments WHERE id = ? LIMIT 1')) {
+            return { status: currentStatus, paid_at: currentPaidAt };
+          }
+          return {
+            payment_id: 'pay_123',
+            order_id: 'ord_123',
+            reference_code: 'QRN-ABC123DEFG',
+            amount: 2000,
+            requested_amount: 1500,
+            currency: 'IDR',
+            status: options.status ?? 'PENDING',
+            expires_at: options.expiresAt ?? '2027-01-01T00:00:00.000Z',
+            created_at: '2026-12-09T00:00:00.000Z',
+            paid_at: currentPaidAt,
+            instructions_json: JSON.stringify(instructions),
+            description: 'Test checkout',
+            return_url: 'https://quran.cgs.my.id/payment-return',
+            application_id: 'app_quran',
+            application_website_url: websiteUrl,
+            application_updated_at: '2026-12-09T00:00:00.000Z',
+            application_name: 'Quran Digital',
+          };
+        },
+      };
+    },
+    async batch() {
+      currentStatus = options.statusAfterExpiry ?? 'EXPIRED';
+      if (currentStatus === 'PAID') currentPaidAt = options.paidAtAfterExpiry ?? new Date().toISOString();
+      return [];
+    },
+  };
   const env = {
     CHECKOUT_TOKEN_SECRET: checkoutTokenSecret,
-    'bin-pay': {
-      prepare() {
-        return {
-          bind() {
-            return this;
-          },
-          async first() {
-            return {
-              payment_id: 'pay_123',
-              order_id: 'ord_123',
-              reference_code: 'QRN-ABC123DEFG',
-              amount: 2000,
-              requested_amount: 1500,
-              currency: 'IDR',
-              status: 'PENDING',
-              expires_at: '2027-01-01T00:00:00.000Z',
-              created_at: '2026-12-09T00:00:00.000Z',
-              paid_at: null,
-              instructions_json: JSON.stringify(instructions),
-              description: 'Test checkout',
-              return_url: 'https://quran.cgs.my.id/payment-return',
-              application_id: 'app_quran',
-              application_website_url: websiteUrl,
-              application_updated_at: '2026-12-09T00:00:00.000Z',
-              application_name: 'Quran Digital',
-            };
-          },
-        };
-      },
-    },
+    'bin-pay': database,
   } as unknown as Env;
   return env;
 }
@@ -102,6 +117,23 @@ describe('public checkout response', () => {
     expect(blocked).toMatchObject({
       provider_checkout_ready: false,
       payment_instructions: { checkout_url: null, qr_string: null },
+    });
+  });
+
+  it('returns the committed PAID state when settlement wins a race with checkout expiry', async () => {
+    const result = await getCheckoutInfo(checkoutEnv(
+      { provider: 'trakteer', qr_string: '000201payload' },
+      null,
+      {
+        expiresAt: new Date(Date.now() - 1000).toISOString(),
+        statusAfterExpiry: 'PAID',
+        paidAtAfterExpiry: '2026-12-09T04:40:00.000Z',
+      },
+    ), 'checkout-token');
+
+    expect(result).toMatchObject({
+      status: 'PAID',
+      paid_at: '2026-12-09T04:40:00.000Z',
     });
   });
 

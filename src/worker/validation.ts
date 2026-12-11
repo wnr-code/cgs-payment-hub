@@ -134,6 +134,8 @@ export function validateMetadata(value: unknown): Record<string, unknown> | null
     throw new HttpError(400, 'invalid_metadata', 'metadata harus berupa objek JSON.');
   }
   const encoded = JSON.stringify(value);
-  if (encoded.length > 4096) throw new HttpError(400, 'invalid_metadata', 'metadata maksimal 4 KB.');
+  if (new TextEncoder().encode(encoded).byteLength > 4096) {
+    throw new HttpError(400, 'invalid_metadata', 'metadata maksimal 4 KB.');
+  }
   return value as Record<string, unknown>;
 }
