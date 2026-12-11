@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useRef, useState, type FormEvent } from 'react';
+import { createSupportPaymentIntent } from './support-payment';
 import {
   ArrowLeft,
   ArrowRight,
@@ -22,18 +23,9 @@ interface SupportInfo {
   currency: 'IDR';
   payment_method: 'qris';
   payment_method_label: string;
+  min_units: number;
   max_units: number;
   checkout_mode: 'inline_qris';
-}
-
-interface CreatePaymentResponse {
-  amount?: number;
-  requested_amount?: number;
-  checkout_url?: string;
-  provider_checkout_ready?: boolean;
-  payment_instructions?: { payment_method?: string; qr_string?: string | null; checkout_url?: string | null } | null;
-  status?: string;
-  error?: { message?: string };
 }
 
 function formatCurrency(value: number): string {
@@ -61,13 +53,14 @@ export default function SupportDevelopers() {
         const payload = await response.json() as SupportInfo & { error?: { message?: string } };
         if (!response.ok) throw new Error(payload.error?.message || 'Info checkout dukungan belum tersedia.');
         if (!Number.isSafeInteger(payload.unit_price) || payload.unit_price <= 0 ||
-            !Number.isSafeInteger(payload.max_units) || payload.max_units < 1 ||
+            !Number.isSafeInteger(payload.min_units) || payload.min_units < 1 ||
+            !Number.isSafeInteger(payload.max_units) || payload.max_units < payload.min_units ||
             payload.payment_method !== 'qris' || payload.checkout_mode !== 'inline_qris') {
           throw new Error('Konfigurasi checkout dukungan tidak valid.');
         }
         if (mounted) {
           setSupportInfo(payload);
-          setUnitCount(1);
+          setUnitCount(payload.min_units);
           setInfoError('');
         }
       })
@@ -79,7 +72,12 @@ export default function SupportDevelopers() {
   }, []);
 
   const amount = supportInfo ? supportInfo.unit_price * unitCount : 0;
-  const quickUnits = useMemo(() => [1, 2, 3, 5, 10].filter((units) => units <= (supportInfo?.max_units ?? 0)), [supportInfo]);
+  const quickUnits = useMemo(() => {
+    if (!supportInfo) return [];
+    return [...new Set([supportInfo.min_units, 1, 2, 3, 5, 10, supportInfo.max_units])]
+      .filter((units) => units >= supportInfo.min_units && units <= supportInfo.max_units)
+      .sort((left, right) => left - right);
+  }, [supportInfo]);
 
   async function createCheckout(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
@@ -90,31 +88,24 @@ export default function SupportDevelopers() {
     if (!idempotencyKey.current) idempotencyKey.current = `support-${crypto.randomUUID()}`;
 
     try {
-      const response = await fetch('/api/v1/public/support/payments', {
-        method: 'POST',
-        credentials: 'same-origin',
-        headers: {
-          'content-type': 'application/json',
-          'idempotency-key': idempotencyKey.current,
-        },
-        body: JSON.stringify({ amount, currency: 'IDR', payment_method: 'qris' }),
-      });
-      const payload = await response.json() as CreatePaymentResponse;
+      const { response, payload } = await createSupportPaymentIntent(amount, idempotencyKey.current);
       if (!response.ok) {
         idempotencyKey.current = '';
         throw new Error(payload.error?.message || 'Checkout dukungan gagal dibuat.');
+      }
+      if (response.status === 202 && payload.status === 'PENDING' && !payload.provider_checkout_ready) {
+        setCreateNotice('Payment intent masih diproses. Tekan tombol lagi sebentar lagi; permintaan yang sama akan dipulihkan tanpa membuat intent baru.');
+        return;
       }
       if (payload.amount !== amount || payload.requested_amount !== amount || payload.status !== 'PENDING' ||
           !payload.provider_checkout_ready || !payload.payment_instructions ||
           payload.payment_instructions.payment_method !== 'qris' || !payload.payment_instructions.qr_string ||
           payload.payment_instructions.checkout_url || !payload.checkout_url) {
-        idempotencyKey.current = '';
-        throw new Error('QRIS inline belum tersedia untuk nominal ini. Tidak ada pengalihan ke gateway.');
+        throw new Error('QRIS inline belum tersedia untuk nominal ini. Intent yang sama dipertahankan agar tidak membuat transaksi duplikat.');
       }
       const target = new URL(payload.checkout_url, window.location.origin);
       if (target.origin !== window.location.origin || !target.pathname.startsWith('/checkout/')) {
-        idempotencyKey.current = '';
-        throw new Error('Checkout tidak berada di domain CGS Pay. Transaksi dihentikan.');
+        throw new Error('Checkout tidak berada di domain CGS Pay. Intent yang sama dipertahankan; transaksi tidak dialihkan.');
       }
       setCreateNotice('Checkout CGS Pay siap. Membuka halaman pembayaran…');
       window.location.assign(`${target.pathname}${target.search}${target.hash}`);
@@ -127,7 +118,7 @@ export default function SupportDevelopers() {
 
   function changeUnits(next: number) {
     if (!supportInfo) return;
-    const bounded = Math.min(supportInfo.max_units, Math.max(1, Math.floor(next)));
+    const bounded = Math.min(supportInfo.max_units, Math.max(supportInfo.min_units, Math.floor(next)));
     if (bounded !== unitCount) idempotencyKey.current = '';
     setUnitCount(bounded);
     setCreateError('');
@@ -176,7 +167,7 @@ export default function SupportDevelopers() {
                   <span className="support-unit-label">{supportInfo ? `${formatCurrency(supportInfo.unit_price)} / unit` : 'Memuat harga unit…'}</span>
                 </div>
                 <div className="support-amount-stepper">
-                  <button type="button" className="support-stepper-button" onClick={() => changeUnits(unitCount - 1)} disabled={!supportInfo || unitCount <= 1} aria-label="Kurangi jumlah unit">
+                  <button type="button" className="support-stepper-button" onClick={() => changeUnits(unitCount - 1)} disabled={!supportInfo || unitCount <= supportInfo.min_units} aria-label="Kurangi jumlah unit">
                     <Minus size={17} />
                   </button>
                   <div className="support-amount-value" aria-live="polite">

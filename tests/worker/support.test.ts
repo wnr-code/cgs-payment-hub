@@ -49,7 +49,7 @@ const executionContext = {} as unknown as ExecutionContext;
 describe('public Support Developers checkout', () => {
   beforeEach(() => {
     vi.clearAllMocks();
-    supportMocks.getSupportedTrakteerMethod.mockResolvedValue({ id: 'qris', label: 'QRIS' });
+    supportMocks.getSupportedTrakteerMethod.mockResolvedValue({ id: 'qris', label: 'QRIS', min_price: 1000, max_price: null });
     supportMocks.getTrakteerUnitPrice.mockResolvedValue(5000);
     supportMocks.createPaymentForApp.mockResolvedValue(new Response(JSON.stringify({
       payment_id: 'pay_support_test',
@@ -77,10 +77,48 @@ describe('public Support Developers checkout', () => {
       currency: 'IDR',
       payment_method: 'qris',
       payment_method_label: 'QRIS',
+      min_units: 1,
       max_units: 20,
       checkout_mode: 'inline_qris',
     });
     expect(supportMocks.getTrakteerUnitPrice).toHaveBeenCalledWith('q07y4nvqzmk03wkx', expect.any(String));
+  });
+
+  it('reports a QRIS-safe unit range when provider limits exceed the creator unit price', async () => {
+    const { env } = supportEnv();
+    supportMocks.getSupportedTrakteerMethod.mockResolvedValueOnce({
+      id: 'qris', label: 'QRIS', min_price: 6000, max_price: 12000,
+    });
+
+    const response = await worker.fetch(
+      new Request('https://pay.cgs.my.id/api/v1/public/support/info'),
+      env,
+      executionContext,
+    );
+
+    expect(response.status).toBe(200);
+    expect(await response.json()).toMatchObject({
+      unit_price: 5000,
+      min_units: 2,
+      max_units: 2,
+    });
+  });
+
+  it('fails closed when no whole creator unit fits the QRIS method limits', async () => {
+    const { env } = supportEnv();
+    supportMocks.getSupportedTrakteerMethod.mockResolvedValueOnce({
+      id: 'qris', label: 'QRIS', min_price: 6000, max_price: 9000,
+    });
+    supportMocks.getTrakteerUnitPrice.mockResolvedValueOnce(10000);
+
+    const response = await worker.fetch(
+      new Request('https://pay.cgs.my.id/api/v1/public/support/info'),
+      env,
+      executionContext,
+    );
+
+    expect(response.status).toBe(503);
+    expect(await response.json()).toMatchObject({ error: { code: 'support_qris_amount_unavailable' } });
   });
 
   it('creates a public support intent only from the same origin and binds it to the dedicated system app', async () => {
