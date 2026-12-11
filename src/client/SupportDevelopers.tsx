@@ -132,8 +132,7 @@ export default function SupportDevelopers() {
       <div className="support-shell">
         <header className="support-header">
           <a className="support-brand" href="/cgs_payment_hub.html" aria-label="Kembali ke CGS Payment Hub">
-            <span className="support-brand-mark"><img src="/bridge-cgspay-logo.png" alt="" /></span>
-            <span className="support-brand-copy"><strong>BRIDGE <span>CGS PAY</span></strong><small>PAYMENT HUB</small></span>
+            <img className="support-brand-logo" src="/bridge-cgspay-logo-primary.webp" alt="" />
           </a>
           <div className="support-header-actions">
             <span className="support-live"><i /> CGS CHECKOUT</span>
@@ -202,14 +201,9 @@ export default function SupportDevelopers() {
 
           <aside className="support-visual" aria-label="Informasi checkout CGS Pay">
             <div className="support-visual-glow" aria-hidden="true" />
-            <div className="support-orbit support-orbit--outer" aria-hidden="true" />
-            <div className="support-orbit support-orbit--inner" aria-hidden="true" />
-            <div className="support-orbit-dot support-orbit-dot--top" aria-hidden="true" />
-            <div className="support-orbit-dot support-orbit-dot--side" aria-hidden="true" />
-            <div className="support-visual-center"><img src="/bridge-cgspay-logo.png" alt="BRIDGE CGS PAYMENT HUB" /></div>
+            <div className="support-visual-center"><img src="/bridge-cgspay-logo-primary.webp" alt="Logo BRIDGE CGS PAY Payment Hub" /></div>
             <div className="support-floating-chip support-floating-chip--top"><span className="support-chip-icon"><CreditCard size={14} /></span><span><small>PAYMENT ROUTE</small><strong>CGS Pay → QRIS</strong></span></div>
             <div className="support-floating-chip support-floating-chip--bottom"><span className="support-chip-icon support-chip-icon--blue"><ShieldCheck size={15} /></span><span><small>CHECKOUT</small><strong>Tetap di CGS Pay</strong></span></div>
-            <div className="support-visual-caption"><span>SUPPORT CHECKOUT</span><strong>@lanteraku</strong></div>
           </aside>
         </section>
 

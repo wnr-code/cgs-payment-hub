@@ -1061,12 +1061,8 @@ html, body { overflow-x: hidden; }
   background: linear-gradient(150deg, #fff, #f4fbff);
   box-shadow: 0 0 0 4px rgba(14, 165, 233, .08), 0 0 30px rgba(34, 211, 238, .26);
 }
-.checkout-qr-brand { width: 100%; display: flex; align-items: center; justify-content: center; gap: 9px; padding-bottom: 9px; border-bottom: 1px solid rgba(14, 116, 180, .2); }
-.checkout-qr-brand img { width: 38px; height: 38px; flex: 0 0 38px; border-radius: 9px; object-fit: cover; }
-.checkout-qr-brand > span { display: grid; gap: 4px; text-align: left; }
-.checkout-qr-brand strong { color: #0b2342; font: 750 14px/1 var(--display); letter-spacing: -.3px; white-space: nowrap; }
-.checkout-qr-brand strong em { color: #0284c7; font-style: normal; }
-.checkout-qr-brand small { color: #536c83; font: 7px/1 var(--mono); letter-spacing: 1.4px; }
+.checkout-qr-brand { width: 100%; display: flex; align-items: center; justify-content: center; padding-bottom: 9px; border-bottom: 1px solid rgba(14, 116, 180, .2); }
+.checkout-qr-brand img { display: block; width: min(100%, 270px); height: auto; aspect-ratio: 3 / 2; flex: 0 1 270px; border-radius: 10px; background: #000; object-fit: contain; box-shadow: 0 5px 18px rgba(5, 17, 36, .16); }
 .checkout-qr-code { width: min(100%, 320px); display: grid; place-items: center; padding: 3px; border-radius: 12px; background: #fff; }
 .checkout-qr-code canvas { width: 300px; height: auto; max-width: 100%; image-rendering: pixelated; }
 .checkout-qr-caption { max-width: 290px; color: #153451 !important; font-size: 10px !important; font-weight: 650; line-height: 1.45; text-align: center; }
@@ -1158,8 +1154,7 @@ html, body { overflow-x: hidden; }
   .checkout-method-copy small { font-size: 7px; }
   .checkout-method-copy strong { font-size: 11px; }
   .checkout-qr { width: min(100%, 360px); padding: 12px; }
-  .checkout-qr-brand img { width: 34px; height: 34px; flex-basis: 34px; }
-  .checkout-qr-brand strong { font-size: 12px; }
+  .checkout-qr-brand img { width: min(100%, 250px); flex-basis: 250px; }
   .checkout-qr-code { width: 100%; }
   .checkout-qr-code canvas { width: 300px; max-width: 100%; }
   .checkout-qr-caption { font-size: 10px !important; }
@@ -1183,6 +1178,5 @@ html, body { overflow-x: hidden; }
   .checkout-details > div { gap: 5px; }
   .checkout-detail-label { gap: 5px; font-size: 8px; }
   .checkout-details code { font-size: 7px; }
-  .checkout-qr-brand strong { font-size: 11px; }
   .public-method-grid { grid-template-columns: minmax(0, 1fr); }
 }
