@@ -13,7 +13,6 @@ import {
   QrCode,
   RefreshCw,
   ShieldCheck,
-  Sparkles,
   WalletCards,
 } from 'lucide-react';
 
@@ -133,8 +132,8 @@ export default function SupportDevelopers() {
       <div className="support-shell">
         <header className="support-header">
           <a className="support-brand" href="/cgs_payment_hub.html" aria-label="Kembali ke CGS Payment Hub">
-            <span className="support-brand-mark"><Sparkles size={19} strokeWidth={1.8} /></span>
-            <span className="support-brand-copy"><strong>CGS<span>PAY</span></strong><small>BUILD IN PUBLIC</small></span>
+            <span className="support-brand-mark"><img src="/bridge-cgspay-logo.png" alt="" /></span>
+            <span className="support-brand-copy"><strong>BRIDGE <span>CGS PAY</span></strong><small>PAYMENT HUB</small></span>
           </a>
           <div className="support-header-actions">
             <span className="support-live"><i /> CGS CHECKOUT</span>
@@ -207,7 +206,7 @@ export default function SupportDevelopers() {
             <div className="support-orbit support-orbit--inner" aria-hidden="true" />
             <div className="support-orbit-dot support-orbit-dot--top" aria-hidden="true" />
             <div className="support-orbit-dot support-orbit-dot--side" aria-hidden="true" />
-            <div className="support-visual-center"><QrCode size={37} strokeWidth={1.6} /></div>
+            <div className="support-visual-center"><img src="/bridge-cgspay-logo.png" alt="BRIDGE CGS PAYMENT HUB" /></div>
             <div className="support-floating-chip support-floating-chip--top"><span className="support-chip-icon"><CreditCard size={14} /></span><span><small>PAYMENT ROUTE</small><strong>CGS Pay → QRIS</strong></span></div>
             <div className="support-floating-chip support-floating-chip--bottom"><span className="support-chip-icon support-chip-icon--blue"><ShieldCheck size={15} /></span><span><small>CHECKOUT</small><strong>Tetap di CGS Pay</strong></span></div>
             <div className="support-visual-caption"><span>SUPPORT CHECKOUT</span><strong>@lanteraku</strong></div>
@@ -223,7 +222,7 @@ export default function SupportDevelopers() {
             <article className="support-step">
               <div className="support-step-top"><span>01</span><CreditCard size={18} /></div>
               <h3>Pilih jumlah unit</h3>
-              <p>Harga unit dimuat dari konfigurasi Trakteer aktif dan nominalnya ditampilkan di halaman ini.</p>
+              <p>Harga unit mengikuti konfigurasi dukungan yang aktif dan nominalnya ditampilkan di halaman ini.</p>
             </article>
             <article className="support-step">
               <div className="support-step-top"><span>02</span><WalletCards size={18} /></div>
@@ -233,7 +232,7 @@ export default function SupportDevelopers() {
             <article className="support-step">
               <div className="support-step-top"><span>03</span><QrCode size={18} /></div>
               <h3>Bayar di halaman CGS</h3>
-              <p>QRIS tampil inline jika data QR tersedia. Status lunas menunggu webhook provider terverifikasi.</p>
+              <p>QRIS tampil inline jika data tersedia. Status pembayaran diperbarui setelah konfirmasi resmi diterima.</p>
             </article>
           </div>
         </section>
@@ -245,15 +244,15 @@ export default function SupportDevelopers() {
             <p>
               Halaman dukungan saat ini menyediakan QRIS inline saja. Nomor rekening atau virtual account belum tersedia
               sebagai data terstruktur pada integrasi yang terverifikasi; metode transfer disembunyikan sampai instruksinya
-              bisa ditampilkan dengan aman di CGS Pay. Jika QRIS inline tidak tersedia, checkout dihentikan tanpa membuka
-              halaman Trakteer atau gateway lain.
+              bisa ditampilkan dengan aman di CGS Pay. Jika QRIS inline tidak tersedia, checkout dihentikan tanpa mengalihkan
+              ke situs lain.
             </p>
           </div>
           <span className="support-note-lock"><LockKeyhole size={16} /></span>
         </section>
 
         <footer className="support-footer">
-          <div><span className="support-footer-brand">CGS<span>PAY</span></span><span className="support-footer-separator">/</span><span>Support Developers</span></div>
+          <div><span className="support-footer-brand">BRIDGE <span>CGS PAY</span></span><span className="support-footer-separator">/</span><span>Support Developers</span></div>
           <span className="support-footer-trust"><Check size={14} /> QRIS · checkout dan status tetap di CGS Pay.</span>
         </footer>
       </div>

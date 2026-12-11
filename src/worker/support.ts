@@ -1,10 +1,10 @@
 import { HttpError } from './errors';
 import { jsonResponse } from './http';
-import { createPaymentForApp, PUBLIC_SUPPORT_PAYMENT_METHOD_ID } from './payments';
+import { createPaymentForApp, PUBLIC_SUPPORT_APPLICATION_ID, PUBLIC_SUPPORT_PAYMENT_METHOD_ID } from './payments';
 import { getSupportedTrakteerMethod, getTrakteerUnitPrice } from './trakteer';
 import type { AppAuth, Env } from './types';
 
-export const SUPPORT_APPLICATION_ID = 'app_support_developers';
+export const SUPPORT_APPLICATION_ID = PUBLIC_SUPPORT_APPLICATION_ID;
 export const SUPPORT_APPLICATION_SLUG = 'support-developers';
 export const SUPPORT_CREATOR_USER_ID = 'q07y4nvqzmk03wkx';
 const SUPPORT_CREATOR_HANDLE = '@lanteraku';

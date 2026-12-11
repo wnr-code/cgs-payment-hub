@@ -16,6 +16,7 @@ import {
   type TrakteerPaymentInstructions,
 } from './trakteer';
 
+export const PUBLIC_SUPPORT_APPLICATION_ID = 'app_support_developers';
 export const PUBLIC_SUPPORT_PAYMENT_METHOD_ID = 'midtrans-qris';
 
 const IDEMPOTENCY_RETENTION_MS = 48 * 60 * 60 * 1000;
@@ -476,10 +477,12 @@ export async function getCheckoutInfo(env: Env, token: string): Promise<Record<s
     payment_instructions: paymentInstructions,
     description: row.description,
     application_name: row.application_name,
-    application_icon_url: typeof row.application_website_url === 'string' && row.application_website_url &&
-      typeof row.application_updated_at === 'string'
-      ? `/api/v1/public/applications/${encodeURIComponent(String(row.application_id))}/icon?v=${encodeURIComponent(row.application_updated_at)}`
-      : null,
+    application_icon_url: row.application_id === PUBLIC_SUPPORT_APPLICATION_ID
+      ? '/bridge-cgspay-logo.png'
+      : typeof row.application_website_url === 'string' && row.application_website_url &&
+        typeof row.application_updated_at === 'string'
+        ? `/api/v1/public/applications/${encodeURIComponent(String(row.application_id))}/icon?v=${encodeURIComponent(row.application_updated_at)}`
+        : null,
     provider_checkout_ready: Boolean(paymentInstructions?.qr_string || paymentInstructions?.checkout_url),
     provider: 'trakteer',
   };
