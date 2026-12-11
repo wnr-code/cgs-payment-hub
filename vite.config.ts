@@ -15,6 +15,8 @@ export default defineConfig({
         index: resolve(import.meta.dirname, 'index.html'),
         hub: resolve(import.meta.dirname, 'cgs_payment_hub.html'),
         checkout: resolve(import.meta.dirname, 'checkout.html'),
+        support: resolve(import.meta.dirname, 'support-developers.html'),
+        report: resolve(import.meta.dirname, 'report.html'),
       },
     },
   },

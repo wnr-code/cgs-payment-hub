@@ -37,5 +37,6 @@ describe('scheduled maintenance', () => {
     expect(sqlStatements.some((sql) => sql.includes("UPDATE payments SET status = 'EXPIRED'"))).toBe(true);
     expect(sqlStatements.some((sql) => sql.includes("UPDATE orders SET status = 'EXPIRED'"))).toBe(true);
     expect(sqlStatements.some((sql) => sql.includes('SELECT id FROM webhook_deliveries'))).toBe(true);
+    expect(sqlStatements.some((sql) => sql.includes('DELETE FROM public_report_rate_limits'))).toBe(true);
   });
 });

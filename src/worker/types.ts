@@ -7,6 +7,10 @@ export interface Env {
   CHECKOUT_TOKEN_SECRET?: string;
   CREDENTIALS_ENCRYPTION_KEY?: string;
   TRAKTEER_WEBHOOK_TOKEN?: string;
+  /** WNR Central Report Relay app key (Cloudflare Worker secret; never expose client-side). */
+  LAPORAN_APIKEY?: string;
+  /** Registered WNR Central Report Relay app ID; keep it server-side, never in browser code. */
+  LAPORAN_APP_ID?: string;
   TWA_ANDROID_PACKAGE_NAME?: string;
   /** Comma- or newline-separated SHA-256 certificate fingerprints. */
   TWA_ANDROID_SHA256_CERT_FINGERPRINTS?: string;

@@ -16,6 +16,26 @@ import {
 } from './trakteer';
 
 const IDEMPOTENCY_RETENTION_MS = 48 * 60 * 60 * 1000;
+const PUBLIC_SUPPORT_RATE_WINDOW_MS = 15 * 60 * 1000;
+const PUBLIC_SUPPORT_RATE_LIMIT = 5;
+
+async function enforcePublicSupportRateLimit(request: Request, env: Env): Promise<void> {
+  const rawIp = request.headers.get('cf-connecting-ip')?.trim() || 'unknown';
+  const windowStartMs = Math.floor(Date.now() / PUBLIC_SUPPORT_RATE_WINDOW_MS) * PUBLIC_SUPPORT_RATE_WINDOW_MS;
+  const windowStart = new Date(windowStartMs).toISOString();
+  const ipHash = await hmacHex(env.CHECKOUT_TOKEN_SECRET || '', `public-support-rate-limit:${rawIp}`);
+  const result = await env['bin-pay'].prepare(
+    `INSERT INTO public_support_rate_limits (ip_hash, window_start, hit_count, updated_at)
+     VALUES (?, ?, 1, ?)
+     ON CONFLICT(ip_hash, window_start) DO UPDATE SET
+       hit_count = public_support_rate_limits.hit_count + 1,
+       updated_at = excluded.updated_at
+     WHERE public_support_rate_limits.hit_count < ?`,
+  ).bind(ipHash, windowStart, new Date().toISOString(), PUBLIC_SUPPORT_RATE_LIMIT).run();
+  if ((result.meta?.changes ?? 0) !== 1) {
+    throw new HttpError(429, 'support_rate_limited', 'Batas percobaan dukungan tercapai. Coba lagi beberapa menit.');
+  }
+}
 
 interface CreateInput {
   amount: number;
@@ -167,6 +187,21 @@ async function responseForPayment(
 
 export async function createPayment(request: Request, env: Env, requestId?: string): Promise<Response> {
   const auth = await authenticateApp(request, env);
+  return createPaymentForApp(request, env, auth, requestId);
+}
+
+export interface CreatePaymentOptions {
+  publicSupport?: boolean;
+  expectedCreatorUserId?: string;
+}
+
+export async function createPaymentForApp(
+  request: Request,
+  env: Env,
+  auth: AppAuth,
+  requestId?: string,
+  options: CreatePaymentOptions = {},
+): Promise<Response> {
   if (!env.CHECKOUT_TOKEN_SECRET || env.CHECKOUT_TOKEN_SECRET.length < 32) {
     throw new HttpError(503, 'checkout_token_not_configured', 'CHECKOUT_TOKEN_SECRET belum dikonfigurasi.');
   }
@@ -176,6 +211,13 @@ export async function createPayment(request: Request, env: Env, requestId?: stri
   }
 
   const { value } = await readJson(request);
+  if (options.publicSupport) {
+    const body = asRecord(value);
+    const allowedFields = new Set(['amount', 'currency', 'payment_method']);
+    if (Object.keys(body).some((field) => !allowedFields.has(field)) || body.payment_method !== 'qris') {
+      throw new HttpError(400, 'support_payment_request_invalid', 'Halaman dukungan hanya menerima nominal IDR dan metode QRIS.');
+    }
+  }
   const input = parseCreateInput(value, auth);
   const [phoneFingerprint, cashtagFingerprint] = await Promise.all([
     input.phone ? hmacHex(env.CHECKOUT_TOKEN_SECRET, `trakteer-phone:${input.phone}`) : Promise.resolve(null),
@@ -210,6 +252,8 @@ export async function createPayment(request: Request, env: Env, requestId?: stri
     return responseForPayment(request, env, payment, stillCreating ? 202 : 200, true);
   }
 
+  if (options.publicSupport) await enforcePublicSupportRateLimit(request, env);
+
   if (input.externalReference) {
     const existingReference = await env['bin-pay'].prepare(
       'SELECT id FROM orders WHERE app_id = ? AND external_reference = ? LIMIT 1',
@@ -225,16 +269,21 @@ export async function createPayment(request: Request, env: Env, requestId?: stri
   if (!provider?.creator_user_id) {
     throw new HttpError(503, 'trakteer_not_configured', 'Konfigurasikan Creator user ID dan token webhook Trakteer di dashboard admin terlebih dahulu.');
   }
+  if (options.expectedCreatorUserId && provider.creator_user_id !== options.expectedCreatorUserId) {
+    throw new HttpError(503, 'support_creator_not_configured', 'Connector Trakteer utama tidak sesuai dengan akun Support Developers.');
+  }
   if (!provider.prefix || !/^[A-Z0-9]{2,5}$/.test(provider.prefix)) {
     throw new HttpError(503, 'application_prefix_not_configured', 'Aplikasi belum memiliki prefix korelasi. Atur prefix 2–5 karakter di dashboard admin sebelum membuat payment.');
   }
-  if (!provider.webhook_url) {
+  if (!provider.webhook_url && !options.publicSupport) {
     throw new HttpError(503, 'application_webhook_not_configured', 'Aplikasi belum memiliki URL relay HTTPS. Atur webhook URL di dashboard admin sebelum membuat payment.');
   }
-  try {
-    validateWebhookUrl(provider.webhook_url);
-  } catch {
-    throw new HttpError(503, 'application_webhook_invalid', 'URL relay aplikasi tidak valid. Perbarui ke URL HTTPS publik melalui dashboard admin sebelum membuat payment.');
+  if (provider.webhook_url) {
+    try {
+      validateWebhookUrl(provider.webhook_url);
+    } catch {
+      throw new HttpError(503, 'application_webhook_invalid', 'URL relay aplikasi tidak valid. Perbarui ke URL HTTPS publik melalui dashboard admin sebelum membuat payment.');
+    }
   }
 
   const [method, unitPrice] = await Promise.all([
@@ -316,14 +365,24 @@ export async function createPayment(request: Request, env: Env, requestId?: stri
       method,
     }, requestId);
     const safeInstructions = parseTrakteerInstructions(JSON.stringify(instructions));
-    if (!safeInstructions?.qr_string && !safeInstructions?.checkout_url) {
-      throw new HttpError(502, 'trakteer_checkout_unavailable', 'Trakteer tidak menyediakan QR inline atau URL checkout gateway terverifikasi untuk metode ini; pembayaran tidak dapat dilanjutkan dengan aman.');
+    const supportInstructionsReady = safeInstructions?.payment_method === 'qris' && Boolean(safeInstructions.qr_string);
+    if (options.publicSupport ? !supportInstructionsReady : !safeInstructions?.qr_string && !safeInstructions?.checkout_url) {
+      throw new HttpError(
+        502,
+        options.publicSupport ? 'support_qr_unavailable' : 'trakteer_checkout_unavailable',
+        options.publicSupport
+          ? 'QRIS inline belum tersedia dari Trakteer. Tidak ada pengalihan ke gateway untuk halaman dukungan.'
+          : 'Trakteer tidak menyediakan QR inline atau URL checkout gateway terverifikasi untuk metode ini; pembayaran tidak dapat dilanjutkan dengan aman.',
+      );
     }
+    const storedInstructions = options.publicSupport && safeInstructions
+      ? { ...safeInstructions, gateway: null, checkout_url: null }
+      : safeInstructions;
     const savedAt = new Date().toISOString();
     await env['bin-pay'].prepare(
       `UPDATE payments SET instructions_json = ?, updated_at = ?
        WHERE id = ? AND status IN ('PENDING', 'PAID')`,
-    ).bind(JSON.stringify(safeInstructions), savedAt, paymentId).run();
+    ).bind(JSON.stringify(storedInstructions), savedAt, paymentId).run();
   } catch (error) {
     const failedAt = new Date().toISOString();
     await env['bin-pay'].batch([

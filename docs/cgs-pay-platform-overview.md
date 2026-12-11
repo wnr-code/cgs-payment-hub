@@ -25,6 +25,12 @@ Checkout tetap memakai brand dan domain bersama CGS (`CGS PAY` pada `pay.cgs.my.
 
 Ada jalur opsional untuk settlement adapter tepercaya yang mengirim event ternormalisasi dan `X-Trakteer-Signature`. Jalur ini berbeda dari webhook native Trakteer dan tidak diperlukan untuk integrasi native.
 
+## Halaman Support Developers
+
+Route publik `/support-developers` (alias `/support`) membuat payment lewat endpoint server-side CGS untuk aplikasi sistem `Support Developers`; tidak ada API key di browser dan halaman tidak mengirim donatur ke profil Trakteer atau gateway. Profil kreator dibatasi ke ID `@lanteraku` yang tercatat di source. Form hanya menyediakan nominal kelipatan harga unit aktif dan metode QRIS; endpoint memeriksa same-origin, idempotensi, serta batas lima pembuatan per alamat IP Cloudflare per jendela 15 menit. Setelah QR inline tersedia, donatur berpindah ke route checkout CGS yang sama domain. Jika QR tidak tersedia, create gagal tanpa fallback ke URL eksternal. Aplikasi sistem ini tidak mengirim relay webhook keluar.
+
+Nomor rekening/VA belum dapat ditampilkan pada halaman CGS: kontrak integrasi yang terverifikasi hanya menyediakan QR inline atau hosted gateway URL, bukan nomor rekening terstruktur. Karena halaman dukungan sengaja tidak melakukan redirect ke provider, transfer bank/VA belum ditawarkan di halaman tersebut. Migrasi D1 `0006_public_support_checkout.sql` harus diterapkan sebelum endpoint pembayaran publik diaktifkan.
+
 ## Dana, ledger, dan hubungan dengan Trakteer
 
 D1 CGS menyimpan data aplikasi, order/payment, event, audit, dan antrean callback—bukan saldo uang atau rekening penampung CGS. Source code tidak menjalankan wallet, penyimpanan dana, atau payout atas nama aplikasi. **Alamat tujuan dana, pihak yang secara kontraktual menerima dana, biaya, dan waktu settlement tidak dapat dipastikan hanya dari kode**; konfirmasikan berdasarkan pengaturan akun serta ketentuan Trakteer/gateway. Karena itu, jangan menyebut Trakteer sebagai “rekening sementara” atau menjanjikan aliran dana tertentu tanpa konfirmasi terpisah.
@@ -45,4 +51,6 @@ Yang dibuktikan implementasi adalah CGS menyediakan satu jalur ingress Trakteer 
 - `src/worker/application-icon.ts` — discovery/proxy ikon same-origin dengan batas redirect, ukuran, tipe file, dan cache edge.
 - `src/worker/webhooks.ts` — autentikasi ingress, pencocokan settlement, transisi `PAID`, dan audit.
 - `src/worker/outbox.ts` — callback keluar, HMAC per aplikasi, retry, dan Cron.
-- `migrations/0001_initial_schema.sql`–`0005_application_website_url.sql` — skema D1.
+- `src/worker/support.ts` — konfigurasi dukungan publik yang dipatok ke `@lanteraku` dan endpoint same-origin.
+- `src/worker/reports.ts` — validasi laporan publik dan proxy server-side ke WNR Central Report Relay.
+- `migrations/0001_initial_schema.sql`–`0007_public_report_rate_limits.sql` — skema D1, aplikasi dukungan publik, dan rate limit laporan.

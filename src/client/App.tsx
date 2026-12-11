@@ -4,6 +4,7 @@ import {
   AlertTriangle,
   ArrowUpRight,
   BookOpen,
+  Bug,
   CheckCircle2,
   ChevronDown,
   CircleDashed,
@@ -11,6 +12,7 @@ import {
   Copy,
   FileClock,
   GitFork,
+  HeartHandshake,
   KeyRound,
   LayoutDashboard,
   Link2,
@@ -832,6 +834,8 @@ function App() {
           <div className="hero-actions">
             <button className="button button--primary" onClick={() => openModule('webhooks')}><Webhook size={16} /> Pantau webhook</button>
             <button className="button button--ghost" onClick={() => openModule('docs')}><BookOpen size={16} /> Buka API Docs</button>
+            <a className="button button--ghost" href="/support-developers" target="_blank" rel="noopener noreferrer"><HeartHandshake size={16} /> Support Developers</a>
+            <a className="button button--ghost" href="/report" target="_blank" rel="noopener noreferrer"><Bug size={16} /> Laporkan bug</a>
           </div>
         </div>
         <div className="hero-mark" aria-hidden="true"><div className="hero-ring hero-ring--one" /><div className="hero-ring hero-ring--two" /><div className="hero-orbit"><span /><i /><b /></div><div className="hero-core"><GitFork size={29} /></div><span className="orbit-caption orbit-caption--top">D1 / bin-pay</span><span className="orbit-caption orbit-caption--bottom">HMAC VERIFIED</span></div>
