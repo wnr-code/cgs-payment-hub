@@ -187,6 +187,17 @@ td code { color: #a9c6dc; font-size: 8px; white-space: nowrap; }
 .nowrap { white-space: nowrap; }
 .table-replay { width: 28px; height: 28px; }
 .table-actions { display: flex; align-items: center; gap: 8px; }
+.delivery-summary-grid { display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); gap: 8px; margin: 0 0 14px; }
+.delivery-summary-grid > div { min-width: 0; display: flex; align-items: center; justify-content: space-between; gap: 8px; padding: 10px 11px; border: 1px solid rgba(145, 168, 192, .13); border-radius: 9px; background: rgba(148, 173, 197, .035); }
+.delivery-summary-grid span { overflow: hidden; color: #8294a8; font-size: 9px; text-overflow: ellipsis; white-space: nowrap; }
+.delivery-summary-grid strong { color: #dce8f4; font: 600 13px var(--mono); }
+@media (max-width: 900px) { .delivery-summary-grid { grid-template-columns: repeat(3, minmax(0, 1fr)); } }
+@media (max-width: 600px) {
+  .delivery-summary-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .delivery-summary-grid span { font-size: 12px; }
+  .delivery-summary-grid strong { font-size: 15px; }
+  .panel-heading--wrap .table-actions { width: 100%; flex-wrap: wrap; justify-content: flex-end; }
+}
 .select-wrap { display: flex; align-items: center; gap: 7px; position: relative; padding: 0 9px; border: 1px solid var(--line); border-radius: 8px; color: #778ca1; font-size: 9px; }
 .select-wrap select { max-width: 130px; padding: 8px 16px 8px 0; border: 0; outline: none; appearance: none; background: transparent; color: #d6e2ee; font-size: 9px; cursor: pointer; }.select-wrap select option { background: #0d1b2b; color: #d6e2ee; }.select-wrap > svg { position: absolute; right: 7px; color: #8294a8; pointer-events: none; }
 .panel-intro { margin: -2px 0 17px; color: #8193a7; font-size: 10px; line-height: 1.7; }
@@ -586,6 +597,9 @@ html, body { overflow-x: hidden; }
 .app-shell[data-theme="light"] .public-method-card > p { color: #52697f; }
 .app-shell[data-theme="light"] .stat-top,
 .app-shell[data-theme="light"] .stat-card > small { color: #63778b; }
+.app-shell[data-theme="light"] .delivery-summary-grid > div { border-color: rgba(36, 55, 77, .1); background: #f7fafc; }
+.app-shell[data-theme="light"] .delivery-summary-grid span { color: #63788d; }
+.app-shell[data-theme="light"] .delivery-summary-grid strong { color: #263b50; }
 .app-shell[data-theme="light"] .text-button { color: #0369a1; }
 .app-shell[data-theme="light"] .mini-facts div,
 .app-shell[data-theme="light"] .connector-status small,

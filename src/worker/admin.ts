@@ -113,7 +113,8 @@ export async function listAdminPayments(request: Request, env: Env): Promise<Res
   if (status && !allowedStatuses.includes(status)) {
     throw new HttpError(400, 'invalid_payment_status', 'Filter status payment tidak valid.');
   }
-  const appId = params.get('app_id')?.trim();
+  const appId = params.get('app_id')?.trim() || null;
+  if (appId && appId.length > 180) throw new HttpError(400, 'invalid_app_id', 'ID aplikasi filter terlalu panjang.');
   const filters: string[] = [];
   const bindings: string[] = [];
   if (status) {
@@ -460,15 +461,48 @@ export async function listWebhookDeliveries(request: Request, env: Env): Promise
   if (status && !['PENDING', 'IN_FLIGHT', 'DELIVERED', 'DEAD'].includes(status)) {
     throw new HttpError(400, 'invalid_status', 'Filter status tidak valid.');
   }
-  const rows = await env['bin-pay'].prepare(
-    `SELECT d.id, d.app_id, a.name AS app_name, d.payment_id, d.target_url, d.status,
-            d.attempt_count, d.max_attempts, d.next_attempt_at, d.last_http_status, d.latency_ms, d.last_error,
-            d.created_at, d.updated_at, d.delivered_at
-     FROM webhook_deliveries d JOIN applications a ON a.id = d.app_id
-     WHERE (? IS NULL OR d.status = ?)
-     ORDER BY d.created_at DESC LIMIT ?`,
-  ).bind(status, status, queryLimit(request)).all<Record<string, unknown>>();
-  return jsonResponse({ deliveries: rows.results ?? [] });
+  const appId = url.searchParams.get('app_id')?.trim() || null;
+  if (appId && appId.length > 180) throw new HttpError(400, 'invalid_app_id', 'ID aplikasi filter terlalu panjang.');
+
+  const filters: string[] = [];
+  const bindings: string[] = [];
+  if (status) {
+    filters.push('d.status = ?');
+    bindings.push(status);
+  }
+  if (appId) {
+    filters.push('d.app_id = ?');
+    bindings.push(appId);
+  }
+  const where = filters.length ? `WHERE ${filters.join(' AND ')}` : '';
+  const [rows, summary] = await Promise.all([
+    env['bin-pay'].prepare(
+      `SELECT d.id, d.app_id, a.name AS app_name, d.payment_id, d.target_url, d.status,
+              d.attempt_count, d.max_attempts, d.next_attempt_at, d.last_http_status, d.latency_ms, d.last_error,
+              d.created_at, d.updated_at, d.delivered_at
+       FROM webhook_deliveries d JOIN applications a ON a.id = d.app_id
+       ${where}
+       ORDER BY d.created_at DESC LIMIT ?`,
+    ).bind(...bindings, queryLimit(request)).all<Record<string, unknown>>(),
+    env['bin-pay'].prepare(
+      `SELECT COUNT(*) AS total,
+              COALESCE(SUM(CASE WHEN status = 'PENDING' THEN 1 ELSE 0 END), 0) AS pending,
+              COALESCE(SUM(CASE WHEN status = 'IN_FLIGHT' THEN 1 ELSE 0 END), 0) AS in_flight,
+              COALESCE(SUM(CASE WHEN status = 'DELIVERED' THEN 1 ELSE 0 END), 0) AS delivered,
+              COALESCE(SUM(CASE WHEN status = 'DEAD' THEN 1 ELSE 0 END), 0) AS dead
+       FROM webhook_deliveries WHERE (? IS NULL OR app_id = ?)`,
+    ).bind(appId, appId).first<Record<string, number>>(),
+  ]);
+  return jsonResponse({
+    deliveries: rows.results ?? [],
+    summary: {
+      total: Number(summary?.total ?? 0),
+      pending: Number(summary?.pending ?? 0),
+      in_flight: Number(summary?.in_flight ?? 0),
+      delivered: Number(summary?.delivered ?? 0),
+      dead: Number(summary?.dead ?? 0),
+    },
+  });
 }
 
 export async function listAuditLogs(request: Request, env: Env): Promise<Response> {
