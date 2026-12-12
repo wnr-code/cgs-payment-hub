@@ -1,6 +1,6 @@
 import { HttpError } from './errors';
 import { jsonResponse } from './http';
-import { createPaymentForApp, PUBLIC_SUPPORT_APPLICATION_ID, PUBLIC_SUPPORT_MAX_UNITS, PUBLIC_SUPPORT_PAYMENT_METHOD_ID } from './payments';
+import { createPaymentForApp, PUBLIC_SUPPORT_APPLICATION_ID, PUBLIC_SUPPORT_PAYMENT_METHOD_ID } from './payments';
 import { getPublicSupportPaymentCategory, getTrakteerUnitPrice, listTrakteerPaymentMethods } from './trakteer';
 import type { AppAuth, Env } from './types';
 
@@ -50,7 +50,9 @@ function supportUnitRange(
       !Number.isSafeInteger(methodMaximum) || methodMaximum < methodMinimum) return null;
 
   const minUnits = Math.max(1, Math.ceil(methodMinimum / unitPrice));
-  const maxUnits = Math.min(PUBLIC_SUPPORT_MAX_UNITS, Math.floor(methodMaximum / unitPrice));
+  // Use the provider's QRIS ceiling when available, while retaining CGS's
+  // global transaction maximum when upstream does not report a max_price.
+  const maxUnits = Math.floor(methodMaximum / unitPrice);
   return minUnits <= maxUnits ? { min_units: minUnits, max_units: maxUnits } : null;
 }
 

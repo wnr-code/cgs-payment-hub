@@ -140,14 +140,14 @@ describe('public Support Developers checkout', () => {
       payment_methods: [
         {
           id: 'midtrans-qris', label: 'QRIS', status: 'available', gateway: 'midtrans',
-          group_label: 'E-wallet and QRIS', min_units: 1, max_units: 20, category: 'qris',
+          group_label: 'E-wallet and QRIS', min_units: 1, max_units: 2000, category: 'qris',
           checkout_mode: 'inline_qr', required_fields: [],
         },
       ],
       payment_method: 'midtrans-qris',
       payment_method_label: 'QRIS',
       min_units: 1,
-      max_units: 20,
+      max_units: 2000,
       checkout_mode: 'inline_qr',
     });
     expect(supportMocks.listTrakteerPaymentMethods).toHaveBeenCalledWith(expect.any(String));
@@ -167,7 +167,7 @@ describe('public Support Developers checkout', () => {
 
     expect(payload.payment_methods).toEqual([{
       id: 'midtrans-qris', label: 'QRIS', status: 'available', gateway: 'midtrans',
-      group_label: 'E-wallet and QRIS', min_units: 1, max_units: 20, category: 'qris',
+      group_label: 'E-wallet and QRIS', min_units: 1, max_units: 2000, category: 'qris',
       checkout_mode: 'inline_qr', required_fields: [],
     }]);
   });
@@ -229,6 +229,27 @@ describe('public Support Developers checkout', () => {
       min_units: 2,
       max_units: 2,
     });
+  });
+
+  it('reports all whole units allowed by the QRIS provider limit without a fixed 20-unit cap', async () => {
+    const { env } = supportEnv();
+    supportMocks.listTrakteerPaymentMethods.mockResolvedValueOnce([{
+      id: 'midtrans-qris', label: 'QRIS', status: 'available', description: 'Scan QRIS',
+      group_label: 'QRIS', gateway: 'midtrans', min_price: 5000, max_price: 125000,
+      fee: null, fee_percent: null,
+    }]);
+
+    const response = await worker.fetch(
+      new Request('https://pay.cgs.my.id/api/v1/public/support/info'),
+      env,
+      executionContext,
+    );
+    const payload = await response.json() as {
+      payment_methods: Array<{ max_units: number }>;
+    };
+
+    expect(response.status).toBe(200);
+    expect(payload.payment_methods[0]?.max_units).toBe(25);
   });
 
   it('hides a verified method when no whole creator unit fits its upstream price limits', async () => {
