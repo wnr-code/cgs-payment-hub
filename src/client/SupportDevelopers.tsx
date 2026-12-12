@@ -201,7 +201,15 @@ export default function SupportDevelopers() {
 
           <aside className="support-visual" aria-label="Informasi checkout CGS Pay">
             <div className="support-visual-glow" aria-hidden="true" />
-            <div className="support-visual-center"><img src="/bridge-cgspay-logo-primary.webp" alt="Logo BRIDGE CGS PAY Payment Hub" /></div>
+            <div className="support-visual-center">
+              <img className="support-logo-base" src="/bridge-cgspay-logo-primary.webp" alt="Logo BRIDGE CGS PAY Payment Hub" />
+              <span className="support-logo-fragment support-logo-fragment--northwest" aria-hidden="true" />
+              <span className="support-logo-fragment support-logo-fragment--northeast" aria-hidden="true" />
+              <span className="support-logo-fragment support-logo-fragment--mid-left" aria-hidden="true" />
+              <span className="support-logo-fragment support-logo-fragment--mid-right" aria-hidden="true" />
+              <span className="support-logo-fragment support-logo-fragment--southwest" aria-hidden="true" />
+              <span className="support-logo-fragment support-logo-fragment--southeast" aria-hidden="true" />
+            </div>
             <div className="support-floating-chip support-floating-chip--top"><span className="support-chip-icon"><CreditCard size={14} /></span><span><small>PAYMENT ROUTE</small><strong>CGS Pay → QRIS</strong></span></div>
             <div className="support-floating-chip support-floating-chip--bottom"><span className="support-chip-icon support-chip-icon--blue"><ShieldCheck size={15} /></span><span><small>CHECKOUT</small><strong>Tetap di CGS Pay</strong></span></div>
           </aside>

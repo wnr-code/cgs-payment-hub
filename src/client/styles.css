@@ -1031,6 +1031,15 @@ html, body { overflow-x: hidden; }
   background: linear-gradient(150deg, rgba(5, 25, 57, .88), rgba(3, 16, 39, .92));
   box-shadow: inset 0 1px rgba(186, 230, 253, .04);
 }
+.provider-instructions--qris {
+  position: relative;
+  isolation: isolate;
+  border-color: rgba(34, 196, 235, .42);
+  background: radial-gradient(ellipse at 50% 57%, rgba(14, 165, 233, .12), transparent 58%), linear-gradient(150deg, rgba(5, 25, 57, .9), rgba(3, 16, 39, .94));
+  box-shadow: 0 14px 36px rgba(0, 73, 143, .16), inset 0 1px rgba(186, 230, 253, .055);
+}
+.provider-instructions--qris::before { content: ''; position: absolute; z-index: 0; inset: 6px; border: 1px solid rgba(34, 196, 235, .1); border-radius: 11px; pointer-events: none; }
+.provider-instructions--qris > * { position: relative; z-index: 1; }
 .checkout-methods { width: 100%; display: grid; gap: 8px; }
 .checkout-method-row {
   min-width: 0;
@@ -1052,21 +1061,34 @@ html, body { overflow-x: hidden; }
 .checkout-fee-note svg { flex: 0 0 18px; color: #22d3ee; }
 .checkout-qr {
   position: relative;
+  isolation: isolate;
   width: min(100%, 390px);
   max-width: 100%;
+  margin-inline: auto;
   gap: 10px;
-  padding: 15px;
-  border: 2px solid rgba(56, 189, 248, .88);
-  border-radius: 20px;
+  padding: 17px;
+  border: 2px solid rgba(34, 196, 235, .9);
+  border-radius: 24px;
   background: linear-gradient(150deg, #fff, #f4fbff);
-  box-shadow: 0 0 0 4px rgba(14, 165, 233, .08), 0 0 30px rgba(34, 211, 238, .26);
+  box-shadow: 0 0 0 4px rgba(14, 165, 233, .08), 0 0 34px rgba(34, 211, 238, .28);
 }
-.checkout-qr-brand { width: 100%; display: flex; align-items: center; justify-content: center; padding: 6px 8px; border: 1px solid rgba(14, 116, 180, .28); border-radius: 12px; background: linear-gradient(140deg, #071725, #0d2b48); }
-.checkout-qr-brand img { display: block; width: min(100%, 150px); height: auto; aspect-ratio: 3 / 2; flex: 0 1 150px; background: transparent; object-fit: contain; }
-.checkout-qr-code { width: min(100%, 320px); display: grid; place-items: center; padding: 3px; border-radius: 12px; background: #fff; }
+.checkout-qr::before { content: ''; position: absolute; z-index: 0; inset: 8px; border: 1px solid rgba(14, 165, 233, .14); border-radius: 17px; pointer-events: none; }
+.checkout-qr-corners { position: absolute; z-index: 3; inset: 0; pointer-events: none; }
+.checkout-qr-corner { position: absolute; width: 38px; height: 38px; border-style: solid; border-color: #22c9ee; filter: drop-shadow(0 0 6px rgba(34, 201, 238, .78)); }
+.checkout-qr-corner--top-left { top: 2px; left: 2px; border-width: 4px 0 0 4px; border-top-left-radius: 17px; }
+.checkout-qr-corner--top-right { top: 2px; right: 2px; border-width: 4px 4px 0 0; border-top-right-radius: 17px; }
+.checkout-qr-corner--bottom-left { bottom: 2px; left: 2px; border-width: 0 0 4px 4px; border-bottom-left-radius: 17px; }
+.checkout-qr-corner--bottom-right { right: 2px; bottom: 2px; border-width: 0 4px 4px 0; border-bottom-right-radius: 17px; }
+.checkout-qr-brand { position: relative; z-index: 1; width: 100%; display: flex; align-items: center; justify-content: center; gap: 9px; padding: 4px 7px; border: 1px solid rgba(34, 196, 235, .35); border-radius: 12px; background: linear-gradient(140deg, #071725, #0d2b48); box-shadow: inset 0 1px rgba(186, 230, 253, .09), 0 4px 13px rgba(7, 29, 49, .12); }
+.checkout-qr-brand::before, .checkout-qr-brand::after { content: ''; height: 1px; flex: 1; background: linear-gradient(90deg, transparent, rgba(34, 211, 238, .5)); }
+.checkout-qr-brand::after { transform: rotate(180deg); }
+.checkout-qr-brand img { display: block; width: min(100%, 138px); height: auto; aspect-ratio: 3 / 2; flex: 0 1 138px; object-fit: contain; }
+.checkout-qr-code { position: relative; z-index: 1; width: min(100%, 320px); display: grid; place-items: center; padding: 4px; border-radius: 14px; background: #fff; box-shadow: 0 7px 22px rgba(7, 29, 49, .08); }
 .checkout-qr-code canvas { width: 300px; height: auto; max-width: 100%; image-rendering: pixelated; }
-.checkout-qr-caption { max-width: 290px; color: #153451 !important; font-size: 10px !important; font-weight: 650; line-height: 1.45; text-align: center; }
+.checkout-qr-caption { position: relative; z-index: 1; width: min(100%, 320px); max-width: 320px; padding-top: 8px; border-top: 1px solid rgba(14, 116, 180, .28); color: #153451 !important; font-size: 10px !important; font-weight: 650; line-height: 1.45; text-align: center; }
 .checkout-qr-download {
+  position: relative;
+  z-index: 1;
   width: min(100%, 240px);
   min-height: 44px;
   margin-top: 1px;

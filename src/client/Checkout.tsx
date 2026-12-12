@@ -124,10 +124,10 @@ export default function Checkout() {
       const scale = 2;
       const padding = 40;
       const qrSize = Math.min(qrCanvas.width, qrCanvas.height) * scale;
-      const logoMaxWidth = 280;
-      const logoMaxHeight = 187;
+      const logoMaxWidth = 220;
+      const logoMaxHeight = 147;
       const captionHeight = 38;
-      const gapBeforeQr = 24;
+      const gapBeforeQr = 20;
       const gapAfterQr = 18;
       const width = qrSize + padding * 2;
       const height = padding * 2 + logoMaxHeight + gapBeforeQr + qrSize + gapAfterQr + captionHeight;
@@ -169,6 +169,22 @@ export default function Checkout() {
       context.textBaseline = 'middle';
       context.fillStyle = '#c0d4e3';
       context.fillText('Scan QRIS untuk membayar', width / 2, y + captionHeight / 2);
+
+      context.lineWidth = 5;
+      context.lineCap = 'round';
+      context.lineJoin = 'round';
+      context.strokeStyle = '#22c9ee';
+      context.shadowColor = 'rgba(34, 201, 238, .65)';
+      context.shadowBlur = 9;
+      const inset = 11;
+      const corner = 34;
+      context.beginPath();
+      context.moveTo(inset, inset + corner); context.lineTo(inset, inset); context.lineTo(inset + corner, inset);
+      context.moveTo(width - inset - corner, inset); context.lineTo(width - inset, inset); context.lineTo(width - inset, inset + corner);
+      context.moveTo(inset, height - inset - corner); context.lineTo(inset, height - inset); context.lineTo(inset + corner, height - inset);
+      context.moveTo(width - inset - corner, height - inset); context.lineTo(width - inset, height - inset); context.lineTo(width - inset, height - inset - corner);
+      context.stroke();
+      context.shadowBlur = 0;
 
       const safeReference = info?.reference_code.replace(/[^a-zA-Z0-9_-]/g, '-') || 'payment';
       const link = document.createElement('a');
@@ -255,6 +271,12 @@ export default function Checkout() {
                 <div className="checkout-fee-note"><CircleHelp size={18} /><span>Perkiraan biaya pembayaran · {formatCurrency(instructions.estimated_fee, info.currency)}</span></div>}
               {instructions.qr_string
                 ? <div className="checkout-qr">
+                  <div className="checkout-qr-corners" aria-hidden="true">
+                    <span className="checkout-qr-corner checkout-qr-corner--top-left" />
+                    <span className="checkout-qr-corner checkout-qr-corner--top-right" />
+                    <span className="checkout-qr-corner checkout-qr-corner--bottom-left" />
+                    <span className="checkout-qr-corner checkout-qr-corner--bottom-right" />
+                  </div>
                   <div className="checkout-qr-brand">
                     <img ref={qrDownloadLogoRef} src="/bridge-cgspay-logo-primary.webp" alt="BRIDGE CGS PAY Payment Hub" />
                   </div>
