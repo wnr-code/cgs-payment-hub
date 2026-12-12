@@ -13,7 +13,7 @@ describe('public Support page copy', () => {
     expect(visibleText).toContain('Pusat Pengembang');
     expect(visibleText).toContain('Konektor Bridge CGS Pay');
     expect(visibleText).toContain('Trakteer');
-    expect(visibleText).toContain('Tidak tersedia');
+    expect(visibleText).toContain('Dalam rencana');
     expect(visibleText).toContain('Aplikasi terdaftar');
     expect(visibleText).toContain('Dukungan Pengembang');
     expect(visibleText).not.toMatch(/\b(?:payment intent|intent|webhook|settlement|payload|gateway|API|native|inline|PAID|Developer hub|Support Developers)\b/i);
