@@ -1,5 +1,21 @@
 import { useEffect, useState } from 'react';
-import { AppWindow, Check, Clock, RefreshCw } from 'lucide-react';
+import { AppWindow, Check, RefreshCw, ShieldCheck } from 'lucide-react';
+import { supportProviderTeasers, type SupportProviderTeaser } from './support-provider-teasers';
+
+const providerLanes = [
+  {
+    id: 'first',
+    direction: 'left',
+    label: 'Platform yang masih direncanakan, baris pertama',
+    providers: supportProviderTeasers.slice(0, 4),
+  },
+  {
+    id: 'second',
+    direction: 'right',
+    label: 'Platform yang masih direncanakan, baris kedua',
+    providers: supportProviderTeasers.slice(4),
+  },
+] as const;
 
 interface PublicApplication {
   name: string;
@@ -11,11 +27,56 @@ function isPublicApplication(value: unknown): value is PublicApplication {
   return typeof application.name === 'string' && application.name.trim().length > 0 && application.name.length <= 120;
 }
 
+function PlannedProviderCard({ provider }: { provider: SupportProviderTeaser }) {
+  return (
+    <article className={`support-provider-card support-provider-card--${provider.id}`} role="listitem">
+      <div className="support-provider-card-top">
+        <div className={`support-provider-mark support-provider-mark--${provider.id}`}>
+          <img
+            src={provider.markUrl}
+            alt=""
+            loading="lazy"
+            decoding="async"
+            referrerPolicy="no-referrer"
+            onError={(event) => {
+              event.currentTarget.hidden = true;
+              event.currentTarget.nextElementSibling?.removeAttribute('hidden');
+            }}
+          />
+          <span className="support-provider-mark-fallback" hidden aria-hidden="true">{provider.name}</span>
+        </div>
+        <span className="support-provider-status">Dalam rencana</span>
+      </div>
+      <div className="support-provider-card-bottom">
+        <h4>{provider.name}</h4>
+        <p className="support-provider-description">{provider.description}</p>
+      </div>
+    </article>
+  );
+}
+
+function ProviderLane({ lane }: { lane: typeof providerLanes[number] }) {
+  return (
+    <div className={`support-provider-lane support-provider-lane--${lane.direction}`} role="group" aria-label={lane.label}>
+      <div className="support-provider-marquee">
+        <div className={`support-provider-track support-provider-track--${lane.direction}`}>
+          <div className="support-provider-set" role="list" aria-label="Platform dalam rencana, belum tersedia">
+            {lane.providers.map((provider) => <PlannedProviderCard key={provider.id} provider={provider} />)}
+          </div>
+          <div className="support-provider-set" role="list" aria-hidden="true">
+            {lane.providers.map((provider) => <PlannedProviderCard key={provider.id} provider={provider} />)}
+          </div>
+        </div>
+      </div>
+    </div>
+  );
+}
+
 function RegisteredApplicationCard({ application }: { application: PublicApplication }) {
   return (
     <li className="support-application-card">
       <span className="support-application-icon" aria-hidden="true">
-        {application.name.trim().charAt(0).toLocaleUpperCase('id-ID')}
+        {Array.from(application.name.trim())[0]?.toLocaleUpperCase('id-ID') ?? '?'}
       </span>
       <h3>{application.name}</h3>
     </li>
@@ -66,10 +127,10 @@ export default function SupportAvailability() {
           <span className="support-section-kicker">KETERSEDIAAN KONEKTOR</span>
           <h2 id="support-availability-title">Konektor Bridge CGS Pay</h2>
         </div>
-        <p>Saat ini Trakteer menjadi satu-satunya konektor yang aktif dan dapat digunakan. Konektor lainnya belum tersedia.</p>
+        <p>Saat ini hanya Trakteer yang aktif dan dapat digunakan. Platform lain tetap ditampilkan sebagai rencana, belum sebagai konektor atau metode pembayaran yang tersedia.</p>
       </div>
 
-      <ul className="support-connector-list" aria-label="Status konektor Bridge CGS Pay">
+      <ul className="support-connector-list" aria-label="Konektor aktif Bridge CGS Pay">
         <li className="support-connector-card support-connector-card--active">
           <span className="support-connector-mark" aria-hidden="true">
             <img src="/provider-logos/trakteer-logo.png" alt="" decoding="async" />
@@ -81,16 +142,26 @@ export default function SupportAvailability() {
           </div>
           <span className="support-connector-status support-connector-status--active"><Check size={13} aria-hidden="true" /> Aktif</span>
         </li>
-        <li className="support-connector-card support-connector-card--unavailable">
-          <span className="support-connector-placeholder" aria-hidden="true"><Clock size={21} /></span>
-          <div className="support-connector-copy">
-            <span className="support-connector-label">KONEKTOR LAINNYA</span>
-            <h3>Belum tersedia</h3>
-            <p>Belum dapat digunakan di CGS Pay.</p>
-          </div>
-          <span className="support-connector-status support-connector-status--unavailable">Tidak tersedia</span>
-        </li>
       </ul>
+
+      <section className="support-planned-platforms" aria-labelledby="support-planned-platforms-title">
+        <div className="support-section-heading support-planned-heading">
+          <div>
+            <span className="support-section-kicker">BELUM TERSEDIA DI CGS PAY</span>
+            <h3 id="support-planned-platforms-title">Platform dalam rencana</h3>
+          </div>
+          <p>Platform berikut belum dapat dipilih atau digunakan sebagai konektor CGS Pay.</p>
+        </div>
+
+        <div className="support-provider-lanes" role="group" aria-label="Platform yang belum tersedia dan masih dalam rencana">
+          {providerLanes.map((lane) => <ProviderLane key={lane.id} lane={lane} />)}
+        </div>
+
+        <div className="support-provider-note" role="note">
+          <ShieldCheck size={15} aria-hidden="true" />
+          <span>Logo dan nama di sini hanya menandai rencana; belum menunjukkan integrasi atau opsi pembayaran yang aktif.</span>
+        </div>
+      </section>
 
       <section className="support-applications" aria-labelledby="support-applications-title" aria-busy={loadingApplications}>
         <div className="support-section-heading support-applications-heading">

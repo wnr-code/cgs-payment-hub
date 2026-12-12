@@ -1,5 +1,14 @@
 import { HttpError } from './errors';
 
+const SUPPORT_PROVIDER_IMAGE_SOURCES = [
+  'https://saweria.co',
+  'https://bagibagi.co',
+  'https://storage.sociabuzz.com',
+  'https://tako.id',
+  'https://sangu.id',
+  'https://t0.gstatic.com',
+] as const;
+
 export function jsonResponse(data: unknown, status = 200, extraHeaders?: HeadersInit): Response {
   const headers = new Headers(extraHeaders);
   headers.set('content-type', 'application/json; charset=utf-8');
@@ -68,12 +77,14 @@ export function requestId(request: Request): string {
   return request.headers.get('cf-ray') || crypto.randomUUID();
 }
 
-export function withSecurityHeaders(response: Response): Response {
+export function withSecurityHeaders(response: Response, assetPath?: string): Response {
   const headers = new Headers(response.headers);
   headers.set('x-content-type-options', 'nosniff');
   headers.set('referrer-policy', 'no-referrer');
   headers.set('permissions-policy', 'camera=(), microphone=(), geolocation=()');
   headers.set('x-frame-options', 'DENY');
-  headers.set('content-security-policy', `default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' data:; connect-src 'self'; font-src 'self'; base-uri 'self'; form-action 'self'; frame-ancestors 'none'`);
+  // Keep remote provider-mark image access scoped to the public Support page.
+  const supportImageSources = assetPath === '/support-developers.html' ? ` ${SUPPORT_PROVIDER_IMAGE_SOURCES.join(' ')}` : '';
+  headers.set('content-security-policy', `default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' data:${supportImageSources}; connect-src 'self'; font-src 'self'; base-uri 'self'; form-action 'self'; frame-ancestors 'none'`);
   return new Response(response.body, { status: response.status, statusText: response.statusText, headers });
 }
