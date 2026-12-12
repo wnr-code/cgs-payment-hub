@@ -173,6 +173,11 @@ export interface PublicTrakteerPaymentMethod {
   fee_percent: number | null;
 }
 
+export function isQrisTrakteerMethod(method: Pick<PublicTrakteerPaymentMethod, 'id' | 'label'>): boolean {
+  const qrisToken = /(?:^|[^a-z0-9])qris(?:$|[^a-z0-9])/i;
+  return [method.id, method.label].some((value) => qrisToken.test(value.normalize('NFKD')));
+}
+
 export interface TrakteerUnitPlan {
   units: number;
   amount: number;

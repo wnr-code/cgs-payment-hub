@@ -1,14 +1,13 @@
 import { HttpError } from './errors';
 import { jsonResponse } from './http';
-import { createPaymentForApp, PUBLIC_SUPPORT_APPLICATION_ID, PUBLIC_SUPPORT_PAYMENT_METHOD_ID } from './payments';
-import { getSupportedTrakteerMethod, getTrakteerUnitPrice } from './trakteer';
+import { createPaymentForApp, isVerifiedPublicSupportInlineQrMethod, PUBLIC_SUPPORT_APPLICATION_ID, PUBLIC_SUPPORT_MAX_UNITS, PUBLIC_SUPPORT_PAYMENT_METHOD_ID } from './payments';
+import { getTrakteerUnitPrice, isQrisTrakteerMethod, listTrakteerPaymentMethods } from './trakteer';
 import type { AppAuth, Env } from './types';
 
 export const SUPPORT_APPLICATION_ID = PUBLIC_SUPPORT_APPLICATION_ID;
 export const SUPPORT_APPLICATION_SLUG = 'support-developers';
 export const SUPPORT_CREATOR_USER_ID = 'q07y4nvqzmk03wkx';
 const SUPPORT_CREATOR_HANDLE = '@lanteraku';
-const SUPPORT_MAX_UNITS = 20;
 const MAX_PAYMENT_AMOUNT = 10_000_000;
 
 interface SupportApplicationRow {
@@ -21,13 +20,42 @@ interface SupportProviderRow {
   creator_user_id: string | null;
 }
 
+interface SupportPaymentMethod {
+  id: string;
+  label: string;
+  status: 'available';
+  gateway: string | null;
+  group_label: string;
+  min_units: number;
+  max_units: number;
+  checkout_mode: 'inline_qr';
+}
+
 interface SupportConfiguration {
   auth: AppAuth;
   creatorUserId: string;
   unitPrice: number;
-  minUnits: number;
-  maxUnits: number;
-  paymentMethodLabel: string;
+  paymentMethods: SupportPaymentMethod[];
+  defaultPaymentMethod: SupportPaymentMethod | null;
+}
+
+function supportUnitRange(
+  method: { min_price: number | null; max_price: number | null },
+  unitPrice: number,
+): { min_units: number; max_units: number } | null {
+  const methodMinimum = method.min_price ?? 1;
+  const methodMaximum = Math.min(MAX_PAYMENT_AMOUNT, method.max_price ?? MAX_PAYMENT_AMOUNT);
+  if (!Number.isSafeInteger(methodMinimum) || methodMinimum < 0 ||
+      !Number.isSafeInteger(methodMaximum) || methodMaximum < methodMinimum) return null;
+
+  const minUnits = Math.max(1, Math.ceil(methodMinimum / unitPrice));
+  const maxUnits = Math.min(PUBLIC_SUPPORT_MAX_UNITS, Math.floor(methodMaximum / unitPrice));
+  return minUnits <= maxUnits ? { min_units: minUnits, max_units: maxUnits } : null;
+}
+
+function canUseInlineSupportMethod(method: SupportPaymentMethod): boolean {
+  return method.status === 'available' && Number.isSafeInteger(method.min_units) &&
+    Number.isSafeInteger(method.max_units) && method.min_units >= 1 && method.max_units >= method.min_units;
 }
 
 async function supportConfiguration(env: Env, requestId?: string): Promise<SupportConfiguration> {
@@ -47,34 +75,42 @@ async function supportConfiguration(env: Env, requestId?: string): Promise<Suppo
     throw new HttpError(503, 'support_creator_not_configured', 'Connector Trakteer utama belum cocok dengan profil @lanteraku.');
   }
 
-  const [method, unitPrice] = await Promise.all([
-    getSupportedTrakteerMethod(PUBLIC_SUPPORT_PAYMENT_METHOD_ID, requestId),
+  const [upstreamMethods, unitPrice] = await Promise.all([
+    listTrakteerPaymentMethods(requestId),
     getTrakteerUnitPrice(SUPPORT_CREATOR_USER_ID, requestId),
   ]);
   if (!Number.isSafeInteger(unitPrice) || unitPrice <= 0 || unitPrice > MAX_PAYMENT_AMOUNT) {
     throw new HttpError(503, 'support_unit_price_unavailable', 'Harga unit dukungan Trakteer belum dapat digunakan untuk checkout.');
   }
 
-  const methodMinimum = method.min_price ?? 1;
-  const methodMaximum = Math.min(MAX_PAYMENT_AMOUNT, method.max_price ?? MAX_PAYMENT_AMOUNT);
-  if (!Number.isSafeInteger(methodMinimum) || methodMinimum < 0 ||
-      !Number.isSafeInteger(methodMaximum) || methodMaximum < methodMinimum) {
-    throw new HttpError(503, 'support_qris_limits_invalid', 'Batas nominal QRIS Trakteer belum dapat digunakan untuk checkout.');
-  }
-
-  const minUnits = Math.max(1, Math.ceil(methodMinimum / unitPrice));
-  const maxUnits = Math.min(SUPPORT_MAX_UNITS, Math.floor(methodMaximum / unitPrice));
-  if (minUnits > maxUnits) {
-    throw new HttpError(503, 'support_qris_amount_unavailable', 'Harga unit kreator tidak cocok dengan batas nominal QRIS Trakteer.');
-  }
+  const paymentMethods = upstreamMethods
+    .filter((method) => method.status === 'available' &&
+      isVerifiedPublicSupportInlineQrMethod(method.id) &&
+      isQrisTrakteerMethod({ id: '', label: method.label }))
+    .flatMap((method): SupportPaymentMethod[] => {
+      const range = supportUnitRange(method, unitPrice);
+      if (!range) return [];
+      return [{
+        id: method.id,
+        label: method.label,
+        status: 'available',
+        gateway: method.gateway,
+        group_label: method.group_label,
+        min_units: range.min_units,
+        max_units: range.max_units,
+        checkout_mode: 'inline_qr',
+      }];
+    });
+  const defaultPaymentMethod = paymentMethods.find((method) => method.id === PUBLIC_SUPPORT_PAYMENT_METHOD_ID && canUseInlineSupportMethod(method))
+    ?? paymentMethods.find((method) => canUseInlineSupportMethod(method) && isQrisTrakteerMethod(method))
+    ?? null;
 
   return {
     auth: { appId: app.id, appName: app.name, credentialId: '' },
     creatorUserId: SUPPORT_CREATOR_USER_ID,
     unitPrice,
-    minUnits,
-    maxUnits,
-    paymentMethodLabel: method.label,
+    paymentMethods,
+    defaultPaymentMethod,
   };
 }
 
@@ -84,11 +120,13 @@ export async function getPublicSupportInfo(env: Env, requestId?: string): Promis
     creator_handle: SUPPORT_CREATOR_HANDLE,
     unit_price: support.unitPrice,
     currency: 'IDR',
-    payment_method: PUBLIC_SUPPORT_PAYMENT_METHOD_ID,
-    payment_method_label: support.paymentMethodLabel,
-    min_units: support.minUnits,
-    max_units: support.maxUnits,
-    checkout_mode: 'inline_qris',
+    default_payment_method: support.defaultPaymentMethod?.id ?? null,
+    payment_methods: support.paymentMethods,
+    payment_method: support.defaultPaymentMethod?.id ?? null,
+    payment_method_label: support.defaultPaymentMethod?.label ?? null,
+    min_units: support.defaultPaymentMethod?.min_units ?? null,
+    max_units: support.defaultPaymentMethod?.max_units ?? null,
+    checkout_mode: 'inline_qr',
   });
 }
 

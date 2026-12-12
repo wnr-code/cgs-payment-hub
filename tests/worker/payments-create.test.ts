@@ -449,7 +449,7 @@ describe('payment creation and explicit rounding', () => {
       requested_amount: 5000,
       amount: 5000,
       total_price: 5200,
-      checkout_url: 'https://app.midtrans.com/snap/v4/redirection/should-not-reach-browser',
+      checkout_url: null,
       qr_string: '000201support-inline-qr',
     });
 
@@ -469,9 +469,9 @@ describe('payment creation and explicit rounding', () => {
       amount: 5000,
       requested_amount: 5000,
       provider_checkout_ready: true,
-      payment_instructions: { payment_method: 'midtrans-qris', gateway: null, checkout_url: null, qr_string: '000201support-inline-qr' },
+      payment_instructions: { payment_method: 'midtrans-qris', gateway: 'midtrans', checkout_url: null, qr_string: '000201support-inline-qr' },
     });
-    expect(JSON.stringify(payload)).not.toContain('should-not-reach-browser');
+    expect(JSON.stringify(payload)).not.toContain('app.midtrans.com');
     expect(String(payload.checkout_url)).toMatch(/^https:\/\/pay\.cgs\.my\.id\/checkout\//);
     expect(queries.some(({ sql }) => sql.includes('INSERT INTO public_support_rate_limits'))).toBe(true);
     expect(trakteerMocks.createTrakteerSession).toHaveBeenCalledWith(expect.objectContaining({
@@ -479,6 +479,22 @@ describe('payment creation and explicit rounding', () => {
       paymentMethod: 'midtrans-qris',
       plan: { units: 1, amount: 5000, requested_amount: 5000, unit_price: 5000 },
     }), 'req-public-support');
+  });
+
+  it('enforces the public support unit cap on the server', async () => {
+    const { env, state } = paymentCreationEnv();
+    trakteerMocks.getTrakteerUnitPrice.mockResolvedValueOnce(5000);
+    await expect(createPaymentForApp(
+      publicSupportPaymentRequest('support-over-unit-cap-1', { amount: 105000, currency: 'IDR', payment_method: 'midtrans-qris' }),
+      env,
+      { appId: 'app_support_developers', appName: 'Support Developers', credentialId: '' },
+      'req-support-over-unit-cap',
+      { publicSupport: true, expectedCreatorUserId: 'creator-test-id' },
+    )).rejects.toMatchObject({ code: 'support_amount_above_unit_limit', status: 400 });
+
+    expect(state.order).toBeNull();
+    expect(state.payment).toBeNull();
+    expect(trakteerMocks.createTrakteerSession).not.toHaveBeenCalled();
   });
 
   it('rejects public support intents after the per-IP rate limit is exhausted', async () => {
@@ -507,7 +523,14 @@ describe('payment creation and explicit rounding', () => {
       supportAuth,
       'req-support-invalid',
       { publicSupport: true, expectedCreatorUserId: 'creator-test-id' },
-    )).rejects.toMatchObject({ code: 'support_payment_request_invalid' });
+    )).rejects.toMatchObject({ code: 'support_payment_method_unavailable' });
+    await expect(createPaymentForApp(
+      publicSupportPaymentRequest('support-unverified-qris-1', { amount: 1000, currency: 'IDR', payment_method: 'xendit-qris' }),
+      env,
+      supportAuth,
+      'req-support-unverified-qris',
+      { publicSupport: true, expectedCreatorUserId: 'creator-test-id' },
+    )).rejects.toMatchObject({ code: 'support_payment_method_unavailable' });
     await expect(createPaymentForApp(
       publicSupportPaymentRequest('support-extra-field-1', { amount: 1000, currency: 'IDR', payment_method: 'midtrans-qris', return_url: 'https://attacker.example' }),
       env,

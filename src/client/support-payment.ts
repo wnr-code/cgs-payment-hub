@@ -3,7 +3,7 @@ export interface CreateSupportPaymentResponse {
   requested_amount?: number;
   checkout_url?: string;
   provider_checkout_ready?: boolean;
-  payment_instructions?: { payment_method?: string; qr_string?: string | null; checkout_url?: string | null } | null;
+  payment_instructions?: { payment_method?: string; payment_method_label?: string; qr_string?: string | null; checkout_url?: string | null } | null;
   status?: string;
   error?: { message?: string };
 }

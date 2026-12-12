@@ -109,6 +109,27 @@ describe('public checkout response', () => {
     });
   });
 
+  it('hides all non-inline instructions and gateway URLs from Support Developers checkouts', async () => {
+    const gatewayUrl = 'https://app.midtrans.com/snap/v4/redirection/support-not-inline';
+    const result = await getCheckoutInfo(checkoutEnv({
+      provider: 'trakteer',
+      gateway: 'midtrans',
+      payment_method: 'midtrans-qris',
+      payment_method_label: 'QRIS',
+      amount: 5000,
+      requested_amount: 5000,
+      checkout_url: gatewayUrl,
+      qr_string: null,
+    }, null, { applicationId: PUBLIC_SUPPORT_APPLICATION_ID }), 'support-checkout-token');
+
+    expect(result).toMatchObject({
+      application_id: PUBLIC_SUPPORT_APPLICATION_ID,
+      provider_checkout_ready: false,
+      payment_instructions: null,
+    });
+    expect(JSON.stringify(result)).not.toContain('app.midtrans.com');
+  });
+
   it('returns only exact allowlisted gateway URLs for a pending non-QRIS checkout', async () => {
     const gatewayUrl = 'https://app.midtrans.com/snap/v4/redirection/snap-gopay-test';
     const allowed = await getCheckoutInfo(checkoutEnv({
