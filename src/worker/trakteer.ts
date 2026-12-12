@@ -173,9 +173,56 @@ export interface PublicTrakteerPaymentMethod {
   fee_percent: number | null;
 }
 
+export type PublicSupportPaymentCategory = 'qris' | 'e_wallet' | 'virtual_account' | 'bank_transfer';
+
+const SUPPORTED_PUBLIC_SUPPORT_E_WALLET_IDS: ReadonlySet<string> = new Set([
+  'gopay', 'shopeepay', 'ovo', 'dana', 'linkaja', 'jenius',
+]);
+
+function normalizedMethodWords(value: string): string[] {
+  return value.normalize('NFKD').toLowerCase().replace(/[_-]+/g, ' ').match(/[a-z0-9]+/g) ?? [];
+}
+
 export function isQrisTrakteerMethod(method: Pick<PublicTrakteerPaymentMethod, 'id' | 'label'>): boolean {
   const qrisToken = /(?:^|[^a-z0-9])qris(?:$|[^a-z0-9])/i;
   return [method.id, method.label].some((value) => qrisToken.test(value.normalize('NFKD')));
+}
+
+/**
+ * Public Support deliberately advertises only payment families whose session
+ * creation is implemented through the Xendit/Midtrans Trakteer flow. Bank and
+ * VA brands remain dynamic, but their upstream category and gateway must match.
+ */
+export function getPublicSupportPaymentCategory(
+  method: Pick<PublicTrakteerPaymentMethod, 'id' | 'label' | 'group_label' | 'gateway'>,
+): PublicSupportPaymentCategory | null {
+  if (method.gateway !== 'xendit' && method.gateway !== 'midtrans') return null;
+
+  const id = method.id.trim().toLowerCase();
+  const idWords = normalizedMethodWords(id);
+  const labelWords = normalizedMethodWords(method.label);
+  const groupWords = normalizedMethodWords(method.group_label);
+  const allWords = new Set([...idWords, ...labelWords]);
+  const hasPair = (words: string[], first: string, second: string) => {
+    for (let index = 0; index < words.length - 1; index += 1) {
+      if (words[index] === first && words[index + 1] === second) return true;
+    }
+    return false;
+  };
+
+  if (id === 'midtrans-qris' && isQrisTrakteerMethod(method)) return 'qris';
+  if (SUPPORTED_PUBLIC_SUPPORT_E_WALLET_IDS.has(id)) return 'e_wallet';
+
+  if (hasPair(groupWords, 'virtual', 'account') || hasPair(labelWords, 'virtual', 'account') ||
+      idWords.at(-1) === 'va' || labelWords.includes('va') || groupWords.includes('va')) {
+    return 'virtual_account';
+  }
+  if (hasPair(groupWords, 'bank', 'transfer') || hasPair(groupWords, 'transfer', 'bank') ||
+      hasPair(labelWords, 'bank', 'transfer') || hasPair(labelWords, 'transfer', 'bank') ||
+      hasPair(idWords, 'bank', 'transfer') || (allWords.has('bank') && allWords.has('transfer'))) {
+    return 'bank_transfer';
+  }
+  return null;
 }
 
 export interface TrakteerUnitPlan {
@@ -194,6 +241,7 @@ export interface CreateTrakteerSessionInput {
   requestedAmount: number;
   plan: TrakteerUnitPlan;
   method: TrakteerPaymentMethod;
+  publicSupport?: boolean;
 }
 
 export interface TrakteerPaymentInstructions {
@@ -202,6 +250,8 @@ export interface TrakteerPaymentInstructions {
   gateway?: string | null;
   payment_method: string;
   payment_method_label: string;
+  /** Upstream family used to validate the public Support checkout on refresh. */
+  payment_method_group?: string;
   units: number;
   unit_price: number;
   requested_amount: number;
@@ -210,7 +260,7 @@ export interface TrakteerPaymentInstructions {
   estimated_fee: number | null;
   /** Amount encoded in the verified EMVCo QR payload; a payer app may add a separate fee. */
   qr_amount: number | null;
-  /** Only a non-Trakteer hosted gateway URL may be shown as an external option. */
+  /** Sanitized partner URL; public Support also permits one exact Trakteer status route. */
   checkout_url: string | null;
   qr_string: string | null;
 }
@@ -425,11 +475,30 @@ export async function getSupportedTrakteerMethod(methodId: string, requestId?: s
   return method;
 }
 
-export function validateTrakteerMethodFields(methodId: string, phone: string | null, cashtag: string | null): void {
-  if ((methodId === 'ovo' || methodId === 'linkaja') && !/^08\d{6,13}$/.test(phone || '')) {
+export type TrakteerMethodField = 'phone' | 'cashtag';
+
+export function getTrakteerMethodRequiredFields(methodId: string, gateway?: string | null): TrakteerMethodField[] {
+  const normalizedMethodId = methodId.trim().toLowerCase();
+  const normalizedGateway = gateway?.trim().toLowerCase();
+  // These extra fields are part of Trakteer's Xendit request payload. Midtrans
+  // Snap collects its method details on the hosted page instead.
+  if (gateway !== undefined && normalizedGateway !== 'xendit') return [];
+  if (normalizedMethodId === 'ovo' || normalizedMethodId === 'linkaja') return ['phone'];
+  if (normalizedMethodId === 'jenius') return ['cashtag'];
+  return [];
+}
+
+export function validateTrakteerMethodFields(
+  methodId: string,
+  phone: string | null,
+  cashtag: string | null,
+  gateway?: string | null,
+): void {
+  const requiredFields = getTrakteerMethodRequiredFields(methodId, gateway);
+  if (requiredFields.includes('phone') && !/^08\d{6,13}$/.test(phone || '')) {
     throw new HttpError(400, 'payment_phone_required', `Metode ${methodId} memerlukan nomor telepon berawalan 08.`);
   }
-  if (methodId === 'jenius' && !cashtag) {
+  if (requiredFields.includes('cashtag') && !cashtag) {
     throw new HttpError(400, 'payment_cashtag_required', 'Metode Jenius memerlukan cashtag.');
   }
 }
@@ -510,6 +579,26 @@ export function sanitizeGatewayCheckoutUrl(value: unknown): string | null {
   }
 }
 
+/**
+ * Support may also hand off to Trakteer's payment-status page when Xendit
+ * returns an order ID instead of a direct partner URL. Only that exact route
+ * and the already-allowlisted Xendit/Midtrans hosts may leave CGS checkout.
+ */
+export function sanitizePublicSupportCheckoutUrl(value: unknown): string | null {
+  const gatewayUrl = sanitizeGatewayCheckoutUrl(value);
+  if (gatewayUrl) return gatewayUrl;
+  if (typeof value !== 'string' || value.length > 2048) return null;
+
+  try {
+    const url = new URL(value);
+    if (!isTrustedHttpsUrl(url, TRUSTED_UPSTREAM_HOSTS) || url.hostname !== 'trakteer.id' ||
+        !/^\/payment-status\/[A-Za-z0-9_-]{1,128}$/.test(url.pathname) || url.search || url.hash) return null;
+    return url.toString();
+  } catch {
+    return null;
+  }
+}
+
 export async function createTrakteerSession(
   input: CreateTrakteerSessionInput,
   requestId?: string,
@@ -570,13 +659,18 @@ export async function createTrakteerSession(
       ? qrString
       : null;
     const qrAmount = getQrisAmount(inlineQr);
-    const gatewayCheckoutUrl = inlineQr ? null : sanitizeGatewayCheckoutUrl(url.toString());
+    const gatewayCheckoutUrl = inlineQr
+      ? null
+      : input.publicSupport
+        ? sanitizePublicSupportCheckoutUrl(url.toString())
+        : sanitizeGatewayCheckoutUrl(url.toString());
 
     return {
       provider: 'trakteer',
       gateway: input.method.gateway,
       payment_method: input.paymentMethod,
       payment_method_label: input.method.label,
+      payment_method_group: input.method.group_label,
       units: input.plan.units,
       unit_price: input.plan.unit_price,
       requested_amount: input.requestedAmount,

@@ -265,6 +265,159 @@ describe('CGS-maintained Trakteer client', () => {
     expect(fetcher).toHaveBeenCalledTimes(4);
   });
 
+  it('creates a Midtrans virtual-account session through the generic Trakteer method route', async () => {
+    const fetcher = vi.fn<typeof fetch>().mockImplementation(async (input, init) => {
+      const url = input instanceof Request ? input.url : String(input);
+      if (url.endsWith('/payment-methods')) {
+        return jsonResponse({ data: { bca_va: {
+          ...paymentMethod('midtrans'), label: 'BCA Virtual Account', group_label: 'Virtual Account',
+        } } });
+      }
+      if (url.endsWith('/creator/creator-va/summary')) return jsonResponse(creatorSummary());
+      if (url === 'https://trakteer.id/BbayuGt') {
+        return new Response('<meta name="csrf-token" content="csrf-bca-va">', {
+          headers: { 'set-cookie': 'session=bca-va; Path=/; HttpOnly' },
+        });
+      }
+      if (url === 'https://trakteer.id/pay/midtrans/bca_va') {
+        expect(JSON.parse(String((init as RequestInit).body))).toMatchObject({
+          payment_method: 'bca_va', quantity: 2, support_message: '[CGS-VA-123]',
+        });
+        return new Response('snap-token-bca-va');
+      }
+      throw new Error(`Unexpected test URL: ${url}`);
+    });
+
+    const result = await createTrakteerPayment('creator-va', 'bca_va', 2, {
+      display_name: 'CGS Payment', is_anonym: true, is_private: true, support_message: '[CGS-VA-123]',
+    }, { fetch: fetcher });
+
+    expect(result.url.toString()).toBe('https://app.midtrans.com/snap/v4/redirection/snap-token-bca-va');
+    expect(result.qrString).toBeUndefined();
+    expect(fetcher).toHaveBeenCalledTimes(4);
+  });
+
+  it('creates a bank-transfer session through the observed Midtrans Snap flow', async () => {
+    const fetcher = vi.fn<typeof fetch>().mockImplementation(async (input, init) => {
+      const url = input instanceof Request ? input.url : String(input);
+      if (url.endsWith('/payment-methods')) {
+        return jsonResponse({ data: { bank_transfer: {
+          ...paymentMethod('midtrans'), label: 'Bank Transfer', group_label: 'Bank Transfer',
+        } } });
+      }
+      if (url.endsWith('/creator/creator-bank/summary')) return jsonResponse(creatorSummary());
+      if (url === 'https://trakteer.id/BbayuGt') {
+        return new Response('<meta name="csrf-token" content="csrf-bank-transfer">', {
+          headers: { 'set-cookie': 'session=bank-transfer; Path=/; HttpOnly' },
+        });
+      }
+      if (url === 'https://trakteer.id/pay/midtrans/bank_transfer') {
+        expect(JSON.parse(String((init as RequestInit).body))).toMatchObject({
+          payment_method: 'bank_transfer', quantity: 1, support_message: '[CGS-BANK-123]',
+        });
+        return new Response('snap-token-bank-transfer');
+      }
+      throw new Error(`Unexpected test URL: ${url}`);
+    });
+
+    const result = await createTrakteerPayment('creator-bank', 'bank_transfer', 1, {
+      display_name: 'CGS Payment', is_anonym: true, is_private: true, support_message: '[CGS-BANK-123]',
+    }, { fetch: fetcher });
+
+    expect(result.url.toString()).toBe('https://app.midtrans.com/snap/v4/redirection/snap-token-bank-transfer');
+    expect(result.qrString).toBeUndefined();
+    expect(fetcher).toHaveBeenCalledTimes(4);
+  });
+
+  it('creates ShopeePay through the verified Midtrans Snap flow', async () => {
+    const fetcher = vi.fn<typeof fetch>().mockImplementation(async (input, init) => {
+      const url = input instanceof Request ? input.url : String(input);
+      if (url.endsWith('/payment-methods')) {
+        return jsonResponse({ data: { shopeepay: {
+          ...paymentMethod('midtrans'), label: 'ShopeePay', group_label: 'E-wallet',
+        } } });
+      }
+      if (url.endsWith('/creator/creator-shopee/summary')) return jsonResponse(creatorSummary());
+      if (url === 'https://trakteer.id/BbayuGt') {
+        return new Response('<meta name="csrf-token" content="csrf-shopeepay">', {
+          headers: { 'set-cookie': 'session=shopeepay; Path=/; HttpOnly' },
+        });
+      }
+      if (url === 'https://trakteer.id/pay/midtrans/shopeepay') {
+        expect(JSON.parse(String((init as RequestInit).body))).toMatchObject({
+          payment_method: 'shopeepay', quantity: 1, support_message: '[CGS-SPAY-123]',
+        });
+        return new Response('snap-token-shopeepay');
+      }
+      throw new Error(`Unexpected test URL: ${url}`);
+    });
+
+    const result = await createTrakteerPayment('creator-shopee', 'shopeepay', 1, {
+      display_name: 'CGS Payment', is_anonym: true, is_private: true, support_message: '[CGS-SPAY-123]',
+    }, { fetch: fetcher });
+
+    expect(result.url.toString()).toBe('https://app.midtrans.com/snap/v4/redirection/snap-token-shopeepay');
+    expect(result.qrString).toBeUndefined();
+  });
+
+  it('creates LinkAja through the observed Midtrans Snap flow without Xendit-only fields', async () => {
+    const fetcher = vi.fn<typeof fetch>().mockImplementation(async (input, init) => {
+      const url = input instanceof Request ? input.url : String(input);
+      if (url.endsWith('/payment-methods')) {
+        return jsonResponse({ data: { linkaja: {
+          ...paymentMethod('midtrans'), label: 'LinkAja', group_label: 'E-wallet',
+        } } });
+      }
+      if (url.endsWith('/creator/creator-linkaja/summary')) return jsonResponse(creatorSummary());
+      if (url === 'https://trakteer.id/BbayuGt') {
+        return new Response('<meta name="csrf-token" content="csrf-linkaja">', {
+          headers: { 'set-cookie': 'session=linkaja; Path=/; HttpOnly' },
+        });
+      }
+      if (url === 'https://trakteer.id/pay/midtrans/linkaja') {
+        const body = JSON.parse(String((init as RequestInit).body));
+        expect(body).toMatchObject({ payment_method: 'linkaja', quantity: 1, support_message: '[CGS-LINKAJA-123]' });
+        expect(body).not.toHaveProperty('linkaja_phone');
+        return new Response('snap-token-linkaja');
+      }
+      throw new Error(`Unexpected test URL: ${url}`);
+    });
+
+    const result = await createTrakteerPayment('creator-linkaja', 'linkaja', 1, {
+      display_name: 'CGS Payment', is_anonym: true, is_private: true, support_message: '[CGS-LINKAJA-123]',
+    }, { fetch: fetcher });
+
+    expect(result.url.toString()).toBe('https://app.midtrans.com/snap/v4/redirection/snap-token-linkaja');
+    expect(result.qrString).toBeUndefined();
+  });
+
+  it('creates DANA through Xendit and receives the Trakteer payment-status route', async () => {
+    const fetcher = vi.fn<typeof fetch>().mockImplementation(async (input) => {
+      const url = input instanceof Request ? input.url : String(input);
+      if (url.endsWith('/payment-methods')) {
+        return jsonResponse({ data: { dana: {
+          ...paymentMethod('xendit'), label: 'DANA', group_label: 'E-wallet',
+        } } });
+      }
+      if (url.endsWith('/creator/creator-dana/summary')) return jsonResponse(creatorSummary());
+      if (url === 'https://trakteer.id/BbayuGt') {
+        return new Response('<meta name="csrf-token" content="csrf-dana">', {
+          headers: { 'set-cookie': 'session=dana; Path=/; HttpOnly' },
+        });
+      }
+      if (url === 'https://trakteer.id/pay/xendit/dana') return jsonResponse({ order_id: 'dana-order-123' });
+      if (url === 'https://trakteer.id/payment-status/dana-order-123') return new Response('<html></html>');
+      throw new Error(`Unexpected test URL: ${url}`);
+    });
+
+    const result = await createTrakteerPayment('creator-dana', 'dana', 1, {
+      display_name: 'CGS Payment', is_anonym: true, is_private: true, support_message: '[CGS-DANA-123]',
+    }, { fetch: fetcher });
+
+    expect(result.url.toString()).toBe('https://trakteer.id/payment-status/dana-order-123');
+    expect(result.qrString).toBeUndefined();
+  });
+
   it('does not retry a payment-creating POST after an uncertain network error', async () => {
     let paymentPostCount = 0;
     const fetcher = vi.fn<typeof fetch>().mockImplementation(async (input) => {

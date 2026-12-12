@@ -66,6 +66,46 @@ describe('public Support Developers checkout', () => {
         fee: null, fee_percent: null,
       },
       {
+        id: 'shopeepay', label: 'ShopeePay', status: 'available', description: 'Bayar dengan ShopeePay',
+        group_label: 'E-wallet', gateway: 'midtrans', min_price: 1000, max_price: null,
+        fee: null, fee_percent: null,
+      },
+      {
+        id: 'linkaja', label: 'LinkAja', status: 'available', description: 'Bayar dengan LinkAja',
+        group_label: 'E-wallet', gateway: 'midtrans', min_price: 1000, max_price: null,
+        fee: null, fee_percent: null,
+      },
+      {
+        id: 'ovo', label: 'OVO', status: 'available', description: 'Bayar dengan OVO',
+        group_label: 'E-wallet', gateway: 'xendit', min_price: 1000, max_price: null,
+        fee: null, fee_percent: null,
+      },
+      {
+        id: 'dana', label: 'DANA', status: 'available', description: 'Bayar dengan DANA',
+        group_label: 'E-wallet', gateway: 'xendit', min_price: 1000, max_price: null,
+        fee: null, fee_percent: null,
+      },
+      {
+        id: 'bca_va', label: 'BCA Virtual Account', status: 'available', description: 'Virtual account BCA',
+        group_label: 'Virtual Account', gateway: 'midtrans', min_price: 1000, max_price: null,
+        fee: null, fee_percent: null,
+      },
+      {
+        id: 'bank_transfer', label: 'Bank Transfer', status: 'available', description: 'Transfer bank',
+        group_label: 'Bank Transfer', gateway: 'midtrans', min_price: 1000, max_price: null,
+        fee: null, fee_percent: null,
+      },
+      {
+        id: 'credit-card', label: 'Kartu kredit', status: 'available', description: 'Kartu kredit',
+        group_label: 'Credit Card', gateway: 'midtrans', min_price: 1000, max_price: null,
+        fee: null, fee_percent: null,
+      },
+      {
+        id: 'flip-dana', label: 'DANA Flip', status: 'available', description: 'Flip',
+        group_label: 'E-wallet', gateway: 'flip', min_price: 1000, max_price: null,
+        fee: null, fee_percent: null,
+      },
+      {
         id: 'maintenance-qris', label: 'QRIS (maintenance)', status: 'disabled', description: 'Maintenance',
         group_label: 'QRIS', gateway: 'midtrans', min_price: 1000, max_price: null,
         fee: null, fee_percent: null,
@@ -83,7 +123,7 @@ describe('public Support Developers checkout', () => {
     }), { headers: { 'content-type': 'application/json' } }));
   });
 
-  it('returns only available, verified inline QRIS methods and keeps QRIS as default', async () => {
+  it('returns only available methods with supported checkout families and keeps QRIS as default', async () => {
     const { env } = supportEnv();
     const response = await worker.fetch(
       new Request('https://pay.cgs.my.id/api/v1/public/support/info'),
@@ -97,16 +137,48 @@ describe('public Support Developers checkout', () => {
       unit_price: 5000,
       currency: 'IDR',
       default_payment_method: 'midtrans-qris',
-      payment_methods: [{
-        id: 'midtrans-qris',
-        label: 'QRIS',
-        status: 'available',
-        gateway: 'midtrans',
-        group_label: 'E-wallet and QRIS',
-        min_units: 1,
-        max_units: 20,
-        checkout_mode: 'inline_qr',
-      }],
+      payment_methods: [
+        {
+          id: 'midtrans-qris', label: 'QRIS', status: 'available', gateway: 'midtrans',
+          group_label: 'E-wallet and QRIS', min_units: 1, max_units: 20, category: 'qris',
+          checkout_mode: 'inline_qr', required_fields: [],
+        },
+        {
+          id: 'bank_transfer', label: 'Bank Transfer', status: 'available', gateway: 'midtrans',
+          group_label: 'Bank Transfer', min_units: 1, max_units: 20, category: 'bank_transfer',
+          checkout_mode: 'redirect', required_fields: [],
+        },
+        {
+          id: 'bca_va', label: 'BCA Virtual Account', status: 'available', gateway: 'midtrans',
+          group_label: 'Virtual Account', min_units: 1, max_units: 20, category: 'virtual_account',
+          checkout_mode: 'redirect', required_fields: [],
+        },
+        {
+          id: 'gopay', label: 'GoPay', status: 'available', gateway: 'midtrans',
+          group_label: 'E-wallet', min_units: 1, max_units: 20, category: 'e_wallet',
+          checkout_mode: 'redirect', required_fields: [],
+        },
+        {
+          id: 'shopeepay', label: 'ShopeePay', status: 'available', gateway: 'midtrans',
+          group_label: 'E-wallet', min_units: 1, max_units: 20, category: 'e_wallet',
+          checkout_mode: 'redirect', required_fields: [],
+        },
+        {
+          id: 'linkaja', label: 'LinkAja', status: 'available', gateway: 'midtrans',
+          group_label: 'E-wallet', min_units: 1, max_units: 20, category: 'e_wallet',
+          checkout_mode: 'redirect', required_fields: [],
+        },
+        {
+          id: 'ovo', label: 'OVO', status: 'available', gateway: 'xendit',
+          group_label: 'E-wallet', min_units: 1, max_units: 20, category: 'e_wallet',
+          checkout_mode: 'redirect', required_fields: ['phone'],
+        },
+        {
+          id: 'dana', label: 'DANA', status: 'available', gateway: 'xendit',
+          group_label: 'E-wallet', min_units: 1, max_units: 20, category: 'e_wallet',
+          checkout_mode: 'redirect', required_fields: [],
+        },
+      ],
       payment_method: 'midtrans-qris',
       payment_method_label: 'QRIS',
       min_units: 1,
@@ -115,6 +187,43 @@ describe('public Support Developers checkout', () => {
     });
     expect(supportMocks.listTrakteerPaymentMethods).toHaveBeenCalledWith(expect.any(String));
     expect(supportMocks.getTrakteerUnitPrice).toHaveBeenCalledWith('q07y4nvqzmk03wkx', expect.any(String));
+  });
+
+  it('prioritizes bank transfer and virtual account before e-wallets when QRIS is unavailable', async () => {
+    const { env } = supportEnv();
+    supportMocks.listTrakteerPaymentMethods.mockResolvedValueOnce([
+      {
+        id: 'ovo', label: 'OVO', status: 'available', description: 'Bayar dengan OVO',
+        group_label: 'E-wallet', gateway: 'xendit', min_price: 1000, max_price: null,
+        fee: null, fee_percent: null,
+      },
+      {
+        id: 'bca_va', label: 'BCA Virtual Account', status: 'available', description: 'Virtual account BCA',
+        group_label: 'Virtual Account', gateway: 'midtrans', min_price: 1000, max_price: null,
+        fee: null, fee_percent: null,
+      },
+      {
+        id: 'bank_transfer', label: 'Bank Transfer', status: 'available', description: 'Transfer bank',
+        group_label: 'Bank Transfer', gateway: 'midtrans', min_price: 1000, max_price: null,
+        fee: null, fee_percent: null,
+      },
+    ]);
+
+    const response = await worker.fetch(
+      new Request('https://pay.cgs.my.id/api/v1/public/support/info'),
+      env,
+      executionContext,
+    );
+    const payload = await response.json() as {
+      default_payment_method: string | null;
+      checkout_mode: string | null;
+      payment_methods: Array<{ id: string }>;
+    };
+
+    expect(response.status).toBe(200);
+    expect(payload.default_payment_method).toBe('bank_transfer');
+    expect(payload.checkout_mode).toBe('redirect');
+    expect(payload.payment_methods.map((method) => method.id)).toEqual(['bank_transfer', 'bca_va', 'ovo']);
   });
 
   it('reports a QRIS-safe unit range when provider limits exceed the creator unit price', async () => {
