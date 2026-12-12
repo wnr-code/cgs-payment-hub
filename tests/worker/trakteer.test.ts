@@ -1,5 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { HttpError } from '../../src/worker/errors';
+import worker from '../../src/worker/index';
+import type { Env } from '../../src/worker/types';
 import { makeQrisPayload } from '../helpers/qris';
 
 const trakteerApi = vi.hoisted(() => ({
@@ -91,15 +93,41 @@ describe('CGS Trakteer integration adapter', () => {
     trakteerApi.getPaymentTotal.mockResolvedValue({ payment_method: 'qris', price: 15_000, total_price: 15_200 });
   });
 
-  it('filters out unavailable and login-only methods', async () => {
+  it('only returns currently available methods for checkout selection', async () => {
     await expect(listTrakteerPaymentMethods()).resolves.toEqual([
-      expect.objectContaining({ id: 'qris', label: 'QRIS', gateway: 'midtrans', fee: 400 }),
-      expect.objectContaining({ id: 'ovo', label: 'OVO', gateway: 'xendit', fee: 250 }),
-      expect.objectContaining({ id: 'gopay', label: 'GoPay', gateway: 'midtrans', fee: 300 }),
+      expect.objectContaining({ id: 'qris', label: 'QRIS', gateway: 'midtrans', fee: 400, status: 'available' }),
+      expect.objectContaining({ id: 'ovo', label: 'OVO', gateway: 'xendit', fee: 250, status: 'available' }),
+      expect.objectContaining({ id: 'gopay', label: 'GoPay', gateway: 'midtrans', fee: 300, status: 'available' }),
     ]);
     await expect(getSupportedTrakteerMethod('old_method')).rejects.toMatchObject({ code: 'unsupported_payment_method' });
     await expect(getSupportedTrakteerMethod('synthetic_flip_fixture')).rejects.toMatchObject({ code: 'unsupported_payment_method' });
     await expect(getSupportedTrakteerMethod('synthetic_ipay88_fixture')).rejects.toMatchObject({ code: 'unsupported_payment_method' });
+  });
+
+  it('includes disabled methods only when requested for status display', async () => {
+    const methods = await listTrakteerPaymentMethods(undefined, true);
+    expect(methods).toEqual([
+      expect.objectContaining({ id: 'qris', status: 'available' }),
+      expect.objectContaining({ id: 'ovo', status: 'available' }),
+      expect.objectContaining({ id: 'gopay', status: 'available' }),
+      expect.objectContaining({ id: 'old_method', label: 'Old method', status: 'disabled' }),
+    ]);
+    expect(methods.some((method) => method.id === 'login_only')).toBe(false);
+    await expect(getSupportedTrakteerMethod('old_method')).rejects.toMatchObject({ code: 'unsupported_payment_method' });
+  });
+
+  it('exposes disabled labels only through the explicit availability-status option', async () => {
+    const env = { 'bin-pay': {} } as unknown as Env;
+    const context = { waitUntil: vi.fn() } as unknown as ExecutionContext;
+    const selectableResponse = await worker.fetch(new Request('https://pay.cgs.my.id/api/v1/payment-methods'), env, context);
+    const selectablePayload = await selectableResponse.json() as { data: Array<{ id: string; status: string }> };
+    expect(selectableResponse.status).toBe(200);
+    expect(selectablePayload.data.some((method) => method.id === 'old_method')).toBe(false);
+
+    const statusResponse = await worker.fetch(new Request('https://pay.cgs.my.id/api/v1/payment-methods?include_unavailable=true'), env, context);
+    const statusPayload = await statusResponse.json() as { data: Array<{ id: string; status: string }> };
+    expect(statusResponse.status).toBe(200);
+    expect(statusPayload.data).toContainEqual(expect.objectContaining({ id: 'old_method', status: 'disabled' }));
   });
 
   it('accepts the current Midtrans QRIS method ID returned by Trakteer', async () => {
