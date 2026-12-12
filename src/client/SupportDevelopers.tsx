@@ -286,7 +286,7 @@ export default function SupportDevelopers() {
                 </div> : loadingInfo
                   ? <div className="support-methods-empty"><RefreshCw className="support-spin" size={15} /> Memuat metode pembayaran…</div>
                   : !infoError && <div className="support-methods-empty" role="status">Pembayaran QRIS melalui Trakteer belum tersedia. Silakan coba kembali nanti.</div>}
-                <p className="support-method-picker-note">Saat ini, pembayaran hanya tersedia melalui QRIS. Metode lain akan ditampilkan setelah dapat digunakan.</p>
+                <p className="support-method-picker-note">Saat ini, pembayaran tersedia melalui QRIS di Trakteer. Platform lain masih dalam rencana.</p>
               </section>
 
               {selectedPaymentMethod?.required_fields.includes('phone') && <label className="support-method-field">

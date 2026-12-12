@@ -27,16 +27,19 @@ describe('public Support provider section', () => {
     expect(supportProviderTeasers.find(({ id }) => id === 'treetmi')?.markUrl).toBe('/provider-logos/treetmi-logo.jpg');
   });
 
-  it('highlights available Trakteer support and keeps other providers unavailable and non-interactive', () => {
+  it('shows Trakteer as available and marks other providers as planned and non-interactive', () => {
     const markup = renderToStaticMarkup(<SupportProviderTeasers />);
     expect(markup.match(/<article\b/g)).toHaveLength(supportProviderTeasers.length * 2 + 1);
     expect(markup).toContain('support-provider-track--left');
     expect(markup).toContain('support-provider-track--right');
     expect(markup).toContain('support-provider-set" role="list" aria-hidden="true"');
+    expect(markup).toContain('src="/provider-logos/trakteer-logo.png"');
     expect(markup).toContain('Trakteer');
     expect(markup).toContain('QRIS · @lanteraku');
     expect(markup).toContain('Tersedia');
-    expect(markup).toContain('Belum tersedia');
+    expect(markup.match(/>Dalam rencana<\/span>/g)).toHaveLength(supportProviderTeasers.length * 2);
+    expect(markup).not.toContain('Belum tersedia');
+    expect(markup).toContain('masih dalam rencana');
     expect(markup).toContain('href="#support-checkout"');
 
     const lanesStart = markup.indexOf('class="support-provider-lanes"');
