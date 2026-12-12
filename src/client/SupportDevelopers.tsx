@@ -342,19 +342,45 @@ export default function SupportDevelopers() {
             </form>
           </div>
 
-          <aside className="support-visual" aria-label="Ringkasan pembayaran">
+          <aside className="support-visual" aria-label="Simulasi alur pembayaran dukungan">
             <div className="support-visual-glow" aria-hidden="true" />
-            <div className="support-visual-center">
-              <img className="support-logo-base" src="/bridge-cgspay-logo-primary.webp" alt="Logo BRIDGE CGS PAY" />
-              <span className="support-logo-fragment support-logo-fragment--northwest" aria-hidden="true" />
-              <span className="support-logo-fragment support-logo-fragment--northeast" aria-hidden="true" />
-              <span className="support-logo-fragment support-logo-fragment--mid-left" aria-hidden="true" />
-              <span className="support-logo-fragment support-logo-fragment--mid-right" aria-hidden="true" />
-              <span className="support-logo-fragment support-logo-fragment--southwest" aria-hidden="true" />
-              <span className="support-logo-fragment support-logo-fragment--southeast" aria-hidden="true" />
+            <div
+              className="support-flow-visual"
+              role="img"
+              aria-label="Ilustrasi simulasi: permintaan dukungan diteruskan melalui Bridge CGS Pay ke Trakteer dengan QRIS, lalu status pembayaran dikonfirmasi kembali."
+            >
+              <div className="support-flow-header">
+                <span className="support-flow-title">ALUR PEMBAYARAN QRIS</span>
+                <span className="support-flow-simulation"><i aria-hidden="true" /> SIMULASI</span>
+              </div>
+
+              <div className="support-flow-sequence">
+                <div className="support-flow-node support-flow-node--source">
+                  <span className="support-flow-node-icon"><HeartHandshake size={18} /></span>
+                  <span className="support-flow-node-copy"><small>SUMBER</small><strong>Dukungan</strong></span>
+                </div>
+                <span className="support-flow-connector support-flow-connector--first" aria-hidden="true"><i /></span>
+                <div className="support-flow-hub">
+                  <span className="support-flow-hub-core"><ShieldCheck size={21} /></span>
+                  <span className="support-flow-hub-copy"><small>PAYMENT HUB</small><strong>BRIDGE</strong><em>CGS PAY</em></span>
+                </div>
+                <span className="support-flow-connector support-flow-connector--second" aria-hidden="true"><i /></span>
+                <div className="support-flow-node support-flow-node--provider">
+                  <span className="support-flow-node-icon"><QrCode size={18} /></span>
+                  <span className="support-flow-node-copy"><small>KONEKTOR AKTIF</small><strong>Trakteer</strong><em>QRIS</em></span>
+                </div>
+              </div>
+
+              <div className="support-flow-return">
+                <div className="support-flow-return-heading">
+                  <span>STATUS PEMBAYARAN</span>
+                  <strong><Check size={12} aria-hidden="true" /> Dikonfirmasi</strong>
+                </div>
+                <span className="support-flow-return-route" aria-hidden="true"><i /></span>
+                <span className="support-flow-return-copy">Konfirmasi kembali ke Bridge CGS Pay</span>
+              </div>
+              <div className="support-flow-caption">ILUSTRASI ALUR · BUKAN TRANSAKSI NYATA</div>
             </div>
-            <div className="support-floating-chip support-floating-chip--top"><span className="support-chip-icon"><CreditCard className="support-icon-float" size={14} /></span><span><small>AKUN PENERIMA</small><strong>{supportInfo?.creator_handle ?? '@lanteraku'}</strong></span></div>
-            <div className="support-floating-chip support-floating-chip--bottom"><span className="support-chip-icon support-chip-icon--blue"><ShieldCheck className="support-icon-float" size={15} /></span><span><small>METODE PEMBAYARAN</small><strong>{selectedPaymentMethod ? `Trakteer · ${supportPaymentMethodLabel(selectedPaymentMethod)}` : 'Belum tersedia'}</strong></span></div>
           </aside>
         </section>
 
