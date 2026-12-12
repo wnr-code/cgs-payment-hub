@@ -125,7 +125,7 @@ export default function Checkout() {
       const padding = 40;
       const qrSize = Math.min(qrCanvas.width, qrCanvas.height) * scale;
       const logoMaxWidth = 220;
-      const logoMaxHeight = 147;
+      const logoMaxHeight = 82;
       const captionHeight = 38;
       const gapBeforeQr = 20;
       const gapAfterQr = 18;
@@ -203,7 +203,7 @@ export default function Checkout() {
     <header className="checkout-header">
       <div className="checkout-header-brand">
         <a className="checkout-brand" href="/cgs_payment_hub.html" aria-label="Bridge CGS Pay Payment Hub">
-          <img className="checkout-brand-logo" src="/bridge-cgspay-logo-primary.webp" alt="" />
+          <img className="checkout-brand-logo" src="/bridge-cgspay-wordmark-glow.webp" alt="" />
         </a>
         <div className="checkout-header-tagline" aria-label="One bridge. Many payments.">
           <span>ONE BRIDGE.</span><strong>MANY PAYMENTS.</strong>
@@ -278,7 +278,7 @@ export default function Checkout() {
                     <span className="checkout-qr-corner checkout-qr-corner--bottom-right" />
                   </div>
                   <div className="checkout-qr-brand">
-                    <img ref={qrDownloadLogoRef} src="/bridge-cgspay-logo-primary.webp" alt="BRIDGE CGS PAY Payment Hub" />
+                    <img ref={qrDownloadLogoRef} src="/bridge-cgspay-wordmark-glow.webp" alt="BRIDGE CGS PAY" />
                   </div>
                   <div className="checkout-qr-code">
                     {/* Keep the provider payload unmodified; branding stays outside the QR matrix. */}
