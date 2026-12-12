@@ -22,7 +22,30 @@
   text-overflow: clip;
   white-space: nowrap;
 }
-.payment-method-logo--qris { border-color: rgba(77, 218, 201, .36); color: #07766e; background: linear-gradient(145deg, #e9fff9, #c8f4e9); }
+.payment-method-logo-image { display: block; width: 100%; max-height: 100%; object-fit: contain; }
+.payment-method-logo--qris { border-color: rgba(77, 218, 201, .36); color: #07766e; background: #fff; }
+.payment-method-name { min-width: 0; display: inline-flex; align-items: center; vertical-align: middle; }
+.payment-method-name--qris {
+  width: 78px;
+  height: 26px;
+  flex: 0 0 auto;
+  justify-content: center;
+  padding: 3px 6px;
+  overflow: hidden;
+  border: 1px solid rgba(10, 32, 53, .09);
+  border-radius: 7px;
+  background: #fff;
+  box-shadow: 0 1px 3px rgba(12, 32, 58, .06);
+}
+.payment-method-name--qris img { display: block; width: 100%; height: 100%; object-fit: contain; }
+.payment-method-name--qris.checkout-method-name { width: 88px; height: 28px; }
+.payment-method-name--qris.payment-method-mention-name { width: 42px; height: 14px; padding: 1px; border: 0; border-radius: 3px; background: #fff; box-shadow: 0 1px 3px rgba(12, 32, 58, .12); vertical-align: -.18em; }
+.payment-method-name--qris.support-method-default-name { width: 42px; height: 14px; padding: 1px; border: 0; border-radius: 3px; background: #fff; box-shadow: 0 1px 3px rgba(12, 32, 58, .12); }
+.payment-method-name--qris.support-unit-method-name { width: 38px; height: 13px; padding: 1px; border: 0; border-radius: 3px; background: #fff; box-shadow: 0 1px 3px rgba(12, 32, 58, .12); }
+.payment-method-name--qris.support-flow-qris-name { width: 31px; height: 11px; padding: 1px; border: 0; border-radius: 3px; background: #fff; box-shadow: 0 1px 3px rgba(12, 32, 58, .12); }
+.payment-method-name--qris.support-method-option-name { width: 55px; height: 18px; }
+.payment-method-name--qris.public-method-name-logo { width: 76px; height: 24px; }
+.payment-method-name--qris.public-method-kind-name { width: 44px; height: 15px; padding: 1px; border: 0; border-radius: 3px; background: #fff; box-shadow: 0 1px 3px rgba(12, 32, 58, .12); }
 .payment-method-logo--gopay { border-color: rgba(53, 157, 255, .35); color: #0879db; background: linear-gradient(145deg, #f7fcff, #e2f3ff); }
 .payment-method-logo--shopeepay { border-color: rgba(238, 77, 45, .3); color: #e8452c; background: linear-gradient(145deg, #fff8f5, #ffe7dd); }
 .payment-method-logo--ovo { border-color: rgba(107, 78, 171, .34); color: #56358e; background: linear-gradient(145deg, #f8f4ff, #e9e0ff); }

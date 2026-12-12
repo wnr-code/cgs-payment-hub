@@ -13,7 +13,7 @@ Cloudflare Workers + D1 payment orchestration for `pay.cgs.my.id`. The repositor
 - `public/` — PWA manifest, icons, and a service worker that caches only the static shell/assets.
 - `cgs_payment_hub.html` — dashboard entry page; `/` opens the same dashboard.
 - `checkout.html` — page shell used for `/checkout/{checkout_token}`.
-- `support-developers.html` — public support landing page; `/support` and `/support-developers` resolve to it.
+- `support-developers.html` — public support landing page; `/developers` is the short URL, with `/support` and `/support-developers` retained as aliases.
 - `report.html` — public bug/error report form; `/report`, `/bug-report`, and `/laporan` resolve to it.
 - `migrations/0001_initial_schema.sql` through `migrations/0007_public_report_rate_limits.sql` — CGS `paycgs-hub` D1 schema and upgrades for applications, provider credentials, checkout sessions, authenticated events, deliveries, idempotency, return URLs, app prefixes, settlement guards, outgoing webhook verification, and public support/report rate-limit tables.
 - `src/worker/trakteer-client.ts` — CGS-maintained focused Trakteer client for methods, creator unit prices, CSRF-protected checkout creation, QR extraction, and fee previews; `src/worker/trakteer.ts` also sanitizes approved gateway checkout URLs. No SDK package is imported.

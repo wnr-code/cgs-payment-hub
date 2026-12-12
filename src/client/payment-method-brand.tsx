@@ -99,6 +99,38 @@ export function PaymentMethodLogo({
 }) {
   const brand = getPaymentMethodBrand({ id: methodId, label, groupLabel });
   return <span className={`payment-method-logo payment-method-logo--${brand.key} ${className}`.trim()} aria-hidden="true">
-    <span className="payment-method-logo-wordmark">{brand.wordmark}</span>
+    {brand.key === 'qris'
+      ? <img className="payment-method-logo-image" src="/qris-brand-logo.webp" alt="" decoding="async" />
+      : <span className="payment-method-logo-wordmark">{brand.wordmark}</span>}
   </span>;
+}
+
+export function PaymentMethodName({
+  methodId,
+  label,
+  groupLabel,
+  className = '',
+}: {
+  methodId: string;
+  label: string;
+  groupLabel?: string | null;
+  className?: string;
+}) {
+  const brand = getPaymentMethodBrand({ id: methodId, label, groupLabel });
+  const name = label.trim() || brand.wordmark;
+  if (brand.key !== 'qris') return <span className={`payment-method-name ${className}`.trim()}>{name}</span>;
+
+  return <span
+    className={`payment-method-name payment-method-name--qris ${className}`.trim()}
+    role="img"
+    aria-label={name}
+    title={name}
+  ><img src="/qris-brand-logo.webp" alt="" decoding="async" /></span>;
+}
+
+export function PaymentMethodCopy({ text }: { text: string }) {
+  const parts = text.split(/(QRIS)/gi);
+  return <>{parts.map((part, index) => part.toUpperCase() === 'QRIS'
+    ? <PaymentMethodName key={index} methodId="qris" label="QRIS" className="payment-method-mention-name" />
+    : part)}</>;
 }

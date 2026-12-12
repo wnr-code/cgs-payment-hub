@@ -32,7 +32,8 @@ describe('public Support page copy', () => {
     expect(visualMarkup).toContain('Trakteer');
     expect(visualMarkup).toContain('QRIS');
     expect(visualMarkup).toContain('Konfirmasi kembali ke Bridge CGS Pay');
-    expect(visualMarkup).not.toContain('<img');
+    expect(visualMarkup).toContain('src="/qris-brand-logo.webp"');
+    expect(visualMarkup).toContain('role="img" aria-label="QRIS"');
     expect(visualMarkup).not.toContain('support-logo-fragment');
   });
 });

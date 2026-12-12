@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useRef, useState, type FormEvent } from 'react';
 import { createSupportPaymentIntent } from './support-payment';
-import { getPaymentMethodBrand, PaymentMethodLogo } from './payment-method-brand';
+import { getPaymentMethodBrand, PaymentMethodCopy, PaymentMethodLogo, PaymentMethodName } from './payment-method-brand';
 import { supportQuickUnitCounts } from './support-unit-options';
 import SupportAvailability from './SupportAvailability';
 import {
@@ -235,7 +235,9 @@ export default function SupportDevelopers() {
                 <div className="support-amount-heading">
                   <span>NOMINAL DUKUNGAN</span>
                   <span className="support-unit-label">{supportInfo
-                    ? selectedPaymentMethod ? `QRIS · ${formatCurrency(supportInfo.unit_price)} per unit` : 'Pembayaran QRIS belum tersedia'
+                    ? selectedPaymentMethod
+                      ? <><PaymentMethodName methodId={selectedPaymentMethod.id} label={selectedPaymentMethod.label} groupLabel={selectedPaymentMethod.group_label} className="support-unit-method-name" /> · {formatCurrency(supportInfo.unit_price)} per unit</>
+                      : <PaymentMethodCopy text="Pembayaran QRIS belum tersedia" />
                     : 'Memuat informasi pembayaran…'}</span>
                 </div>
                 <div className="support-amount-stepper">
@@ -258,11 +260,13 @@ export default function SupportDevelopers() {
               <section className="support-method-picker" aria-labelledby="support-method-picker-title">
                 <div className="support-method-picker-heading">
                   <span><small>METODE PEMBAYARAN</small><strong id="support-method-picker-title">Pilih metode pembayaran</strong></span>
-                  <span className="support-method-default">{defaultPaymentMethod ? `${supportPaymentMethodLabel(defaultPaymentMethod)} · UTAMA` : 'BELUM TERSEDIA'}</span>
+                  <span className="support-method-default">{defaultPaymentMethod
+                    ? <><PaymentMethodName methodId={defaultPaymentMethod.id} label={supportPaymentMethodLabel(defaultPaymentMethod)} groupLabel={defaultPaymentMethod.group_label} className="support-method-default-name" /> · UTAMA</>
+                    : 'BELUM TERSEDIA'}</span>
                 </div>
                 {supportInfo?.payment_methods.length ? <div className="support-method-options" role="group" aria-label="Metode pembayaran yang tersedia">
                   {supportInfo.payment_methods.map((method) => {
-                    const brand = getPaymentMethodBrand({ id: method.id, label: method.label, groupLabel: method.group_label });
+                    const brand = getPaymentMethodBrand({ id: method.id, label: supportPaymentMethodLabel(method), groupLabel: method.group_label });
                     const selected = selectedPaymentMethodId === method.id;
                     const statusLabel = 'Tersedia';
                     return <button
@@ -274,9 +278,9 @@ export default function SupportDevelopers() {
                       aria-pressed={selected}
                       aria-label={`${supportPaymentMethodLabel(method)}, ${statusLabel}`}
                     >
-                      <PaymentMethodLogo methodId={method.id} label={method.label} groupLabel={method.group_label} className="support-method-logo" />
+                      <PaymentMethodLogo methodId={method.id} label={supportPaymentMethodLabel(method)} groupLabel={method.group_label} className="support-method-logo" />
                       <span className="support-method-option-copy">
-                        <strong>{supportPaymentMethodLabel(method)}</strong>
+                        <strong><PaymentMethodName methodId={method.id} label={supportPaymentMethodLabel(method)} groupLabel={method.group_label} className="support-method-option-name" /></strong>
                         <small>Diproses melalui Trakteer</small>
                       </span>
                       <span className="support-method-option-status support-method-option-status--available">{statusLabel}</span>
@@ -285,8 +289,8 @@ export default function SupportDevelopers() {
                   })}
                 </div> : loadingInfo
                   ? <div className="support-methods-empty"><RefreshCw className="support-spin" size={15} /> Memuat metode pembayaran…</div>
-                  : !infoError && <div className="support-methods-empty" role="status">Pembayaran QRIS melalui Trakteer belum tersedia. Silakan coba kembali nanti.</div>}
-                <p className="support-method-picker-note">Saat ini, pembayaran tersedia melalui QRIS di Trakteer. Platform lain masih dalam rencana.</p>
+                  : !infoError && <div className="support-methods-empty" role="status"><PaymentMethodCopy text="Pembayaran QRIS melalui Trakteer belum tersedia. Silakan coba kembali nanti." /></div>}
+                <p className="support-method-picker-note"><PaymentMethodCopy text="Saat ini, pembayaran tersedia melalui QRIS di Trakteer. Platform lain masih dalam rencana." /></p>
               </section>
 
               {selectedPaymentMethod?.required_fields.includes('phone') && <label className="support-method-field">
@@ -338,7 +342,7 @@ export default function SupportDevelopers() {
                 <span>{creating ? 'Menyiapkan pembayaran…' : 'Lanjutkan ke pembayaran'}</span>
                 {!creating && <ArrowRight className="support-icon-arrow" size={18} />}
               </button>
-              <div className="support-cta-note"><LockKeyhole className="support-icon-float" size={13} /><span>Pembayaran QRIS ditampilkan di halaman CGS Pay. Status dukungan diperbarui setelah pembayaran dikonfirmasi.</span></div>
+              <div className="support-cta-note"><LockKeyhole className="support-icon-float" size={13} /><span><PaymentMethodCopy text="Pembayaran QRIS ditampilkan di halaman CGS Pay. Status dukungan diperbarui setelah pembayaran dikonfirmasi." /></span></div>
             </form>
           </div>
 
@@ -350,7 +354,7 @@ export default function SupportDevelopers() {
               aria-label="Ilustrasi simulasi: permintaan dukungan diteruskan melalui Bridge CGS Pay ke Trakteer dengan QRIS, lalu status pembayaran dikonfirmasi kembali."
             >
               <div className="support-flow-header">
-                <span className="support-flow-title">ALUR PEMBAYARAN QRIS</span>
+                <span className="support-flow-title">ALUR PEMBAYARAN <PaymentMethodName methodId="qris" label="QRIS" className="support-flow-qris-name" /></span>
                 <span className="support-flow-simulation"><i aria-hidden="true" /> SIMULASI</span>
               </div>
 
@@ -367,7 +371,7 @@ export default function SupportDevelopers() {
                 <span className="support-flow-connector support-flow-connector--second" aria-hidden="true"><i /></span>
                 <div className="support-flow-node support-flow-node--provider">
                   <span className="support-flow-node-icon"><QrCode size={18} /></span>
-                  <span className="support-flow-node-copy"><small>KONEKTOR AKTIF</small><strong>Trakteer</strong><em>QRIS</em></span>
+                  <span className="support-flow-node-copy"><small>KONEKTOR AKTIF</small><strong>Trakteer</strong><em><PaymentMethodName methodId="qris" label="QRIS" className="support-flow-qris-name" /></em></span>
                 </div>
               </div>
 
@@ -402,8 +406,8 @@ export default function SupportDevelopers() {
             </article>
             <article className="support-step">
               <div className="support-step-top"><span>03</span><QrCode className="support-icon-float" size={18} /></div>
-              <h3>Bayar melalui QRIS</h3>
-              <p>Pindai kode QRIS yang ditampilkan di halaman pembayaran. Status dukungan akan diperbarui setelah pembayaran berhasil dikonfirmasi.</p>
+              <h3><PaymentMethodCopy text="Bayar melalui QRIS" /></h3>
+              <p><PaymentMethodCopy text="Pindai kode QRIS yang ditampilkan di halaman pembayaran. Status dukungan akan diperbarui setelah pembayaran berhasil dikonfirmasi." /></p>
             </article>
           </div>
         </section>
@@ -423,7 +427,9 @@ export default function SupportDevelopers() {
 
         <footer className="support-footer">
           <div><span className="support-footer-brand">BRIDGE <span>CGS PAY</span></span><span className="support-footer-separator">/</span><span>Dukungan Pengembang</span></div>
-          <span className="support-footer-trust"><Check className="support-icon-pulse" size={14} /> {selectedPaymentMethod ? `QRIS melalui Trakteer · ${supportInfo?.creator_handle ?? '@lanteraku'}` : 'Pembayaran QRIS belum tersedia'}</span>
+          <span className="support-footer-trust"><Check className="support-icon-pulse" size={14} /> <PaymentMethodCopy text={selectedPaymentMethod
+            ? `QRIS melalui Trakteer · ${supportInfo?.creator_handle ?? '@lanteraku'}`
+            : 'Pembayaran QRIS belum tersedia'} /></span>
         </footer>
       </div>
     </main>
