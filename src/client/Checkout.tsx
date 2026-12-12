@@ -2,7 +2,7 @@ import { forwardRef, useCallback, useEffect, useMemo, useRef, useState } from 'r
 import { AlertTriangle, ArrowUpRight, CalendarDays, CheckCircle2, CircleHelp, Clock3, CreditCard, Download, FileText, LockKeyhole, RefreshCw, ShieldCheck, ShoppingCart } from 'lucide-react';
 import { BRANDED_QR_EXPORT_SIZE, createQrModuleMatrix, drawBrandedQrDownload, drawModernQr, type QrErrorCorrectionLevel } from './checkout-qr';
 import { resolveCheckoutAmount } from './checkout-amount';
-import { PaymentMethodLogo } from './payment-method-brand';
+import { PaymentMethodCopy, PaymentMethodLogo, PaymentMethodName } from './payment-method-brand';
 import { sanitizeCheckoutRedirectUrl } from './checkout-redirect';
 import { isQrisPaymentMethod } from './payment-method-labels';
 
@@ -228,14 +228,14 @@ export default function Checkout() {
               <div><span>PEMBAYARAN UNTUK</span><strong>{isPublicSupportCheckout ? 'Dukungan @lanteraku' : info.application_name}</strong></div>
             </div>
             <div className="checkout-amount">
-              <span>{amountDisplayLabel}</span>
+              <span><PaymentMethodCopy text={amountDisplayLabel} /></span>
               <strong>{formatCurrency(displayedAmount, info.currency)}</strong>
               <small>{instructions
-                ? `${displayPaymentMethodLabel} · ${instructions.qr_string
+                ? <PaymentMethodCopy text={`${displayPaymentMethodLabel} · ${instructions.qr_string
                   ? 'pindai kode QR untuk membayar'
                   : providerCheckoutMode === 'gateway'
                     ? 'lanjutkan ke halaman pembayaran'
-                    : 'ikuti petunjuk pembayaran'}`
+                    : 'ikuti petunjuk pembayaran'}`} />
                 : isPublicSupportCheckout ? 'Dukungan melalui Trakteer untuk @lanteraku' : info.description || 'Pembayaran melalui BRIDGE CGS PAY'}</small>
             </div>
             {(!isPending || providerCheckoutMode !== 'qr') && <div className={`checkout-status ${isPaid ? 'checkout-status--paid' : isPending ? 'checkout-status--pending' : 'checkout-status--closed'}`}>
@@ -253,24 +253,24 @@ export default function Checkout() {
               <div className="notice-icon"><LockKeyhole size={17} /></div>
               <div>
                 <strong>{providerCheckoutMode === 'qr'
-                  ? isQrisMethod ? 'QRIS siap digunakan' : 'Kode QR siap digunakan'
+                  ? isQrisMethod ? <PaymentMethodCopy text="QRIS siap digunakan" /> : 'Kode QR siap digunakan'
                   : providerCheckoutMode === 'gateway'
                     ? 'Pembayaran tersedia'
                     : 'Petunjuk pembayaran belum tersedia'}</strong>
                 <p>{providerCheckoutMode === 'qr'
-                  ? `${isQrisMethod ? 'Pindai kode QRIS dengan aplikasi pembayaran Anda.' : 'Pindai kode QR dengan aplikasi pembayaran yang sesuai.'} Status akan diperbarui setelah pembayaran dikonfirmasi.`
+                  ? <PaymentMethodCopy text={`${isQrisMethod ? 'Pindai kode QRIS dengan aplikasi pembayaran Anda.' : 'Pindai kode QR dengan aplikasi pembayaran yang sesuai.'} Status akan diperbarui setelah pembayaran dikonfirmasi.`} />
                   : providerCheckoutMode === 'gateway'
                     ? 'Lanjutkan pembayaran melalui halaman resmi penyedia. Halaman ini akan tetap terbuka untuk memperbarui status.'
                     : isPublicSupportCheckout
-                        ? 'Kode QRIS belum dapat ditampilkan. Silakan kembali ke halaman dukungan dan coba lagi beberapa saat lagi.'
+                        ? <PaymentMethodCopy text="Kode QRIS belum dapat ditampilkan. Silakan kembali ke halaman dukungan dan coba lagi beberapa saat lagi." />
                         : 'Petunjuk pembayaran belum tersedia. Muat ulang halaman atau hubungi pihak aplikasi penerima.'}</p>
               </div>
             </div>}
             {isPending && instructions && <div className="provider-instructions">
               <div className="checkout-methods">
                 <div className="checkout-method-row">
-                  <span className="checkout-method-icon checkout-method-icon--brand"><PaymentMethodLogo methodId={instructions.payment_method} label={instructions.payment_method_label} groupLabel={instructions.payment_method_group} className="checkout-method-logo" /></span>
-                  <span className="checkout-method-copy"><small>METODE PEMBAYARAN</small><strong>{displayPaymentMethodLabel}</strong></span>
+                  {!isQrisMethod && <span className="checkout-method-icon checkout-method-icon--brand"><PaymentMethodLogo methodId={instructions.payment_method} label={instructions.payment_method_label} groupLabel={instructions.payment_method_group} className="checkout-method-logo" /></span>}
+                  <span className="checkout-method-copy"><small>METODE PEMBAYARAN</small><strong><PaymentMethodName methodId={instructions.payment_method} label={displayPaymentMethodLabel} groupLabel={instructions.payment_method_group} className="checkout-method-name" /></strong></span>
                 </div>
                 {!isPublicSupportCheckout && gatewayLabel(instructions.gateway) && <div className="checkout-method-row">
                   <span className="checkout-method-icon checkout-method-icon--gateway"><ArrowUpRight size={18} /></span>
@@ -300,7 +300,9 @@ export default function Checkout() {
                       <img ref={qrisCenterLogoRef} src="/qris-center-logo.webp" alt="" decoding="async" />
                     </span>}
                   </div>
-                  <small className="checkout-qr-caption">{isQrisMethod ? 'Pindai kode QRIS dengan aplikasi pembayaran Anda.' : 'Pindai kode menggunakan aplikasi pembayaran yang didukung.'}</small>
+                  <small className="checkout-qr-caption">{isQrisMethod
+                    ? <PaymentMethodCopy text="Pindai kode QRIS dengan aplikasi pembayaran Anda." />
+                    : 'Pindai kode menggunakan aplikasi pembayaran yang didukung.'}</small>
                   <button className="button button--secondary checkout-qr-download" type="button" onClick={() => { void downloadPaymentQr(); }}>
                     <Download size={15} /> Unduh QR
                   </button>
@@ -311,13 +313,13 @@ export default function Checkout() {
                       <ArrowUpRight size={16} /> Lanjutkan ke halaman pembayaran
                     </a>
                     : <p className="provider-total-note">{isPublicSupportCheckout
-                      ? 'Kode QRIS belum dapat ditampilkan. Silakan kembali ke halaman dukungan dan coba lagi nanti.'
+                      ? <PaymentMethodCopy text="Kode QRIS belum dapat ditampilkan. Silakan kembali ke halaman dukungan dan coba lagi nanti." />
                       : 'Petunjuk pembayaran belum tersedia. Jangan melanjutkan melalui tautan yang tidak tercantum pada halaman ini.'}</p>}
               {instructions.qr_string && <div className="checkout-payment-tip">
                 <CircleHelp size={19} />
                 <span>{amountDisplay.source === 'qr'
                   ? isQrisMethod
-                    ? 'Nominal pada QRIS menjadi acuan pembayaran. Pastikan jumlah di aplikasi sudah sesuai sebelum membayar.'
+                    ? <PaymentMethodCopy text="Nominal pada QRIS menjadi acuan pembayaran. Pastikan jumlah di aplikasi sudah sesuai sebelum membayar." />
                     : `Nominal pada kode QR ${displayPaymentMethodLabel} menjadi acuan. Pastikan jumlah sudah sesuai sebelum membayar.`
                   : 'Pindai kode QR dan periksa jumlah pada aplikasi pembayaran sebelum menyetujui.'}</span>
               </div>}

@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { isQrisPaymentMethod, paymentMethodCategoryLabel } from './payment-method-labels';
+import { PaymentMethodCopy, PaymentMethodName } from './payment-method-brand';
 import {
   Activity,
   AlertTriangle,
@@ -860,11 +861,11 @@ function App() {
         <div className="hero-copy">
           <div className="eyebrow"><span className="live-indicator" /> PAYMENT ORCHESTRATION / D1</div>
           <h2>Semua pembayaran,<br /><em>satu jalur tepercaya.</em></h2>
-          <p>Dashboard memantau feed ketersediaan upstream untuk integrasi umum. Checkout publik Support Developers memakai daftar terpisah dan sementara hanya menerima QRIS inline; status PAID tetap menunggu webhook terverifikasi.</p>
+          <p><PaymentMethodCopy text="Dashboard memantau feed ketersediaan upstream untuk integrasi umum. Checkout publik Support Developers memakai daftar terpisah dan sementara hanya menerima QRIS inline; status PAID tetap menunggu webhook terverifikasi." /></p>
           <div className="hero-actions">
             <button className="button button--primary" onClick={() => openModule('webhooks')}><Webhook size={16} /> Pantau webhook</button>
             <button className="button button--ghost" onClick={() => openModule('docs')}><BookOpen size={16} /> Buka API Docs</button>
-            <a className="button button--ghost" href="/support-developers" target="_blank" rel="noopener noreferrer"><HeartHandshake size={16} /> Support Developers</a>
+            <a className="button button--ghost" href="/developers" target="_blank" rel="noopener noreferrer"><HeartHandshake size={16} /> Support Developers</a>
             <a className="button button--ghost" href="/report" target="_blank" rel="noopener noreferrer"><Bug size={16} /> Laporkan bug</a>
           </div>
         </div>
@@ -1402,22 +1403,24 @@ function LivePaymentMethodsPanel() {
     <div className="public-methods-summary" aria-live="polite">
       <div className="public-methods-summary-count">
         <strong className={`public-methods-summary-status public-methods-summary-status--${summaryStatus}`}>{summaryText}</strong>
-        {!loading && !error && methods.length > 0 && <span>Feed umum: {qrisCount} QRIS · {otherMethodCount} metode non-QRIS tersedia upstream{unavailableCount > 0 ? ` · ${unavailableCount} tidak tersedia upstream` : ''}</span>}
+        {!loading && !error && methods.length > 0 && <span><PaymentMethodCopy text={`Feed umum: ${qrisCount} QRIS · ${otherMethodCount} metode non-QRIS tersedia upstream${unavailableCount > 0 ? ` · ${unavailableCount} tidak tersedia upstream` : ''}`} /></span>}
       </div>
       <span className="public-methods-summary-meta">{error ? 'Pemeriksaan gagal' : checkedAt ? `Pembaruan terakhir · ${formatDate(checkedAt)}` : 'Menunggu pemeriksaan'}</span>
     </div>
     <div className="public-methods-scope-note" role="note">
       <HeartHandshake size={16} aria-hidden="true" />
-      <span><strong>Support Developers:</strong> daftar checkout publik terpisah—sementara hanya QRIS inline. Metode non-QRIS di feed upstream ini tidak ditawarkan atau diterima oleh checkout Support native.</span>
+      <span><strong>Support Developers:</strong> <PaymentMethodCopy text="daftar checkout publik terpisah—sementara hanya QRIS inline. Metode non-QRIS di feed upstream ini tidak ditawarkan atau diterima oleh checkout Support native." /></span>
     </div>
     {error && <p className="public-methods-error" role="status"><WifiOff size={14} /><span><strong>Status upstream tidak dapat diverifikasi; metode tidak ditandai tersedia.</strong> {error}</span></p>}
     {methods.length > 0 ? <div className="public-method-grid">{methods.map((method) => {
       const isQris = isQrisPaymentMethod(method);
       return <article className={`public-method-card ${method.status === 'disabled' ? 'public-method-card--disabled' : ''}`} key={method.id}>
         <div className="public-method-card-top">
-          <strong>{method.label}</strong>
+          <strong><PaymentMethodName methodId={method.id} label={method.label} groupLabel={method.group_label} className="public-method-name-logo" /></strong>
           <span className={`public-method-kind ${isQris ? 'public-method-kind--qris' : 'public-method-kind--alternate'}`}>
-            {paymentMethodCategoryLabel(method)}
+            {isQris
+              ? <PaymentMethodName methodId={method.id} label={method.label} groupLabel={method.group_label} className="public-method-kind-name" />
+              : paymentMethodCategoryLabel(method)}
           </span>
         </div>
         <span className={`public-method-availability public-method-availability--${method.status}`}>
@@ -1426,12 +1429,12 @@ function LivePaymentMethodsPanel() {
         </span>
         <code>{method.id}</code>
         <small>{method.gateway === 'xendit' ? 'Xendit' : method.gateway === 'midtrans' ? 'Midtrans' : method.gateway || 'Gateway upstream'}{method.min_price != null ? ` · minimum ${formatCurrency(method.min_price)}` : ''}</small>
-        {method.description && <p>{method.description}</p>}
+        {method.description && <p><PaymentMethodCopy text={method.description} /></p>}
       </article>;
     })}</div>
       : loading ? <div className="public-methods-loading"><CircleDashed size={17} className="spin" /> Mengambil status metode…</div>
         : !error && <EmptyState title="Belum ada metode yang tersedia" detail="Upstream belum melaporkan metode pembayaran aktif saat ini." />}
-    <p className="public-methods-caveat">Ini adalah feed ketersediaan umum Trakteer untuk gateway Xendit dan Midtrans, bukan daftar metode yang diaktifkan pada Support Developers. Hanya status upstream <code>available</code> yang dihitung; ketersediaan upstream tidak menjamin sesi checkout siap. Support Developers hanya menerima QRIS inline sampai instruksi native non-QRIS tersedia secara resmi. Status PAID tetap menunggu webhook terverifikasi.</p>
+    <p className="public-methods-caveat">Ini adalah feed ketersediaan umum Trakteer untuk gateway Xendit dan Midtrans, bukan daftar metode yang diaktifkan pada Support Developers. Hanya status upstream <code>available</code> yang dihitung; ketersediaan upstream tidak menjamin sesi checkout siap. Support Developers hanya menerima <PaymentMethodName methodId="qris" label="QRIS" className="payment-method-mention-name" /> inline sampai instruksi native non-<PaymentMethodName methodId="qris" label="QRIS" className="payment-method-mention-name" /> tersedia secara resmi. Status PAID tetap menunggu webhook terverifikasi.</p>
   </section>;
 }
 

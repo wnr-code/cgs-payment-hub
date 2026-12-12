@@ -71,7 +71,7 @@ async function route(request: Request, env: Env, executionContext: ExecutionCont
   }
 
   if (path === '/.well-known/assetlinks.json') return getAssetLinks(request, env);
-  if (path === '/support' || path === '/support-developers') {
+  if (path === '/developers' || path === '/support' || path === '/support-developers') {
     if (method !== 'GET') throw new HttpError(405, 'method_not_allowed', 'Gunakan GET.');
     return serveAsset(request, env, '/support-developers.html');
   }

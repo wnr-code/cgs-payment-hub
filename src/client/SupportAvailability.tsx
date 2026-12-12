@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react';
 import { AppWindow, Check, RefreshCw, ShieldCheck } from 'lucide-react';
 import { supportProviderTeasers, type SupportProviderTeaser } from './support-provider-teasers';
+import { PaymentMethodCopy } from './payment-method-brand';
 
 const providerLanes = [
   {
@@ -49,7 +50,7 @@ function PlannedProviderCard({ provider }: { provider: SupportProviderTeaser }) 
       </div>
       <div className="support-provider-card-bottom">
         <h4>{provider.name}</h4>
-        <p className="support-provider-description">{provider.description}</p>
+        <p className="support-provider-description"><PaymentMethodCopy text={provider.description} /></p>
       </div>
     </article>
   );
@@ -138,7 +139,7 @@ export default function SupportAvailability() {
           <div className="support-connector-copy">
             <span className="support-connector-label">KONEKTOR AKTIF</span>
             <h3>Trakteer</h3>
-            <p>QRIS tersedia</p>
+            <p><PaymentMethodCopy text="QRIS tersedia" /></p>
           </div>
           <span className="support-connector-status support-connector-status--active"><Check size={13} aria-hidden="true" /> Aktif</span>
         </li>

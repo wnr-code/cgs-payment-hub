@@ -28,4 +28,4 @@ migrations_dir = "migrations"
 directory = "./dist"
 binding = "ASSETS"
 html_handling = "none"
-run_worker_first = ["/", "/api/*", "/checkout/*", "/support", "/support-developers", "/report", "/bug-report", "/laporan", "/cgs_payment_hub.html", "/checkout.html", "/support-developers.html", "/report.html", "/.well-known/assetlinks.json"]
+run_worker_first = ["/", "/api/*", "/checkout/*", "/developers", "/support", "/support-developers", "/report", "/bug-report", "/laporan", "/cgs_payment_hub.html", "/checkout.html", "/support-developers.html", "/report.html", "/.well-known/assetlinks.json"]

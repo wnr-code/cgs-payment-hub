@@ -14,7 +14,7 @@ function supportEnv() {
 const executionContext = {} as unknown as ExecutionContext;
 
 describe('public Support Developers page', () => {
-  it.each(['/support', '/support-developers'])('serves the public page at %s without a database or login', async (path) => {
+  it.each(['/developers', '/support', '/support-developers'])('serves the public page at %s without a database or login', async (path) => {
     const { env, assetFetch } = supportEnv();
 
     const response = await worker.fetch(new Request(`https://pay.cgs.my.id${path}`), env, executionContext);
@@ -27,10 +27,10 @@ describe('public Support Developers page', () => {
     expect(new URL(assetRequest.url).pathname).toBe('/support-developers.html');
   });
 
-  it('allows only GET on the pretty support route', async () => {
+  it.each(['/developers', '/support', '/support-developers'])('allows only GET on %s', async (path) => {
     const { env, assetFetch } = supportEnv();
 
-    const response = await worker.fetch(new Request('https://pay.cgs.my.id/support', { method: 'POST' }), env, executionContext);
+    const response = await worker.fetch(new Request(`https://pay.cgs.my.id${path}`, { method: 'POST' }), env, executionContext);
 
     expect(response.status).toBe(405);
     expect(await response.json()).toMatchObject({ error: { code: 'method_not_allowed' } });
