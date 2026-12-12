@@ -98,7 +98,7 @@ describe('public tokenized checkout routes', () => {
     expect(new URL(assetRequest.url).pathname).toBe('/checkout.html');
   });
 
-  it('keeps the CGS-only content policy for a Snap checkout without loading Midtrans scripts', async () => {
+  it('keeps the CGS-only content policy for a Snap checkout without loading provider scripts', async () => {
     const { env } = checkoutEnv(true);
     const context = { waitUntil: () => undefined } as unknown as ExecutionContext;
     const response = await worker.fetch(

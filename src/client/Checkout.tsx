@@ -3,7 +3,7 @@ import { QRCodeCanvas } from 'qrcode.react';
 import { AlertTriangle, ArrowUpRight, CalendarDays, CheckCircle2, CircleHelp, Clock3, CreditCard, Download, FileText, LockKeyhole, QrCode, RefreshCw, ShieldCheck, ShoppingCart } from 'lucide-react';
 import { resolveCheckoutAmount } from './checkout-amount';
 import { PaymentMethodLogo } from './payment-method-brand';
-import { isMidtransSnapRedirectionUrl, sanitizeCheckoutRedirectUrl } from './checkout-redirect';
+import { sanitizeCheckoutRedirectUrl } from './checkout-redirect';
 import { isQrisPaymentMethod } from './payment-method-labels';
 
 interface PaymentInstructions {
@@ -73,8 +73,6 @@ export default function Checkout() {
   const [error, setError] = useState('');
   const [loading, setLoading] = useState(true);
   const [checkedAt, setCheckedAt] = useState('');
-  const [popupBlocked, setPopupBlocked] = useState(false);
-  const [popupNotice, setPopupNotice] = useState('');
   const [failedApplicationIconUrl, setFailedApplicationIconUrl] = useState('');
   const [qrDownloadError, setQrDownloadError] = useState('');
   const qrCanvasRef = useRef<HTMLCanvasElement | null>(null);
@@ -111,63 +109,25 @@ export default function Checkout() {
   const isPublicSupportCheckout = info?.application_id === 'app_support_developers';
   const isQrisMethod = Boolean(instructions && isQrisPaymentMethod({ id: instructions.payment_method, label: instructions.payment_method_label }));
   const checkoutRedirectUrl = instructions?.checkout_url
-    ? sanitizeCheckoutRedirectUrl(instructions.checkout_url, isPublicSupportCheckout)
+    ? sanitizeCheckoutRedirectUrl(instructions.checkout_url)
     : null;
-  const isSupportMidtransCheckout = isPublicSupportCheckout && instructions?.gateway === 'midtrans';
-  const midtransPopupUrl = isSupportMidtransCheckout && checkoutRedirectUrl && isMidtransSnapRedirectionUrl(checkoutRedirectUrl)
-    ? checkoutRedirectUrl
-    : null;
-  const genericGatewayUrl = isSupportMidtransCheckout ? null : checkoutRedirectUrl;
+  // Public Support intentionally stays native: only inline QR payloads are
+  // rendered here. Hosted Snap/redirect URLs are never embedded or opened.
+  const genericGatewayUrl = isPublicSupportCheckout ? null : checkoutRedirectUrl;
   const providerCheckoutMode = instructions?.qr_string
     ? 'qr'
-    : midtransPopupUrl
-      ? 'popup'
-      : genericGatewayUrl
-        ? 'gateway'
-        : null;
+    : genericGatewayUrl
+      ? 'gateway'
+      : null;
   const applicationIconUrl = info?.application_icon_url ?? null;
   const showApplicationIcon = Boolean(applicationIconUrl && applicationIconUrl !== failedApplicationIconUrl);
-  const amountDisplay = resolveCheckoutAmount(instructions, info?.amount ?? 0);
+  const amountDisplay = resolveCheckoutAmount(instructions, info?.amount ?? 0, {
+    useTotalPriceEstimate: !isPublicSupportCheckout || Boolean(instructions?.qr_string),
+  });
   const displayedAmount = amountDisplay.amount;
-
-  function openMidtransPopup() {
-    if (!midtransPopupUrl) {
-      setPopupBlocked(true);
-      setPopupNotice('Tautan Snap terverifikasi tidak tersedia. Segarkan checkout atau hubungi penerima pembayaran.');
-      return;
-    }
-
-    setPopupBlocked(false);
-    setPopupNotice('');
-    const availableWidth = window.screen.availWidth || 480;
-    const availableHeight = window.screen.availHeight || 820;
-    const width = Math.min(480, availableWidth);
-    const height = Math.min(820, availableHeight);
-    const left = Math.max(0, Math.round((availableWidth - width) / 2));
-    const top = Math.max(0, Math.round((availableHeight - height) / 2));
-    const features = `popup=yes,width=${width},height=${height},left=${left},top=${top},resizable=yes,scrollbars=yes`;
-    const paymentWindow = window.open('about:blank', 'cgs-midtrans-snap', features);
-
-    if (!paymentWindow) {
-      setPopupBlocked(true);
-      setPopupNotice('Browser memblokir popup. Izinkan popup untuk pay.cgs.my.id, lalu tekan tombol pembayaran lagi.');
-      return;
-    }
-
-    try {
-      const referrerMeta = paymentWindow.document.createElement('meta');
-      referrerMeta.name = 'referrer';
-      referrerMeta.content = 'no-referrer';
-      paymentWindow.document.head.append(referrerMeta);
-      paymentWindow.opener = null;
-      paymentWindow.location.replace(midtransPopupUrl);
-      setPopupNotice('Snap Midtrans dibuka di jendela popup. Checkout CGS tetap terbuka dan status diperiksa otomatis.');
-    } catch {
-      paymentWindow.close();
-      setPopupBlocked(true);
-      setPopupNotice('Popup Midtrans gagal dimuat. Izinkan popup untuk pay.cgs.my.id, lalu coba lagi.');
-    }
-  }
+  const amountDisplayLabel = isPublicSupportCheckout && !instructions?.qr_string
+    ? 'Nominal dukungan Trakteer'
+    : amountDisplay.label;
 
   function downloadPaymentQr() {
     const qrCanvas = qrCanvasRef.current;
@@ -295,16 +255,14 @@ export default function Checkout() {
               <div><span>PEMBAYARAN UNTUK</span><strong>{info.application_name}</strong></div>
             </div>
             <div className="checkout-amount">
-              <span>{amountDisplay.label}</span>
+              <span>{amountDisplayLabel}</span>
               <strong>{formatCurrency(displayedAmount, info.currency)}</strong>
               <small>{instructions
                 ? `${instructions.payment_method_label} · ${instructions.qr_string
                   ? 'nominal akhir terlihat setelah scan'
-                  : providerCheckoutMode === 'popup'
-                    ? 'Snap dibuka di popup browser'
-                    : providerCheckoutMode === 'gateway'
-                      ? `lanjutkan melalui ${gatewayLabel(instructions.gateway) || 'provider'} terverifikasi`
-                      : 'ikuti instruksi pembayaran'}`
+                  : providerCheckoutMode === 'gateway'
+                    ? `lanjutkan melalui ${gatewayLabel(instructions.gateway) || 'provider'} terverifikasi`
+                    : 'ikuti instruksi pembayaran'}`
                 : info.description || 'Pembayaran melalui BRIDGE CGS PAY'}</small>
             </div>
             {(!isPending || providerCheckoutMode !== 'qr') && <div className={`checkout-status ${isPaid ? 'checkout-status--paid' : isPending ? 'checkout-status--pending' : 'checkout-status--closed'}`}>
@@ -323,21 +281,15 @@ export default function Checkout() {
               <div>
                 <strong>{providerCheckoutMode === 'qr'
                   ? 'Instruksi pembayaran tersedia'
-                  : providerCheckoutMode === 'popup'
-                    ? 'Snap Midtrans siap dibuka'
-                    : providerCheckoutMode === 'gateway'
-                      ? 'Checkout gateway tersedia'
-                      : 'Instruksi pembayaran belum tersedia'}</strong>
+                  : providerCheckoutMode === 'gateway'
+                    ? 'Checkout gateway tersedia'
+                    : 'Instruksi pembayaran belum tersedia'}</strong>
                 <p>{providerCheckoutMode === 'qr'
                   ? 'Scan QR dari aplikasi pembayaran yang didukung. Anda tetap di halaman BRIDGE CGS PAY; status diperbarui otomatis setelah pembayaran terverifikasi.'
-                  : providerCheckoutMode === 'popup'
-                    ? 'Klik tombol bayar untuk membuka halaman Snap langsung di jendela popup browser. CGS tetap di layar dan memeriksa status; popup tidak menetapkan status lunas.'
-                    : providerCheckoutMode === 'gateway'
-                      ? isPublicSupportCheckout
-                        ? 'Lanjutkan hanya melalui URL HTTPS Xendit/Midtrans atau halaman status Trakteer yang sudah divalidasi. Checkout CGS tetap terbuka; redirect tidak menandai lunas dan status PAID hanya berasal dari webhook terautentikasi.'
-                        : 'Lanjutkan melalui halaman gateway terverifikasi yang dibuka di tab baru. Checkout CGS tetap terbuka untuk memeriksa status; status PAID hanya berasal dari webhook terautentikasi.'
-                      : isPublicSupportCheckout
-                        ? 'QR atau tujuan pembayaran terverifikasi untuk metode ini belum tersedia. Tidak ada tautan arbitrer yang ditampilkan; silakan kembali dan pilih metode lain.'
+                  : providerCheckoutMode === 'gateway'
+                    ? 'Lanjutkan melalui halaman gateway terverifikasi yang dibuka di tab baru. Checkout CGS tetap terbuka untuk memeriksa status; status PAID hanya berasal dari webhook terautentikasi.'
+                    : isPublicSupportCheckout
+                        ? 'QRIS inline belum tersedia untuk checkout ini. Tidak ada Snap, embed, atau redirect yang ditampilkan; kembali dan buat checkout QRIS baru.'
                         : 'Sesi pembayaran belum siap ditampilkan di checkout CGS. Segarkan halaman atau hubungi aplikasi penerima.'}</p>
               </div>
             </div>}
@@ -378,19 +330,12 @@ export default function Checkout() {
                   </button>
                   {qrDownloadError && <small className="checkout-qr-error" role="alert">{qrDownloadError}</small>}
                 </div>
-                : providerCheckoutMode === 'popup' && midtransPopupUrl
-                  ? <div className="checkout-popup-actions">
-                    <button className="button button--primary provider-pay-link" type="button" onClick={openMidtransPopup}>
-                      <CreditCard size={16} /> Bayar via popup Midtrans
-                    </button>
-                    {popupNotice && <p className="checkout-popup-notice" role={popupBlocked ? 'alert' : 'status'}>{popupNotice}</p>}
-                  </div>
-                  : providerCheckoutMode === 'gateway' && genericGatewayUrl
+                : providerCheckoutMode === 'gateway' && genericGatewayUrl
                     ? <a className="button button--primary provider-pay-link" href={genericGatewayUrl} target="_blank" rel="noopener noreferrer" referrerPolicy="no-referrer">
                       <ArrowUpRight size={16} /> Lanjutkan via {isPublicSupportCheckout ? instructions.payment_method_label : gatewayLabel(instructions.gateway) || 'gateway pembayaran'}
                     </a>
                     : <p className="provider-total-note">{isPublicSupportCheckout
-                      ? 'QR atau tujuan pembayaran HTTPS terverifikasi belum tersedia. Tidak ada tautan arbitrer yang ditampilkan.'
+                      ? 'QRIS inline resmi belum tersedia. Snap, embed, dan redirect tidak ditampilkan dalam mode Custom Native UI.'
                       : 'Instruksi QR atau tautan gateway terverifikasi belum tersedia. Jangan membayar melalui tautan yang tidak tercantum di halaman ini.'}</p>}
               {instructions.qr_string && <div className="checkout-payment-tip">
                 <CircleHelp size={19} />

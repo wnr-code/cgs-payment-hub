@@ -481,161 +481,33 @@ describe('payment creation and explicit rounding', () => {
     }), 'req-public-support');
   });
 
-  it('creates a public Support Developers virtual-account checkout through a verified Midtrans URL', async () => {
+  it.each([
+    { id: 'bca_va', label: 'BCA Virtual Account', gateway: 'midtrans', group_label: 'Virtual Account' },
+    { id: 'bank_transfer', label: 'Bank Transfer', gateway: 'midtrans', group_label: 'Bank Transfer' },
+    { id: 'linkaja', label: 'LinkAja', gateway: 'midtrans', group_label: 'E-wallet' },
+    { id: 'ovo', label: 'OVO', gateway: 'xendit', group_label: 'E-wallet' },
+  ])('rejects $id when Support native instructions are unavailable', async (methodDetails) => {
     const { env, state } = paymentCreationEnv();
-    const virtualAccountMethod = {
-      id: 'bca_va', label: 'BCA Virtual Account', gateway: 'midtrans', group_label: 'Virtual Account',
-      min_price: 1000, max_price: null,
-    };
-    trakteerMocks.getSupportedTrakteerMethod.mockResolvedValueOnce(virtualAccountMethod);
-    trakteerMocks.getTrakteerUnitPrice.mockResolvedValueOnce(5000);
-    trakteerMocks.createTrakteerSession.mockResolvedValueOnce({
-      provider: 'trakteer', gateway: 'midtrans', payment_method: 'bca_va',
-      payment_method_label: 'BCA Virtual Account', payment_method_group: 'Virtual Account',
-      units: 1, unit_price: 5000, requested_amount: 5000, amount: 5000,
-      total_price: null, checkout_url: 'https://app.midtrans.com/snap/v4/redirection/bca-va-session', qr_string: null,
-    });
-
-    const response = await createPaymentForApp(
-      publicSupportPaymentRequest('support-bca-va-key-0001', { amount: 5000, currency: 'IDR', payment_method: 'bca_va' }),
-      env,
-      { appId: 'app_support_developers', appName: 'Support Developers', credentialId: '' },
-      'req-support-bca-va',
-      { publicSupport: true, expectedCreatorUserId: 'creator-test-id' },
-    );
-    const payload = await response.json() as Record<string, unknown>;
-
-    expect(response.status).toBe(201);
-    expect(state.payment).toMatchObject({ app_id: 'app_support_developers', amount: 5000, status: 'PENDING' });
-    expect(payload).toMatchObject({
-      status: 'PENDING',
-      provider_checkout_ready: true,
-      payment_instructions: {
-        payment_method: 'bca_va', payment_method_label: 'BCA Virtual Account', gateway: 'midtrans',
-        payment_method_group: 'Virtual Account',
-        checkout_url: 'https://app.midtrans.com/snap/v4/redirection/bca-va-session', qr_string: null,
-      },
-    });
-    expect(JSON.stringify(payload)).not.toContain('trakteer.id');
-    expect(trakteerMocks.createTrakteerSession).toHaveBeenCalledWith(expect.objectContaining({
-      paymentMethod: 'bca_va', publicSupport: true, method: virtualAccountMethod,
-    }), 'req-support-bca-va');
-  });
-
-  it('creates a bank-transfer checkout through the observed Midtrans Snap handoff', async () => {
-    const { env } = paymentCreationEnv();
-    const bankMethod = {
-      id: 'bank_transfer', label: 'Bank Transfer', gateway: 'midtrans', group_label: 'Bank Transfer',
-      min_price: 1000, max_price: null,
-    };
-    trakteerMocks.getSupportedTrakteerMethod.mockResolvedValueOnce(bankMethod);
-    trakteerMocks.getTrakteerUnitPrice.mockResolvedValueOnce(5000);
-    trakteerMocks.createTrakteerSession.mockResolvedValueOnce({
-      provider: 'trakteer', gateway: 'midtrans', payment_method: 'bank_transfer',
-      payment_method_label: 'Bank Transfer', payment_method_group: 'Bank Transfer',
-      units: 1, unit_price: 5000, requested_amount: 5000, amount: 5000,
-      total_price: null, checkout_url: 'https://app.midtrans.com/snap/v4/redirection/bank-transfer-session', qr_string: null,
-    });
-
-    const response = await createPaymentForApp(
-      publicSupportPaymentRequest('support-bank-transfer-0001', { amount: 5000, currency: 'IDR', payment_method: 'bank_transfer' }),
-      env,
-      { appId: 'app_support_developers', appName: 'Support Developers', credentialId: '' },
-      'req-support-bank-transfer',
-      { publicSupport: true, expectedCreatorUserId: 'creator-test-id' },
-    );
-    const payload = await response.json() as Record<string, unknown>;
-
-    expect(response.status).toBe(201);
-    expect(payload).toMatchObject({
-      status: 'PENDING',
-      provider_checkout_ready: true,
-      payment_instructions: {
-        payment_method: 'bank_transfer', gateway: 'midtrans',
-        checkout_url: 'https://app.midtrans.com/snap/v4/redirection/bank-transfer-session', qr_string: null,
-      },
-    });
-  });
-
-  it('creates LinkAja through Midtrans Snap without requesting an Xendit-only phone field', async () => {
-    const { env } = paymentCreationEnv();
-    const linkajaMethod = {
-      id: 'linkaja', label: 'LinkAja', gateway: 'midtrans', group_label: 'E-wallet', min_price: 1000, max_price: null,
-    };
-    trakteerMocks.getSupportedTrakteerMethod.mockResolvedValueOnce(linkajaMethod);
-    trakteerMocks.getTrakteerUnitPrice.mockResolvedValueOnce(5000);
-    trakteerMocks.createTrakteerSession.mockResolvedValueOnce({
-      provider: 'trakteer', gateway: 'midtrans', payment_method: 'linkaja', payment_method_label: 'LinkAja',
-      payment_method_group: 'E-wallet', units: 1, unit_price: 5000, requested_amount: 5000, amount: 5000,
-      total_price: null, checkout_url: 'https://app.midtrans.com/snap/v4/redirection/linkaja-session', qr_string: null,
-    });
-
-    const response = await createPaymentForApp(
-      publicSupportPaymentRequest('support-linkaja-midtrans-01', {
-        amount: 5000, currency: 'IDR', payment_method: 'linkaja',
-      }),
-      env,
-      { appId: 'app_support_developers', appName: 'Support Developers', credentialId: '' },
-      'req-support-linkaja-midtrans',
-      { publicSupport: true, expectedCreatorUserId: 'creator-test-id' },
-    );
-    const payload = await response.json() as Record<string, unknown>;
-
-    expect(response.status).toBe(201);
-    expect(payload).toMatchObject({
-      status: 'PENDING',
-      provider_checkout_ready: true,
-      payment_instructions: {
-        payment_method: 'linkaja', gateway: 'midtrans',
-        checkout_url: 'https://app.midtrans.com/snap/v4/redirection/linkaja-session',
-      },
-    });
-    expect(trakteerMocks.createTrakteerSession).toHaveBeenCalledWith(expect.objectContaining({
-      paymentMethod: 'linkaja', phone: null, publicSupport: true, method: linkajaMethod,
-    }), 'req-support-linkaja-midtrans');
-  });
-
-  it('requires and forwards the OVO phone field without persisting it as payment data', async () => {
-    const { env, state } = paymentCreationEnv();
-    const ovoMethod = {
-      id: 'ovo', label: 'OVO', gateway: 'xendit', group_label: 'E-wallet', min_price: 1000, max_price: null,
-    };
-    const supportAuth = { appId: 'app_support_developers', appName: 'Support Developers', credentialId: '' };
-    trakteerMocks.getSupportedTrakteerMethod.mockResolvedValueOnce(ovoMethod);
+    const method = { ...methodDetails, min_price: 1000, max_price: null };
+    trakteerMocks.getSupportedTrakteerMethod.mockResolvedValueOnce(method);
     trakteerMocks.getTrakteerUnitPrice.mockResolvedValueOnce(5000);
 
     await expect(createPaymentForApp(
-      publicSupportPaymentRequest('support-ovo-no-phone-01', { amount: 5000, currency: 'IDR', payment_method: 'ovo' }),
-      env,
-      supportAuth,
-      'req-support-ovo-missing-phone',
-      { publicSupport: true, expectedCreatorUserId: 'creator-test-id' },
-    )).rejects.toMatchObject({ code: 'payment_phone_required', status: 400 });
-
-    trakteerMocks.getSupportedTrakteerMethod.mockResolvedValueOnce(ovoMethod);
-    trakteerMocks.getTrakteerUnitPrice.mockResolvedValueOnce(5000);
-    trakteerMocks.createTrakteerSession.mockResolvedValueOnce({
-      provider: 'trakteer', gateway: 'xendit', payment_method: 'ovo', payment_method_label: 'OVO',
-      payment_method_group: 'E-wallet', units: 1, unit_price: 5000, requested_amount: 5000, amount: 5000,
-      total_price: null, checkout_url: 'https://trakteer.id/payment-status/ovo-order-123', qr_string: null,
-    });
-    const response = await createPaymentForApp(
-      publicSupportPaymentRequest('support-ovo-phone-0001', {
-        amount: 5000, currency: 'IDR', payment_method: 'ovo', phone: '081234567890',
+      publicSupportPaymentRequest(`support-disabled-${method.id}-0001`, {
+        amount: 5000,
+        currency: 'IDR',
+        payment_method: method.id,
+        ...(method.id === 'ovo' ? { phone: '081234567890' } : {}),
       }),
       env,
-      supportAuth,
-      'req-support-ovo-phone',
+      { appId: 'app_support_developers', appName: 'Support Developers', credentialId: '' },
+      `req-support-disabled-${method.id}`,
       { publicSupport: true, expectedCreatorUserId: 'creator-test-id' },
-    );
-    const payload = await response.json() as Record<string, unknown>;
+    )).rejects.toMatchObject({ code: 'support_payment_method_unavailable', status: 400 });
 
-    expect(response.status).toBe(201);
-    expect(payload).toMatchObject({ status: 'PENDING', provider_checkout_ready: true });
-    expect(trakteerMocks.createTrakteerSession).toHaveBeenCalledWith(expect.objectContaining({
-      paymentMethod: 'ovo', phone: '081234567890', publicSupport: true,
-    }), 'req-support-ovo-phone');
-    expect(JSON.stringify(state)).not.toContain('081234567890');
+    expect(state.order).toBeNull();
+    expect(state.payment).toBeNull();
+    expect(trakteerMocks.createTrakteerSession).not.toHaveBeenCalled();
   });
 
   it('enforces the public support unit cap on the server', async () => {
@@ -699,7 +571,7 @@ describe('payment creation and explicit rounding', () => {
     expect(state.order).toBeNull();
   });
 
-  it('refuses non-unit amounts and fails closed when no supported QR or redirect is returned', async () => {
+  it('refuses non-unit amounts and fails closed when QRIS has no inline payload', async () => {
     const { env, state } = paymentCreationEnv();
     trakteerMocks.getTrakteerUnitPrice.mockResolvedValue(5000);
     const supportAuth = { appId: 'app_support_developers', appName: 'Support Developers', credentialId: '' };
