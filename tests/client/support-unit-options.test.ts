@@ -1,0 +1,14 @@
+import { describe, expect, it } from 'vitest';
+import { supportQuickUnitCounts } from '../../src/client/support-unit-options';
+
+describe('Support Developers quick unit options', () => {
+  it('offers the requested presets within the available unit range', () => {
+    expect(supportQuickUnitCounts(1, 249)).toEqual([2, 5, 10, 20, 30, 50, 100, 200]);
+    expect(supportQuickUnitCounts(1, 250)).toEqual([2, 5, 10, 20, 30, 50, 100, 200, 250]);
+  });
+
+  it('omits presets outside the provider range', () => {
+    expect(supportQuickUnitCounts(30, 50)).toEqual([30, 50]);
+    expect(supportQuickUnitCounts(251, 300)).toEqual([]);
+  });
+});

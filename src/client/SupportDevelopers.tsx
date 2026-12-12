@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useRef, useState, type FormEvent } from 'react';
 import { createSupportPaymentIntent } from './support-payment';
 import { getPaymentMethodBrand, PaymentMethodLogo } from './payment-method-brand';
+import { supportQuickUnitCounts } from './support-unit-options';
 import {
   ArrowLeft,
   ArrowRight,
@@ -128,10 +129,7 @@ export default function SupportDevelopers() {
   const amount = supportInfo && selectedPaymentMethod ? supportInfo.unit_price * unitCount : 0;
   const quickUnits = useMemo(() => {
     if (!selectedPaymentMethod) return [];
-    const { min_units: minUnits, max_units: maxUnits } = selectedPaymentMethod;
-    return [...new Set([minUnits, 1, 2, 3, 5, 10, maxUnits])]
-      .filter((units) => units >= minUnits && units <= maxUnits)
-      .sort((left, right) => left - right);
+    return supportQuickUnitCounts(selectedPaymentMethod.min_units, selectedPaymentMethod.max_units);
   }, [selectedPaymentMethod]);
 
   async function createCheckout(event: FormEvent<HTMLFormElement>) {
