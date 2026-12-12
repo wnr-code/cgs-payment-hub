@@ -17,7 +17,7 @@ async function serveAsset(request: Request, env: Env, pathname?: string): Promis
   if (!env.ASSETS) throw new HttpError(503, 'assets_not_configured', 'Static asset binding ASSETS belum dikonfigurasi.');
   const assetUrl = new URL(pathname ?? new URL(request.url).pathname, request.url);
   const assetRequest = new Request(assetUrl, request);
-  return withSecurityHeaders(await env.ASSETS.fetch(assetRequest));
+  return withSecurityHeaders(await env.ASSETS.fetch(assetRequest), assetUrl.pathname);
 }
 
 function decodePathSegment(value: string): string {
