@@ -10,9 +10,8 @@ describe('public Support availability section', () => {
     expect(markup).toContain('Konektor Bridge CGS Pay');
     expect(markup).toContain('Saat ini hanya Trakteer yang aktif dan dapat digunakan');
     expect(markup).toContain('src="/provider-logos/trakteer-logo.png"');
-    expect(markup).toContain('aria-label="QRIS"');
-    expect(markup).toContain('src="/qris-brand-logo.webp"');
-    expect(markup).toContain('tersedia</p>');
+    expect(markup).toContain('<p>QRIS tersedia</p>');
+    expect(markup).not.toContain('qris-brand-logo.webp');
     expect(markup).toContain('support-connector-status--active');
     expect(markup).toContain('Aktif</span>');
   });
@@ -28,9 +27,7 @@ describe('public Support availability section', () => {
 
     for (const provider of supportProviderTeasers) {
       expect(markup).toContain(provider.name);
-      for (const descriptionPart of provider.description.split(/QRIS/gi)) {
-        if (descriptionPart) expect(markup).toContain(descriptionPart);
-      }
+      expect(markup).toContain(provider.description);
       expect(markup).toContain(provider.markUrl.replace(/&/g, '&amp;'));
     }
 

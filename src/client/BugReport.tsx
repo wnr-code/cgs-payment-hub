@@ -152,7 +152,7 @@ export default function BugReport() {
                   value={title}
                   onChange={(event) => { clearFeedbackForEdit(); setTitle(event.target.value); }}
                   maxLength={180}
-                  placeholder="Contoh: Checkout tidak memuat metode pembayaran"
+                  placeholder="Contoh: Checkout tidak memuat QRIS"
                   autoComplete="off"
                   required
                 />
