@@ -6,8 +6,8 @@ export interface SupportProviderTeaser {
   phase: 'Kandidat awal' | 'Eksplorasi lanjutan';
 }
 
-// These marks are served by each provider's own website or its first-party asset host.
-// The cards are deliberately presentation-only; an icon is not evidence of an integration.
+// Jajanin uses the favicon URL explicitly supplied by the user; the Treetmi mark is the supplied local image.
+// The cards are deliberately presentation-only; a mark is not evidence of an integration.
 export const supportProviderTeasers: readonly SupportProviderTeaser[] = [
   {
     id: 'saweria',
@@ -47,15 +47,15 @@ export const supportProviderTeasers: readonly SupportProviderTeaser[] = [
   {
     id: 'jajanin',
     name: 'Jajanin',
-    markUrl: 'https://www.jajanin.id/favicon.ico',
-    markHost: 'www.jajanin.id',
+    markUrl: 'https://t0.gstatic.com/faviconV2?client=SOCIAL&type=FAVICON&fallback_opts=TYPE,SIZE,URL&url=http://jajanin.id&size=256',
+    markHost: 't0.gstatic.com',
     phase: 'Eksplorasi lanjutan',
   },
   {
     id: 'treetmi',
     name: 'Treetmi',
-    markUrl: 'https://treetmi.id/favicon.ico',
-    markHost: 'treetmi.id',
+    markUrl: '/provider-logos/treetmi-logo.jpg',
+    markHost: 'self',
     phase: 'Eksplorasi lanjutan',
   },
 ];
