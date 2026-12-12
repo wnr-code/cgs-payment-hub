@@ -3,7 +3,7 @@ import { describe, expect, it } from 'vitest';
 import SupportProviderTeasers from '../../src/client/SupportProviderTeasers';
 import { supportProviderTeasers } from '../../src/client/support-provider-teasers';
 
-describe('public Support provider teaser', () => {
+describe('public Support provider section', () => {
   it('uses the user-supplied Jajanin image and the local Treetmi image', () => {
     expect(supportProviderTeasers.map(({ name }) => name)).toEqual([
       'Saweria', 'BagiBagi', 'SociaBuzz', 'Tako', 'Sangu', 'Jajanin', 'Treetmi',
@@ -27,17 +27,22 @@ describe('public Support provider teaser', () => {
     expect(supportProviderTeasers.find(({ id }) => id === 'treetmi')?.markUrl).toBe('/provider-logos/treetmi-logo.jpg');
   });
 
-  it('renders opposing non-interactive roadmap lanes and states that alternatives are unavailable', () => {
+  it('highlights available Trakteer support and keeps other providers unavailable and non-interactive', () => {
     const markup = renderToStaticMarkup(<SupportProviderTeasers />);
-    expect(markup.match(/<article\b/g)).toHaveLength(supportProviderTeasers.length * 2);
+    expect(markup.match(/<article\b/g)).toHaveLength(supportProviderTeasers.length * 2 + 1);
     expect(markup).toContain('support-provider-track--left');
     expect(markup).toContain('support-provider-track--right');
     expect(markup).toContain('support-provider-set" role="list" aria-hidden="true"');
-    expect(markup).toContain('Segera hadir');
+    expect(markup).toContain('Trakteer');
+    expect(markup).toContain('QRIS · @lanteraku');
+    expect(markup).toContain('Tersedia');
     expect(markup).toContain('Belum tersedia');
-    expect(markup).toContain('bukan integrasi aktif');
-    expect(markup).toContain('belum bisa dipilih');
-    expect(markup).toContain('@lanteraku');
-    expect(markup).not.toMatch(/<(?:a|button)\b/);
+    expect(markup).toContain('href="#support-checkout"');
+
+    const lanesStart = markup.indexOf('class="support-provider-lanes"');
+    const noteStart = markup.indexOf('class="support-provider-note"', lanesStart);
+    const lanesMarkup = markup.slice(lanesStart, noteStart);
+    expect(lanesMarkup).not.toMatch(/<(?:a|button)\b/);
+    expect(markup).not.toMatch(/\b(?:roadmap|integrasi|intent|webhook|settlement|payload|gateway)\b/i);
   });
 });

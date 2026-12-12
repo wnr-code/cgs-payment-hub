@@ -63,18 +63,8 @@ function isSupportPaymentMethod(value: unknown): value is SupportPaymentMethod {
     Array.isArray(method.required_fields) && method.required_fields.every((field) => typeof field === 'string' && requiredFields.has(field));
 }
 
-function supportMethodCategoryLabel(_category: SupportPaymentMethod['category']): string {
-  return 'QRIS';
-}
-
-function supportCheckoutModeLabel(_mode: SupportPaymentMethod['checkout_mode']): string {
-  return 'QRIS inline';
-}
-
-function supportMethodGatewayLabel(gateway: string | null): string | null {
-  if (gateway === 'xendit') return 'Xendit';
-  if (gateway === 'midtrans') return 'Midtrans';
-  return gateway;
+function supportPaymentMethodLabel(method: SupportPaymentMethod): string {
+  return method.category === 'qris' ? 'QRIS' : 'Metode pembayaran';
 }
 
 export default function SupportDevelopers() {
@@ -94,8 +84,8 @@ export default function SupportDevelopers() {
     let mounted = true;
     void fetch('/api/v1/public/support/info', { cache: 'no-store', credentials: 'same-origin' })
       .then(async (response) => {
-        const payload = await response.json() as SupportInfo & { error?: { message?: string } };
-        if (!response.ok) throw new Error(payload.error?.message || 'Info checkout dukungan belum tersedia.');
+        const payload = await response.json() as SupportInfo;
+        if (!response.ok) throw new Error('Informasi pembayaran belum tersedia.');
         if (!Number.isSafeInteger(payload.unit_price) || payload.unit_price <= 0 ||
             !Array.isArray(payload.payment_methods) || !payload.payment_methods.every(isSupportPaymentMethod) ||
             (payload.default_payment_method !== null && typeof payload.default_payment_method !== 'string') ||
@@ -105,7 +95,7 @@ export default function SupportDevelopers() {
             (payload.default_payment_method !== null &&
               payload.payment_methods.find((method) => method.id === payload.default_payment_method)?.checkout_mode !== payload.checkout_mode) ||
             (payload.default_payment_method === null && payload.checkout_mode !== null)) {
-          throw new Error('Konfigurasi checkout dukungan tidak valid.');
+          throw new Error('Informasi pembayaran belum dapat ditampilkan.');
         }
         if (mounted) {
           setSupportInfo(payload);
@@ -115,8 +105,8 @@ export default function SupportDevelopers() {
           setInfoError('');
         }
       })
-      .catch((error: unknown) => {
-        if (mounted) setInfoError(error instanceof Error ? error.message : 'Tidak dapat memuat konfigurasi dukungan.');
+      .catch(() => {
+        if (mounted) setInfoError('Informasi pembayaran belum dapat dimuat. Silakan muat ulang halaman atau coba lagi nanti.');
       })
       .finally(() => { if (mounted) setLoadingInfo(false); });
     return () => { mounted = false; };
@@ -154,10 +144,10 @@ export default function SupportDevelopers() {
       );
       if (!response.ok) {
         idempotencyKey.current = '';
-        throw new Error(payload.error?.message || 'Checkout dukungan gagal dibuat.');
+        throw new Error('Pembayaran belum dapat diproses. Silakan coba lagi nanti.');
       }
       if (response.status === 202 && payload.status === 'PENDING' && !payload.provider_checkout_ready) {
-        setCreateNotice('Payment intent masih diproses. Tekan tombol lagi sebentar lagi; permintaan yang sama akan dipulihkan tanpa membuat intent baru.');
+        setCreateNotice('Pembayaran sedang disiapkan. Silakan coba lagi dalam beberapa saat.');
         return;
       }
       const instructions = payload.payment_instructions;
@@ -168,16 +158,16 @@ export default function SupportDevelopers() {
           !payload.provider_checkout_ready || !instructions || !instructionsReady ||
           instructions.payment_method !== selectedPaymentMethod.id ||
           instructions.payment_method_label !== selectedPaymentMethod.label || !payload.checkout_url) {
-        throw new Error(`QRIS inline untuk ${selectedPaymentMethod.label} belum tersedia. Intent yang sama dipertahankan agar tidak membuat transaksi duplikat.`);
+        throw new Error('QRIS belum dapat disiapkan saat ini. Silakan coba lagi nanti.');
       }
       const target = new URL(payload.checkout_url, window.location.origin);
       if (target.origin !== window.location.origin || !target.pathname.startsWith('/checkout/')) {
-        throw new Error('Checkout tidak berada di domain CGS Pay. Intent yang sama dipertahankan; transaksi tidak dialihkan.');
+        throw new Error('Halaman pembayaran tidak dapat dibuka saat ini. Silakan coba lagi nanti.');
       }
-      setCreateNotice('Checkout CGS Pay siap. Membuka halaman pembayaran…');
+      setCreateNotice('Pembayaran siap. Membuka halaman pembayaran…');
       window.location.assign(`${target.pathname}${target.search}${target.hash}`);
-    } catch (error) {
-      setCreateError(error instanceof Error ? error.message : 'Tidak dapat membuat checkout. Coba lagi.');
+    } catch {
+      setCreateError('Pembayaran belum dapat diproses. Silakan coba lagi nanti.');
     } finally {
       setCreating(false);
     }
@@ -213,40 +203,40 @@ export default function SupportDevelopers() {
 
       <div className="support-shell">
         <header className="support-header">
-          <a className="support-brand" href="/cgs_payment_hub.html" aria-label="Kembali ke CGS Payment Hub">
+          <a className="support-brand" href="/cgs_payment_hub.html" aria-label="Kembali ke beranda CGS Pay">
             <img className="support-brand-logo" src="/bridge-cgspay-logo-primary.webp" alt="" />
           </a>
           <div className="support-header-actions">
-            <span className="support-live"><i /> CGS CHECKOUT</span>
-            <a className="support-header-link" href="/cgs_payment_hub.html"><ArrowLeft className="support-icon-arrow" size={15} /> Developer hub</a>
+            <span className="support-live"><i /> DUKUNGAN DIGITAL</span>
+            <a className="support-header-link" href="/cgs_payment_hub.html"><ArrowLeft className="support-icon-arrow" size={15} /> Pusat Pengembang</a>
           </div>
         </header>
 
         <section className="support-hero" aria-labelledby="support-title">
           <div className="support-hero-copy">
-            <div className="support-eyebrow"><span className="support-eyebrow-line" /> COMMUNITY / DEVELOPER SUPPORT</div>
-            <h1 id="support-title">Bantu kami terus<br /><em>membangun hal baik.</em></h1>
+            <div className="support-eyebrow"><span className="support-eyebrow-line" /> DUKUNGAN PENGEMBANGAN</div>
+            <h1 id="support-title">Dukung pengembangan<br /><em>produk digital kami.</em></h1>
             <p className="support-lede">
-              Dukunganmu membantu waktu, infrastruktur, dan eksperimen kecil yang membuat produk digital terus tumbuh.
-              Pilih jumlah unit yang nyaman; nominal akhir ditampilkan dengan jelas sebelum membayar.
+              Kontribusi Anda membantu kami menjaga layanan, meningkatkan kualitas produk, dan menghadirkan fitur baru.
+              Pilih nominal sesuai kemampuan; jumlah pembayaran akan ditampilkan sebelum Anda melanjutkan.
             </p>
 
             <div className="support-creator-card">
               <div className="support-creator-avatar" aria-hidden="true"><HeartHandshake className="support-icon-float support-icon-float--heart" size={22} /></div>
               <div className="support-creator-meta">
-                <span>SUPPORT ACCOUNT</span>
+                <span>AKUN PENERIMA DUKUNGAN</span>
                 <strong>{supportInfo?.creator_handle ?? '@lanteraku'}</strong>
               </div>
               <span className="support-creator-tag">CGS PAY <ShieldCheck className="support-icon-float" size={13} /></span>
             </div>
 
-            <form className="support-donation-form" onSubmit={(event) => void createCheckout(event)}>
+            <form id="support-checkout" className="support-donation-form" tabIndex={-1} onSubmit={(event) => void createCheckout(event)}>
               <div className="support-amount-panel">
                 <div className="support-amount-heading">
-                  <span>PILIH DUKUNGAN</span>
+                  <span>NOMINAL DUKUNGAN</span>
                   <span className="support-unit-label">{supportInfo
-                    ? selectedPaymentMethod ? `${selectedPaymentMethod.label} · ${formatCurrency(supportInfo.unit_price)} / unit` : 'Metode pembayaran belum tersedia'
-                    : 'Memuat harga unit…'}</span>
+                    ? selectedPaymentMethod ? `QRIS · ${formatCurrency(supportInfo.unit_price)} per unit` : 'Pembayaran QRIS belum tersedia'
+                    : 'Memuat informasi pembayaran…'}</span>
                 </div>
                 <div className="support-amount-stepper">
                   <button type="button" className="support-stepper-button" onClick={() => changeUnits(unitCount - 1)} disabled={!selectedPaymentMethodReady || unitCount <= (selectedPaymentMethod?.min_units ?? 1)} aria-label="Kurangi jumlah unit">
@@ -260,7 +250,7 @@ export default function SupportDevelopers() {
                     <Plus className="support-icon-control" size={17} />
                   </button>
                 </div>
-                {quickUnits.length > 1 && <div className="support-quick-amounts" aria-label="Pilihan jumlah unit">
+                {quickUnits.length > 1 && <div className="support-quick-amounts" aria-label="Pilih jumlah unit dukungan">
                   {quickUnits.map((units) => <button type="button" key={units} className={unitCount === units ? 'support-quick-amount support-quick-amount--active' : 'support-quick-amount'} onClick={() => changeUnits(units)}>{units} unit</button>)}
                 </div>}
               </div>
@@ -268,13 +258,13 @@ export default function SupportDevelopers() {
               <section className="support-method-picker" aria-labelledby="support-method-picker-title">
                 <div className="support-method-picker-heading">
                   <span><small>METODE PEMBAYARAN</small><strong id="support-method-picker-title">Pilih metode pembayaran</strong></span>
-                  <span className="support-method-default">{defaultPaymentMethod ? `${defaultPaymentMethod.label.toUpperCase()} · DEFAULT` : 'BELUM TERSEDIA'}</span>
+                  <span className="support-method-default">{defaultPaymentMethod ? `${supportPaymentMethodLabel(defaultPaymentMethod)} · UTAMA` : 'BELUM TERSEDIA'}</span>
                 </div>
                 {supportInfo?.payment_methods.length ? <div className="support-method-options" role="group" aria-label="Metode pembayaran yang tersedia">
                   {supportInfo.payment_methods.map((method) => {
                     const brand = getPaymentMethodBrand({ id: method.id, label: method.label, groupLabel: method.group_label });
                     const selected = selectedPaymentMethodId === method.id;
-                    const statusLabel = 'Tersedia · QR inline';
+                    const statusLabel = 'Tersedia';
                     return <button
                       type="button"
                       key={method.id}
@@ -282,25 +272,25 @@ export default function SupportDevelopers() {
                       onClick={() => changePaymentMethod(method.id)}
                       disabled={method.status !== 'available' || creating}
                       aria-pressed={selected}
-                      aria-label={`${method.label}, ${statusLabel}`}
+                      aria-label={`${supportPaymentMethodLabel(method)}, ${statusLabel}`}
                     >
                       <PaymentMethodLogo methodId={method.id} label={method.label} groupLabel={method.group_label} className="support-method-logo" />
                       <span className="support-method-option-copy">
-                        <strong>{method.label}</strong>
-                        <small>{[supportMethodGatewayLabel(method.gateway), supportMethodCategoryLabel(method.category)].filter(Boolean).join(' · ')}</small>
+                        <strong>{supportPaymentMethodLabel(method)}</strong>
+                        <small>Diproses melalui Trakteer</small>
                       </span>
                       <span className="support-method-option-status support-method-option-status--available">{statusLabel}</span>
                       {selected && <Check className="support-method-option-check" size={16} aria-hidden="true" />}
                     </button>;
                   })}
                 </div> : loadingInfo
-                  ? <div className="support-methods-empty"><RefreshCw className="support-spin" size={15} /> Memeriksa metode yang didukung…</div>
-                  : !infoError && <div className="support-methods-empty" role="status">Belum ada metode QRIS aktif yang menyediakan kode QR inline dari Trakteer.</div>}
-                <p className="support-method-picker-note">Untuk sementara hanya QRIS dengan payload inline resmi yang tersedia di checkout native. Bank, virtual account, dan dompet digital disembunyikan sampai Trakteer menyediakan instruksi pembayaran native yang dapat diverifikasi CGS.</p>
+                  ? <div className="support-methods-empty"><RefreshCw className="support-spin" size={15} /> Memuat metode pembayaran…</div>
+                  : !infoError && <div className="support-methods-empty" role="status">Pembayaran QRIS melalui Trakteer belum tersedia. Silakan coba kembali nanti.</div>}
+                <p className="support-method-picker-note">Saat ini, pembayaran hanya tersedia melalui QRIS. Metode lain akan ditampilkan setelah dapat digunakan.</p>
               </section>
 
               {selectedPaymentMethod?.required_fields.includes('phone') && <label className="support-method-field">
-                <span>Nomor telepon untuk {selectedPaymentMethod.label}</span>
+                <span>Nomor telepon</span>
                 <input
                   type="tel"
                   inputMode="tel"
@@ -318,15 +308,15 @@ export default function SupportDevelopers() {
                   }}
                   required
                 />
-                <small>Nomor dipakai hanya untuk membuat sesi pembayaran dan tidak disimpan sebagai teks biasa di CGS.</small>
+                <small>Nomor ini digunakan untuk memproses pembayaran melalui metode yang dipilih.</small>
               </label>}
               {selectedPaymentMethod?.required_fields.includes('cashtag') && <label className="support-method-field">
-                <span>Cashtag {selectedPaymentMethod.label}</span>
+                <span>Cashtag pembayaran</span>
                 <input
                   type="text"
                   autoComplete="off"
                   name="support-payment-cashtag"
-                  placeholder="Masukkan cashtag"
+                  placeholder="Masukkan cashtag Anda"
                   maxLength={64}
                   value={methodCashtag}
                   onChange={(event) => {
@@ -337,7 +327,7 @@ export default function SupportDevelopers() {
                   }}
                   required
                 />
-                <small>Cashtag dikirim hanya bila metode yang dipilih memerlukannya.</small>
+                <small>Cashtag hanya digunakan jika diperlukan oleh metode pembayaran yang dipilih.</small>
               </label>}
 
               {(infoError || createError) && <div className="support-form-alert" role="alert"><CircleHelp className="support-icon-pulse" size={15} /><span>{infoError || createError}</span></div>}
@@ -345,17 +335,17 @@ export default function SupportDevelopers() {
 
               <button className="support-primary-cta" type="submit" disabled={!supportInfo || loadingInfo || Boolean(infoError) || !selectedPaymentMethodReady || creating}>
                 {creating ? <RefreshCw className="support-spin" size={18} /> : <HeartHandshake className="support-icon-bob" size={19} />}
-                <span>{creating ? 'Menyiapkan checkout…' : 'Lanjut ke checkout CGS Pay'}</span>
+                <span>{creating ? 'Menyiapkan pembayaran…' : 'Lanjutkan ke pembayaran'}</span>
                 {!creating && <ArrowRight className="support-icon-arrow" size={18} />}
               </button>
-              <div className="support-cta-note"><LockKeyhole className="support-icon-float" size={13} /><span>QRIS tampil langsung di checkout CGS Pay; status lunas hanya ditetapkan setelah webhook terautentikasi.</span></div>
+              <div className="support-cta-note"><LockKeyhole className="support-icon-float" size={13} /><span>Pembayaran QRIS ditampilkan di halaman CGS Pay. Status dukungan diperbarui setelah pembayaran dikonfirmasi.</span></div>
             </form>
           </div>
 
-          <aside className="support-visual" aria-label="Informasi checkout CGS Pay">
+          <aside className="support-visual" aria-label="Ringkasan pembayaran">
             <div className="support-visual-glow" aria-hidden="true" />
             <div className="support-visual-center">
-              <img className="support-logo-base" src="/bridge-cgspay-logo-primary.webp" alt="Logo BRIDGE CGS PAY Payment Hub" />
+              <img className="support-logo-base" src="/bridge-cgspay-logo-primary.webp" alt="Logo BRIDGE CGS PAY" />
               <span className="support-logo-fragment support-logo-fragment--northwest" aria-hidden="true" />
               <span className="support-logo-fragment support-logo-fragment--northeast" aria-hidden="true" />
               <span className="support-logo-fragment support-logo-fragment--mid-left" aria-hidden="true" />
@@ -363,54 +353,51 @@ export default function SupportDevelopers() {
               <span className="support-logo-fragment support-logo-fragment--southwest" aria-hidden="true" />
               <span className="support-logo-fragment support-logo-fragment--southeast" aria-hidden="true" />
             </div>
-            <div className="support-floating-chip support-floating-chip--top"><span className="support-chip-icon"><CreditCard className="support-icon-float" size={14} /></span><span><small>PAYMENT ROUTE</small><strong>{selectedPaymentMethod ? `CGS Pay → ${selectedPaymentMethod.label}` : 'Belum tersedia'}</strong></span></div>
-            <div className="support-floating-chip support-floating-chip--bottom"><span className="support-chip-icon support-chip-icon--blue"><ShieldCheck className="support-icon-float" size={15} /></span><span><small>CHECKOUT</small><strong>{selectedPaymentMethod ? supportCheckoutModeLabel(selectedPaymentMethod.checkout_mode) : 'Belum tersedia'}</strong></span></div>
+            <div className="support-floating-chip support-floating-chip--top"><span className="support-chip-icon"><CreditCard className="support-icon-float" size={14} /></span><span><small>AKUN PENERIMA</small><strong>{supportInfo?.creator_handle ?? '@lanteraku'}</strong></span></div>
+            <div className="support-floating-chip support-floating-chip--bottom"><span className="support-chip-icon support-chip-icon--blue"><ShieldCheck className="support-icon-float" size={15} /></span><span><small>METODE PEMBAYARAN</small><strong>{selectedPaymentMethod ? `Trakteer · ${supportPaymentMethodLabel(selectedPaymentMethod)}` : 'Belum tersedia'}</strong></span></div>
           </aside>
         </section>
 
         <section className="support-how" aria-labelledby="support-how-title">
           <div className="support-section-heading">
-            <div><span className="support-section-kicker">ALUR DUKUNGAN</span><h2 id="support-how-title">Ringkas, langsung, transparan.</h2></div>
-            <p>Nominal unit mengikuti harga aktif kreator. Tidak ada pembulatan diam-diam.</p>
+            <div><span className="support-section-kicker">CARA MEMBERIKAN DUKUNGAN</span><h2 id="support-how-title">Mudah, jelas, dan transparan.</h2></div>
+            <p>Harga per unit dan jumlah pembayaran ditampilkan sebelum Anda menyelesaikan transaksi.</p>
           </div>
           <div className="support-steps">
             <article className="support-step">
               <div className="support-step-top"><span>01</span><CreditCard className="support-icon-float" size={18} /></div>
-              <h3>Pilih jumlah unit</h3>
-              <p>Harga unit mengikuti konfigurasi dukungan yang aktif dan nominalnya ditampilkan di halaman ini.</p>
+              <h3>Tentukan nominal dukungan</h3>
+              <p>Atur jumlah unit yang ingin Anda berikan. Harga per unit dan total pembayaran akan terlihat sebelum Anda melanjutkan.</p>
             </article>
             <article className="support-step">
               <div className="support-step-top"><span>02</span><WalletCards className="support-icon-float" size={18} /></div>
-              <h3>Buat checkout CGS</h3>
-              <p>CGS membuat intent untuk metode yang dipilih lewat server dan memeriksa batas nominal, gateway, serta instruksi pembayaran.</p>
+              <h3>Periksa detail pembayaran</h3>
+              <p>Pastikan jumlah dukungan dan metode pembayaran sudah sesuai sebelum Anda melanjutkan.</p>
             </article>
             <article className="support-step">
               <div className="support-step-top"><span>03</span><QrCode className="support-icon-float" size={18} /></div>
-              <h3>Bayar di halaman CGS</h3>
-              <p>QRIS Trakteer ditampilkan langsung di halaman checkout native CGS. Metode yang hanya menyediakan Snap atau redirect disembunyikan sampai instruksi native resminya tersedia; status lunas tetap menunggu webhook terautentikasi.</p>
+              <h3>Bayar melalui QRIS</h3>
+              <p>Pindai kode QRIS yang ditampilkan di halaman pembayaran. Status dukungan akan diperbarui setelah pembayaran berhasil dikonfirmasi.</p>
             </article>
           </div>
         </section>
 
         <SupportProviderTeasers />
 
-        <section className="support-payment-note" aria-label="Catatan metode pembayaran">
+        <section className="support-payment-note" aria-label="Informasi pembayaran">
           <span className="support-note-icon"><CircleHelp className="support-icon-float support-icon-float--blue" size={19} /></span>
           <div>
-            <span className="support-section-kicker">CHECKOUT NATIVE · QRIS INLINE</span>
+            <span className="support-section-kicker">INFORMASI PEMBAYARAN</span>
             <p>
-              Untuk sementara, alur Support hanya menampilkan QRIS jika Trakteer mengembalikan payload QR inline yang
-              tervalidasi. Metode bank, virtual account, e-wallet, Snap, dan redirect tidak ditawarkan di checkout ini
-              karena data instruksi native dan total final belum tersedia melalui kontrak API resmi yang digunakan CGS.
-              Jumlah unit mengikuti batas nominal QRIS Trakteer dan batas transaksi sistem CGS; hanya webhook terautentikasi yang dapat menetapkan status PAID.
+              Pilih nominal dukungan yang sesuai. Sebelum membayar, periksa kembali jumlah akhir pada aplikasi pembayaran.
             </p>
           </div>
           <span className="support-note-lock"><LockKeyhole className="support-icon-pulse" size={16} /></span>
         </section>
 
         <footer className="support-footer">
-          <div><span className="support-footer-brand">BRIDGE <span>CGS PAY</span></span><span className="support-footer-separator">/</span><span>Support Developers</span></div>
-          <span className="support-footer-trust"><Check className="support-icon-pulse" size={14} /> {selectedPaymentMethod ? `${selectedPaymentMethod.label} · ${supportCheckoutModeLabel(selectedPaymentMethod.checkout_mode)}` : 'Metode belum tersedia'} · status PAID menunggu webhook.</span>
+          <div><span className="support-footer-brand">BRIDGE <span>CGS PAY</span></span><span className="support-footer-separator">/</span><span>Dukungan Pengembang</span></div>
+          <span className="support-footer-trust"><Check className="support-icon-pulse" size={14} /> {selectedPaymentMethod ? `QRIS melalui Trakteer · ${supportInfo?.creator_handle ?? '@lanteraku'}` : 'Pembayaran QRIS belum tersedia'}</span>
         </footer>
       </div>
     </main>

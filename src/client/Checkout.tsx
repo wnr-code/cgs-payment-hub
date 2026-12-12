@@ -49,6 +49,13 @@ function gatewayLabel(gateway: PaymentInstructions['gateway']) {
   return null;
 }
 
+function closedPaymentStatusLabel(status: string): string {
+  if (status === 'EXPIRED') return 'Waktu pembayaran berakhir';
+  if (status === 'CANCELLED') return 'Pembayaran dibatalkan';
+  if (status === 'FAILED') return 'Pembayaran gagal';
+  return 'Pembayaran tidak tersedia';
+}
+
 function formatCurrency(amount: number, currency: string) {
   try {
     return new Intl.NumberFormat('id-ID', { style: 'currency', currency, maximumFractionDigits: 0 }).format(amount);
@@ -79,19 +86,19 @@ export default function Checkout() {
 
   const refresh = useCallback(async () => {
     if (!token) {
-      setError('Token checkout tidak ditemukan.');
+      setError('Tautan pembayaran tidak valid.');
       setLoading(false);
       return;
     }
     try {
       const response = await fetch(`/api/v1/checkout/${encodeURIComponent(token)}`, { cache: 'no-store' });
-      const payload = await response.json() as CheckoutInfo | { error?: { message?: string } };
-      if (!response.ok) throw new Error(('error' in payload && payload.error?.message) || 'Checkout tidak ditemukan.');
-      setInfo(payload as CheckoutInfo);
+      const payload = await response.json() as CheckoutInfo;
+      if (!response.ok) throw new Error('Pembayaran tidak ditemukan atau tidak lagi tersedia.');
+      setInfo(payload);
       setError('');
       setCheckedAt(new Date().toISOString());
-    } catch (err) {
-      setError(err instanceof Error ? err.message : 'Gagal memuat checkout.');
+    } catch {
+      setError('Informasi pembayaran belum dapat dimuat. Silakan muat ulang halaman.');
     } finally {
       setLoading(false);
     }
@@ -108,6 +115,9 @@ export default function Checkout() {
   const instructions = info?.payment_instructions;
   const isPublicSupportCheckout = info?.application_id === 'app_support_developers';
   const isQrisMethod = Boolean(instructions && isQrisPaymentMethod({ id: instructions.payment_method, label: instructions.payment_method_label }));
+  const displayPaymentMethodLabel = instructions
+    ? isPublicSupportCheckout && isQrisMethod ? 'QRIS' : instructions.payment_method_label
+    : 'Pembayaran';
   const checkoutRedirectUrl = instructions?.checkout_url
     ? sanitizeCheckoutRedirectUrl(instructions.checkout_url)
     : null;
@@ -125,9 +135,7 @@ export default function Checkout() {
     useTotalPriceEstimate: !isPublicSupportCheckout || Boolean(instructions?.qr_string),
   });
   const displayedAmount = amountDisplay.amount;
-  const amountDisplayLabel = isPublicSupportCheckout && !instructions?.qr_string
-    ? 'Nominal dukungan Trakteer'
-    : amountDisplay.label;
+  const amountDisplayLabel = isPublicSupportCheckout ? 'Nominal dukungan' : amountDisplay.label;
 
   function downloadPaymentQr() {
     const qrCanvas = qrCanvasRef.current;
@@ -193,7 +201,7 @@ export default function Checkout() {
       context.textAlign = 'center';
       context.textBaseline = 'middle';
       context.fillStyle = '#c0d4e3';
-      const downloadCaption = isQrisMethod ? 'Scan QRIS untuk membayar' : `Scan ${paymentMethodLabel} untuk membayar`;
+      const downloadCaption = isQrisMethod ? 'Pindai QRIS untuk membayar' : `Pindai ${paymentMethodLabel} untuk membayar`;
       context.fillText(downloadCaption, width / 2, y + captionHeight / 2, width - padding * 2);
 
       context.lineWidth = 5;
@@ -229,22 +237,22 @@ export default function Checkout() {
   return <main className="checkout-page">
     <header className="checkout-header">
       <div className="checkout-header-brand">
-        <a className="checkout-brand" href="/cgs_payment_hub.html" aria-label="Bridge CGS Pay Payment Hub">
+        <a className="checkout-brand" href="/cgs_payment_hub.html" aria-label="Beranda BRIDGE CGS PAY">
           <span className="checkout-brand-wordmark" aria-hidden="true"><span>BRIDGE</span><strong>CGSPAY</strong></span>
         </a>
-        <div className="checkout-header-tagline" aria-label="One bridge. Many payments.">
-          <span>ONE BRIDGE.</span><strong>MANY PAYMENTS.</strong>
+        <div className="checkout-header-tagline" aria-label="Satu penghubung, beragam metode pembayaran.">
+          <span>SATU PENGHUBUNG.</span><strong>BERAGAM PEMBAYARAN.</strong>
         </div>
       </div>
-      <span className="checkout-secure"><LockKeyhole size={14} /> SECURE CHECKOUT</span>
+      <span className="checkout-secure"><LockKeyhole size={14} /> PEMBAYARAN AMAN</span>
     </header>
     <section className="checkout-card">
       <div className="checkout-topline">
         <span>PAY.CGS.MY.ID</span>
-        <span className="checkout-topline-badge"><ShieldCheck size={13} /> CGS CHECKOUT</span>
+        <span className="checkout-topline-badge"><ShieldCheck size={13} /> PEMBAYARAN CGS PAY</span>
       </div>
-      {loading && !info ? <div className="checkout-loading"><RefreshCw size={19} className="spin" /><span>Memuat detail checkout…</span></div>
-        : error && !info ? <div className="checkout-error"><AlertTriangle size={20} /><strong>Checkout tidak tersedia</strong><span>{error}</span></div>
+      {loading && !info ? <div className="checkout-loading"><RefreshCw size={19} className="spin" /><span>Memuat informasi pembayaran…</span></div>
+        : error && !info ? <div className="checkout-error"><AlertTriangle size={20} /><strong>Pembayaran tidak tersedia</strong><span>{error}</span></div>
           : info ? <>
             <div className="checkout-merchant">
               <div className={`merchant-logo ${showApplicationIcon ? 'merchant-logo--image' : ''} ${applicationIconUrl === '/bridge-cgspay-logo.png' ? 'merchant-logo--bridge' : ''}`} aria-hidden="true">
@@ -252,56 +260,56 @@ export default function Checkout() {
                   ? <img src={applicationIconUrl} alt="" decoding="async" onError={() => setFailedApplicationIconUrl(applicationIconUrl)} />
                   : <span>{applicationInitials(info.application_name)}</span>}
               </div>
-              <div><span>PEMBAYARAN UNTUK</span><strong>{info.application_name}</strong></div>
+              <div><span>PEMBAYARAN UNTUK</span><strong>{isPublicSupportCheckout ? 'Dukungan @lanteraku' : info.application_name}</strong></div>
             </div>
             <div className="checkout-amount">
               <span>{amountDisplayLabel}</span>
               <strong>{formatCurrency(displayedAmount, info.currency)}</strong>
               <small>{instructions
-                ? `${instructions.payment_method_label} · ${instructions.qr_string
-                  ? 'nominal akhir terlihat setelah scan'
+                ? `${displayPaymentMethodLabel} · ${instructions.qr_string
+                  ? 'pindai kode QR untuk membayar'
                   : providerCheckoutMode === 'gateway'
-                    ? `lanjutkan melalui ${gatewayLabel(instructions.gateway) || 'provider'} terverifikasi`
-                    : 'ikuti instruksi pembayaran'}`
-                : info.description || 'Pembayaran melalui BRIDGE CGS PAY'}</small>
+                    ? 'lanjutkan ke halaman pembayaran'
+                    : 'ikuti petunjuk pembayaran'}`
+                : isPublicSupportCheckout ? 'Dukungan melalui Trakteer untuk @lanteraku' : info.description || 'Pembayaran melalui BRIDGE CGS PAY'}</small>
             </div>
             {(!isPending || providerCheckoutMode !== 'qr') && <div className={`checkout-status ${isPaid ? 'checkout-status--paid' : isPending ? 'checkout-status--pending' : 'checkout-status--closed'}`}>
               {isPaid ? <CheckCircle2 size={20} /> : isPending ? <Clock3 size={20} /> : <AlertTriangle size={20} />}
               <div>
-                <strong>{isPaid ? 'Pembayaran terverifikasi' : isPending ? 'Menunggu konfirmasi pembayaran' : `Checkout ${info.status.toLowerCase()}`}</strong>
+                <strong>{isPaid ? 'Pembayaran berhasil dikonfirmasi' : isPending ? 'Menunggu pembayaran' : closedPaymentStatusLabel(info.status)}</strong>
                 <span>{isPaid
-                  ? `PAID diverifikasi ${formatDate(info.paid_at)}.`
+                  ? `Pembayaran dikonfirmasi pada ${formatDate(info.paid_at)}.`
                   : isPending
-                    ? 'Status diperbarui otomatis setelah pembayaran terkonfirmasi dan detail transaksi cocok.'
-                    : 'Order ini tidak lagi menerima pembayaran.'}</span>
+                    ? 'Status akan diperbarui otomatis setelah pembayaran dikonfirmasi.'
+                    : 'Pembayaran ini sudah tidak dapat dilanjutkan.'}</span>
               </div>
             </div>}
             {isPending && <div className="provider-notice">
               <div className="notice-icon"><LockKeyhole size={17} /></div>
               <div>
                 <strong>{providerCheckoutMode === 'qr'
-                  ? 'Instruksi pembayaran tersedia'
+                  ? isQrisMethod ? 'QRIS siap digunakan' : 'Kode QR siap digunakan'
                   : providerCheckoutMode === 'gateway'
-                    ? 'Checkout gateway tersedia'
-                    : 'Instruksi pembayaran belum tersedia'}</strong>
+                    ? 'Pembayaran tersedia'
+                    : 'Petunjuk pembayaran belum tersedia'}</strong>
                 <p>{providerCheckoutMode === 'qr'
-                  ? 'Scan QR dari aplikasi pembayaran yang didukung. Anda tetap di halaman BRIDGE CGS PAY; status diperbarui otomatis setelah pembayaran terverifikasi.'
+                  ? `${isQrisMethod ? 'Pindai kode QRIS dengan aplikasi pembayaran Anda.' : 'Pindai kode QR dengan aplikasi pembayaran yang sesuai.'} Status akan diperbarui setelah pembayaran dikonfirmasi.`
                   : providerCheckoutMode === 'gateway'
-                    ? 'Lanjutkan melalui halaman gateway terverifikasi yang dibuka di tab baru. Checkout CGS tetap terbuka untuk memeriksa status; status PAID hanya berasal dari webhook terautentikasi.'
+                    ? 'Lanjutkan pembayaran melalui halaman resmi penyedia. Halaman ini akan tetap terbuka untuk memperbarui status.'
                     : isPublicSupportCheckout
-                        ? 'QRIS inline belum tersedia untuk checkout ini. Tidak ada Snap, embed, atau redirect yang ditampilkan; kembali dan buat checkout QRIS baru.'
-                        : 'Sesi pembayaran belum siap ditampilkan di checkout CGS. Segarkan halaman atau hubungi aplikasi penerima.'}</p>
+                        ? 'Kode QRIS belum dapat ditampilkan. Silakan kembali ke halaman dukungan dan coba lagi beberapa saat lagi.'
+                        : 'Petunjuk pembayaran belum tersedia. Muat ulang halaman atau hubungi pihak aplikasi penerima.'}</p>
               </div>
             </div>}
             {isPending && instructions && <div className="provider-instructions">
               <div className="checkout-methods">
                 <div className="checkout-method-row">
                   <span className="checkout-method-icon checkout-method-icon--brand"><PaymentMethodLogo methodId={instructions.payment_method} label={instructions.payment_method_label} groupLabel={instructions.payment_method_group} className="checkout-method-logo" /></span>
-                  <span className="checkout-method-copy"><small>METODE PEMBAYARAN</small><strong>{instructions.payment_method_label}</strong></span>
+                  <span className="checkout-method-copy"><small>METODE PEMBAYARAN</small><strong>{displayPaymentMethodLabel}</strong></span>
                 </div>
-                {gatewayLabel(instructions.gateway) && <div className="checkout-method-row">
-                  <span className="checkout-method-icon checkout-method-icon--gateway">{isPublicSupportCheckout ? <ShieldCheck size={17} /> : <ArrowUpRight size={18} />}</span>
-                  <span className="checkout-method-copy"><small>GATEWAY PEMBAYARAN</small><strong>{gatewayLabel(instructions.gateway)}</strong></span>
+                {!isPublicSupportCheckout && gatewayLabel(instructions.gateway) && <div className="checkout-method-row">
+                  <span className="checkout-method-icon checkout-method-icon--gateway"><ArrowUpRight size={18} /></span>
+                  <span className="checkout-method-copy"><small>PENYEDIA PEMBAYARAN</small><strong>{gatewayLabel(instructions.gateway)}</strong></span>
                 </div>}
               </div>
               {amountDisplay.showTrakteerPreview && instructions.estimated_fee !== null && instructions.estimated_fee > 0 &&
@@ -317,14 +325,14 @@ export default function Checkout() {
                   <div className="checkout-qr-brand">
                     <img src="/bridge-cgspay-wordmark-glow.webp" alt="BRIDGE CGS PAY" />
                   </div>
-                  <div className={`checkout-qris-logo ${isQrisMethod ? 'checkout-qris-logo--qris' : 'checkout-qris-logo--alternate'}`} role="img" aria-label={instructions.payment_method_label}>
-                    <span>{isQrisMethod ? <QrCode size={16} aria-hidden="true" /> : <CreditCard size={15} aria-hidden="true" />}</span><strong>{instructions.payment_method_label}</strong>
+                  <div className={`checkout-qris-logo ${isQrisMethod ? 'checkout-qris-logo--qris' : 'checkout-qris-logo--alternate'}`} role="img" aria-label={displayPaymentMethodLabel}>
+                    <span>{isQrisMethod ? <QrCode size={16} aria-hidden="true" /> : <CreditCard size={15} aria-hidden="true" />}</span><strong>{displayPaymentMethodLabel}</strong>
                   </div>
                   <div className="checkout-qr-code">
                     {/* Keep the provider payload unmodified; branding stays outside the QR matrix. */}
-                    <QRCodeCanvas ref={qrCanvasRef} value={instructions.qr_string} size={300} level="M" includeMargin title={`Kode QR ${instructions.payment_method_label} untuk pembayaran`} />
+                    <QRCodeCanvas ref={qrCanvasRef} value={instructions.qr_string} size={300} level="M" includeMargin title={`Kode QR ${displayPaymentMethodLabel} untuk pembayaran`} />
                   </div>
-                  <small className="checkout-qr-caption">Scan QR menggunakan aplikasi pembayaran yang didukung.</small>
+                  <small className="checkout-qr-caption">{isQrisMethod ? 'Pindai kode QRIS dengan aplikasi pembayaran Anda.' : 'Pindai kode menggunakan aplikasi pembayaran yang didukung.'}</small>
                   <button className="button button--secondary checkout-qr-download" type="button" onClick={downloadPaymentQr}>
                     <Download size={15} /> Unduh QR
                   </button>
@@ -332,18 +340,18 @@ export default function Checkout() {
                 </div>
                 : providerCheckoutMode === 'gateway' && genericGatewayUrl
                     ? <a className="button button--primary provider-pay-link" href={genericGatewayUrl} target="_blank" rel="noopener noreferrer" referrerPolicy="no-referrer">
-                      <ArrowUpRight size={16} /> Lanjutkan via {isPublicSupportCheckout ? instructions.payment_method_label : gatewayLabel(instructions.gateway) || 'gateway pembayaran'}
+                      <ArrowUpRight size={16} /> Lanjutkan ke halaman pembayaran
                     </a>
                     : <p className="provider-total-note">{isPublicSupportCheckout
-                      ? 'QRIS inline resmi belum tersedia. Snap, embed, dan redirect tidak ditampilkan dalam mode Custom Native UI.'
-                      : 'Instruksi QR atau tautan gateway terverifikasi belum tersedia. Jangan membayar melalui tautan yang tidak tercantum di halaman ini.'}</p>}
+                      ? 'Kode QRIS belum dapat ditampilkan. Silakan kembali ke halaman dukungan dan coba lagi nanti.'
+                      : 'Petunjuk pembayaran belum tersedia. Jangan melanjutkan melalui tautan yang tidak tercantum pada halaman ini.'}</p>}
               {instructions.qr_string && <div className="checkout-payment-tip">
                 <CircleHelp size={19} />
                 <span>{amountDisplay.source === 'qr'
                   ? isQrisMethod
-                    ? 'Nominal pada QRIS menjadi acuan pembayaran. Periksa instruksi akhir di aplikasi sebelum konfirmasi.'
-                    : `Nominal tertanam pada QR ${instructions.payment_method_label} menjadi acuan. Periksa jumlah sebelum konfirmasi.`
-                  : 'Scan QR dan periksa jumlah yang ditampilkan di aplikasi pembayaran sebelum menyetujui.'}</span>
+                    ? 'Nominal pada QRIS menjadi acuan pembayaran. Pastikan jumlah di aplikasi sudah sesuai sebelum membayar.'
+                    : `Nominal pada kode QR ${displayPaymentMethodLabel} menjadi acuan. Pastikan jumlah sudah sesuai sebelum membayar.`
+                  : 'Pindai kode QR dan periksa jumlah pada aplikasi pembayaran sebelum menyetujui.'}</span>
               </div>}
               {!isPublicSupportCheckout && !instructions.qr_string && instructions.total_price !== null &&
                 <small className="provider-total-note">Total ini merupakan perkiraan; ikuti jumlah akhir yang ditampilkan halaman pembayaran sebelum membayar.</small>}
@@ -353,19 +361,19 @@ export default function Checkout() {
             </div>}
             <div className="checkout-details">
               <div><span className="checkout-detail-label"><FileText size={16} /> Kode referensi</span><code>{info.reference_code}</code></div>
-              <div><span className="checkout-detail-label"><ShoppingCart size={16} /> Order</span><code>{info.order_id}</code></div>
+              <div><span className="checkout-detail-label"><ShoppingCart size={16} /> Nomor transaksi</span><code>{info.order_id}</code></div>
               <div><span className="checkout-detail-label"><CalendarDays size={16} /> Kedaluwarsa</span><span>{formatDate(info.expires_at)}</span></div>
             </div>
             {error && <p className="checkout-inline-error"><AlertTriangle size={14} /> {error}</p>}
             <div className="checkout-footer">
-              <span><ShieldCheck size={14} /> Status lunas hanya ditetapkan setelah notifikasi pembayaran terverifikasi dan seluruh detail transaksi cocok.</span>
+              <span><ShieldCheck size={14} /> Status pembayaran diperbarui setelah konfirmasi diterima dari penyedia pembayaran.</span>
               <button className="button button--secondary" onClick={() => { setLoading(true); void refresh(); }} disabled={loading}>
                 <RefreshCw size={14} className={loading ? 'spin' : ''} /> Perbarui status
               </button>
             </div>
-            {checkedAt && <div className="checkout-checked">Terakhir diperiksa {formatDate(checkedAt)}</div>}
+            {checkedAt && <div className="checkout-checked">Terakhir diperbarui {formatDate(checkedAt)}</div>}
           </> : null}
     </section>
-    <footer className="checkout-legal"><span>BRIDGE CGS PAY</span><span>Secure · Reliable · Connected</span><span>Order ID tidak membuktikan pembayaran</span></footer>
+    <footer className="checkout-legal"><span>BRIDGE CGS PAY</span><span>Pembayaran digital yang terhubung</span><span>Nomor referensi bukan bukti keberhasilan pembayaran</span></footer>
   </main>;
 }
