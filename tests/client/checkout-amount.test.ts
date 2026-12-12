@@ -11,7 +11,7 @@ describe('checkout amount display', () => {
       qr_string: 'encoded-qr',
     }, 2000)).toEqual({
       amount: 2117,
-      label: 'Nominal tertanam di QRIS',
+      label: 'Nominal pada QRIS',
       source: 'qr',
       showTrakteerPreview: false,
       qrDifference: 117,
@@ -26,7 +26,7 @@ describe('checkout amount display', () => {
       qr_string: 'encoded-gopay-qr',
     }, 5000)).toMatchObject({
       amount: 5000,
-      label: 'Nominal tertanam di QR GoPay',
+      label: 'Nominal pada kode QR GoPay',
       source: 'qr',
     });
   });
@@ -38,7 +38,7 @@ describe('checkout amount display', () => {
       qr_string: 'static-qr',
     }, 5000)).toEqual({
       amount: 5250,
-      label: 'Perkiraan total transfer',
+      label: 'Perkiraan total pembayaran',
       source: 'estimate',
       showTrakteerPreview: true,
       qrDifference: null,
@@ -68,7 +68,7 @@ describe('checkout amount display', () => {
       qr_string: 'static-qr',
     }, 5000)).toEqual({
       amount: 5000,
-      label: 'Nominal transaksi · periksa saat scan',
+      label: 'Nominal pembayaran · periksa saat memindai',
       source: 'transaction',
       showTrakteerPreview: false,
       qrDifference: null,

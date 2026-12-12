@@ -35,8 +35,8 @@ export function resolveCheckoutAmount(
         id: instructions.payment_method ?? '',
         label: instructions.payment_method_label ?? '',
       })
-        ? 'Nominal tertanam di QRIS'
-        : `Nominal tertanam di QR ${instructions?.payment_method_label || 'pembayaran'}`,
+        ? 'Nominal pada QRIS'
+        : `Nominal pada kode QR ${instructions?.payment_method_label || 'pembayaran'}`,
       source: 'qr',
       showTrakteerPreview: false,
       qrDifference: qrAmount - transactionAmount,
@@ -46,7 +46,7 @@ export function resolveCheckoutAmount(
   if (typeof totalPrice === 'number' && Number.isSafeInteger(totalPrice) && totalPrice > 0) {
     return {
       amount: totalPrice,
-      label: 'Perkiraan total transfer',
+      label: 'Perkiraan total pembayaran',
       source: 'estimate',
       showTrakteerPreview: true,
       qrDifference: null,
@@ -54,7 +54,7 @@ export function resolveCheckoutAmount(
   }
   return {
     amount: transactionAmount,
-    label: instructions?.qr_string ? 'Nominal transaksi · periksa saat scan' : 'Nominal pembayaran',
+    label: instructions?.qr_string ? 'Nominal pembayaran · periksa saat memindai' : 'Nominal pembayaran',
     source: 'transaction',
     showTrakteerPreview: false,
     qrDifference: null,
