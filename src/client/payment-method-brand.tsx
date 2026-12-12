@@ -127,10 +127,3 @@ export function PaymentMethodName({
     title={name}
   ><img src="/qris-brand-logo.webp" alt="" decoding="async" /></span>;
 }
-
-export function PaymentMethodCopy({ text }: { text: string }) {
-  const parts = text.split(/(QRIS)/gi);
-  return <>{parts.map((part, index) => part.toUpperCase() === 'QRIS'
-    ? <PaymentMethodName key={index} methodId="qris" label="QRIS" className="payment-method-mention-name" />
-    : part)}</>;
-}

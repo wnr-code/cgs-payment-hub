@@ -39,13 +39,8 @@
 }
 .payment-method-name--qris img { display: block; width: 100%; height: 100%; object-fit: contain; }
 .payment-method-name--qris.checkout-method-name { width: 88px; height: 28px; }
-.payment-method-name--qris.payment-method-mention-name { width: 42px; height: 14px; padding: 1px; border: 0; border-radius: 3px; background: #fff; box-shadow: 0 1px 3px rgba(12, 32, 58, .12); vertical-align: -.18em; }
-.payment-method-name--qris.support-method-default-name { width: 42px; height: 14px; padding: 1px; border: 0; border-radius: 3px; background: #fff; box-shadow: 0 1px 3px rgba(12, 32, 58, .12); }
-.payment-method-name--qris.support-unit-method-name { width: 38px; height: 13px; padding: 1px; border: 0; border-radius: 3px; background: #fff; box-shadow: 0 1px 3px rgba(12, 32, 58, .12); }
-.payment-method-name--qris.support-flow-qris-name { width: 31px; height: 11px; padding: 1px; border: 0; border-radius: 3px; background: #fff; box-shadow: 0 1px 3px rgba(12, 32, 58, .12); }
 .payment-method-name--qris.support-method-option-name { width: 55px; height: 18px; }
 .payment-method-name--qris.public-method-name-logo { width: 76px; height: 24px; }
-.payment-method-name--qris.public-method-kind-name { width: 44px; height: 15px; padding: 1px; border: 0; border-radius: 3px; background: #fff; box-shadow: 0 1px 3px rgba(12, 32, 58, .12); }
 .payment-method-logo--gopay { border-color: rgba(53, 157, 255, .35); color: #0879db; background: linear-gradient(145deg, #f7fcff, #e2f3ff); }
 .payment-method-logo--shopeepay { border-color: rgba(238, 77, 45, .3); color: #e8452c; background: linear-gradient(145deg, #fff8f5, #ffe7dd); }
 .payment-method-logo--ovo { border-color: rgba(107, 78, 171, .34); color: #56358e; background: linear-gradient(145deg, #f8f4ff, #e9e0ff); }
@@ -64,6 +59,5 @@
 .payment-method-logo--bank-transfer { border-color: rgba(89, 154, 209, .28); color: #3a82bc; background: linear-gradient(145deg, #f6fbff, #e1f0fb); }
 .payment-method-logo--generic { border-color: rgba(117, 148, 176, .2); color: #6eb9dc; background: linear-gradient(145deg, #f3f9fc, #dbeaf1); }
 
-.support-method-logo { box-shadow: 0 6px 14px rgba(0, 0, 0, .16), inset 0 1px rgba(255, 255, 255, .7); }
 .checkout-method-logo { width: 34px; height: 34px; flex-basis: 34px; border-radius: 10px; }
 .checkout-method-logo .payment-method-logo-wordmark { font-size: 8px; }

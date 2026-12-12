@@ -16,6 +16,8 @@ describe('public Support page copy', () => {
     expect(visibleText).toContain('Dalam rencana');
     expect(visibleText).toContain('Aplikasi terdaftar');
     expect(visibleText).toContain('Dukungan Pengembang');
+    expect(visibleText).toContain('Bayar melalui QRIS');
+    expect(markup).not.toContain('qris-brand-logo.webp');
     expect(visibleText).not.toMatch(/\b(?:payment intent|intent|webhook|settlement|payload|gateway|API|native|inline|PAID|Developer hub|Support Developers)\b/i);
   });
 
@@ -32,8 +34,7 @@ describe('public Support page copy', () => {
     expect(visualMarkup).toContain('Trakteer');
     expect(visualMarkup).toContain('QRIS');
     expect(visualMarkup).toContain('Konfirmasi kembali ke Bridge CGS Pay');
-    expect(visualMarkup).toContain('src="/qris-brand-logo.webp"');
-    expect(visualMarkup).toContain('role="img" aria-label="QRIS"');
+    expect(visualMarkup).not.toContain('<img');
     expect(visualMarkup).not.toContain('support-logo-fragment');
   });
 });
