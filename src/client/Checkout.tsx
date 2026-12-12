@@ -1,6 +1,6 @@
-import { useCallback, useEffect, useRef, useState } from 'react';
-import { QRCodeCanvas } from 'qrcode.react';
+import { forwardRef, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { AlertTriangle, ArrowUpRight, CalendarDays, CheckCircle2, CircleHelp, Clock3, CreditCard, Download, FileText, LockKeyhole, RefreshCw, ShieldCheck, ShoppingCart } from 'lucide-react';
+import { createQrModuleMatrix, drawModernQr, type QrErrorCorrectionLevel } from './checkout-qr';
 import { resolveCheckoutAmount } from './checkout-amount';
 import { PaymentMethodLogo } from './payment-method-brand';
 import { sanitizeCheckoutRedirectUrl } from './checkout-redirect';
@@ -69,6 +69,30 @@ function formatDate(value: string | null) {
   const date = new Date(value);
   return Number.isNaN(date.getTime()) ? value : new Intl.DateTimeFormat('id-ID', { dateStyle: 'medium', timeStyle: 'short' }).format(date);
 }
+
+const ModernQrCanvas = forwardRef<HTMLCanvasElement, {
+  value: string;
+  size: number;
+  level: QrErrorCorrectionLevel;
+  title: string;
+}>(function ModernQrCanvas({ value, size, level, title }, forwardedRef) {
+  const canvasRef = useRef<HTMLCanvasElement | null>(null);
+  const matrix = useMemo(() => createQrModuleMatrix(value, level), [value, level]);
+  const setCanvasRef = useCallback((canvas: HTMLCanvasElement | null) => {
+    canvasRef.current = canvas;
+    if (typeof forwardedRef === 'function') forwardedRef(canvas);
+    else if (forwardedRef) forwardedRef.current = canvas;
+  }, [forwardedRef]);
+
+  useEffect(() => {
+    const canvas = canvasRef.current;
+    const context = canvas?.getContext('2d');
+    if (!canvas || !context) return;
+    drawModernQr(context, matrix, size);
+  }, [matrix, size]);
+
+  return <canvas ref={setCanvasRef} width={size} height={size} role="img" aria-label={title} title={title} />;
+});
 
 function applicationInitials(name: string) {
   return name.trim().split(/\s+/).filter(Boolean).slice(0, 2).map((part) => [...part][0]?.toUpperCase() ?? '').join('') || 'APP';
@@ -363,8 +387,8 @@ export default function Checkout() {
                     <span><CreditCard size={15} aria-hidden="true" /></span><strong>{displayPaymentMethodLabel}</strong>
                   </div>}
                   <div className="checkout-qr-code">
-                    {/* The center logo is visual only; QRCodeCanvas still encodes the provider's exact payload. */}
-                    <QRCodeCanvas ref={qrCanvasRef} value={instructions.qr_string} size={300} level={isQrisMethod ? 'H' : 'M'} includeMargin title={`Kode QR ${displayPaymentMethodLabel} untuk pembayaran`} />
+                    {/* Rounded two-tone modules keep the provider payload intact; the center logo remains a visual-only overlay. */}
+                    <ModernQrCanvas ref={qrCanvasRef} value={instructions.qr_string} size={600} level={isQrisMethod ? 'H' : 'M'} title={`Kode QR ${displayPaymentMethodLabel} untuk pembayaran`} />
                     {isQrisMethod && <span className="checkout-qr-center-logo" aria-hidden="true">
                       <img ref={qrisCenterLogoRef} src="/qris-center-logo.webp" alt="" decoding="async" />
                     </span>}
