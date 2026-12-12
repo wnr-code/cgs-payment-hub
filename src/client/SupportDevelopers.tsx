@@ -2,7 +2,7 @@ import { useEffect, useMemo, useRef, useState, type FormEvent } from 'react';
 import { createSupportPaymentIntent } from './support-payment';
 import { getPaymentMethodBrand, PaymentMethodLogo } from './payment-method-brand';
 import { supportQuickUnitCounts } from './support-unit-options';
-import SupportProviderTeasers from './SupportProviderTeasers';
+import SupportAvailability from './SupportAvailability';
 import {
   ArrowLeft,
   ArrowRight,
@@ -382,7 +382,7 @@ export default function SupportDevelopers() {
           </div>
         </section>
 
-        <SupportProviderTeasers />
+        <SupportAvailability />
 
         <section className="support-payment-note" aria-label="Informasi pembayaran">
           <span className="support-note-icon"><CircleHelp className="support-icon-float support-icon-float--blue" size={19} /></span>

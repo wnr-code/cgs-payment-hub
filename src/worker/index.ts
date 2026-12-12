@@ -3,6 +3,7 @@ import { createApplication, configureTrakteerConnector, deleteApplication, getAd
 import { HttpError } from './errors';
 import { getAssetLinks } from './assetlinks';
 import { serveApplicationIcon } from './application-icon';
+import { listPublicApplications } from './public-applications';
 import { errorResponse, jsonResponse, requestId as getRequestId, withSecurityHeaders } from './http';
 import { createPayment, getCheckoutInfo, getOrderStatus, getPayment, listAppPayments } from './payments';
 import { createPublicSupportPayment, getPublicSupportInfo } from './support';
@@ -17,7 +18,7 @@ async function serveAsset(request: Request, env: Env, pathname?: string): Promis
   if (!env.ASSETS) throw new HttpError(503, 'assets_not_configured', 'Static asset binding ASSETS belum dikonfigurasi.');
   const assetUrl = new URL(pathname ?? new URL(request.url).pathname, request.url);
   const assetRequest = new Request(assetUrl, request);
-  return withSecurityHeaders(await env.ASSETS.fetch(assetRequest), assetUrl.pathname);
+  return withSecurityHeaders(await env.ASSETS.fetch(assetRequest));
 }
 
 function decodePathSegment(value: string): string {
@@ -126,6 +127,11 @@ async function route(request: Request, env: Env, executionContext: ExecutionCont
   if (orderMatch) {
     if (method !== 'GET') throw new HttpError(405, 'method_not_allowed', 'Gunakan GET.');
     return getOrderStatus(request, env, decodePathSegment(orderMatch[1]));
+  }
+
+  if (path === '/api/v1/public/applications') {
+    if (method !== 'GET') throw new HttpError(405, 'method_not_allowed', 'Gunakan GET.');
+    return listPublicApplications(env);
   }
 
   const applicationIconMatch = path.match(/^\/api\/v1\/public\/applications\/([^/]+)\/icon$/);
