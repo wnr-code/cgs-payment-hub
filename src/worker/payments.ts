@@ -540,7 +540,7 @@ export async function getCheckoutInfo(env: Env, token: string): Promise<Record<s
     description: row.description,
     application_name: row.application_name,
     application_icon_url: row.application_id === PUBLIC_SUPPORT_APPLICATION_ID
-      ? '/bridge-cgspay-logo.png'
+      ? '/bridge-cgspay-profile.webp'
       : typeof row.application_website_url === 'string' && row.application_website_url &&
         typeof row.application_updated_at === 'string'
         ? `/api/v1/public/applications/${encodeURIComponent(String(row.application_id))}/icon?v=${encodeURIComponent(row.application_updated_at)}`
