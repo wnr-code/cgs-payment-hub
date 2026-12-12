@@ -92,7 +92,8 @@ async function route(request: Request, env: Env, executionContext: ExecutionCont
 
   if (path === '/api/v1/payment-methods') {
     if (method !== 'GET') throw new HttpError(405, 'method_not_allowed', 'Gunakan GET.');
-    return jsonResponse({ data: await listTrakteerPaymentMethods(reqId) });
+    const includeUnavailable = new URL(request.url).searchParams.get('include_unavailable') === 'true';
+    return jsonResponse({ data: await listTrakteerPaymentMethods(reqId, includeUnavailable) });
   }
   if (path === '/api/v1/public/support/info') {
     if (method !== 'GET') throw new HttpError(405, 'method_not_allowed', 'Gunakan GET.');

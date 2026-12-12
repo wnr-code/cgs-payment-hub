@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { isQrisPaymentMethod, paymentMethodCategoryLabel } from './payment-method-labels';
 import {
   Activity,
@@ -52,6 +52,7 @@ interface Summary {
 interface PublicPaymentMethod {
   id: string;
   label: string;
+  status: 'available' | 'disabled';
   description: string;
   group_label: string;
   gateway: string | null;
@@ -1182,7 +1183,7 @@ bubblewrap build
           <summary><span><strong>Endpoint aplikasi pihak ketiga</strong><small>Server-to-server · autentikasi Bearer</small></span><ChevronDown size={17} /></summary>
           <div className="docs-section-body">
             <p className="docs-callout">Gunakan API key aplikasi melalui <code>Authorization: Bearer …</code> dari backend. Body menentukan amount dalam IDR; <code>app_id</code> opsional dan bila dikirim harus cocok dengan API key.</p>
-            <DocBlock method="GET" path="/api/v1/payment-methods" note="Ambil metode Trakteer yang tersedia saat ini sebelum menampilkan pilihan pembayaran." code={`curl --fail-with-body https://pay.cgs.my.id/api/v1/payment-methods`} onCopy={copy} copied={copied} />
+            <DocBlock method="GET" path="/api/v1/payment-methods" note="Secara default, endpoint hanya mengembalikan metode dengan status available. Tambahkan ?include_unavailable=true untuk melihat metode disabled berlabel tidak tersedia; jangan tawarkan metode disabled sebagai pilihan checkout." code={`curl --fail-with-body 'https://pay.cgs.my.id/api/v1/payment-methods?include_unavailable=true'`} onCopy={copy} copied={copied} />
             <DocBlock method="POST" path="/api/v1/payments/create" note="Buat intent dan checkout URL CGS. Idempotency-Key stabil per order (8–128 karakter ASCII tanpa spasi) dan berlaku 48 jam; retry harus memakai key + body yang sama. external_reference non-null tetap unik per app. amount harus IDR integer; rounding hanya menerima nilai up." code={`curl --fail-with-body -X POST https://pay.cgs.my.id/api/v1/payments/create \\
   -H 'Authorization: Bearer <CGS_APP_API_KEY>' \\
   -H 'Idempotency-Key: order-INV-2026-0042' \\
@@ -1335,25 +1336,41 @@ function LivePaymentMethodsPanel() {
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
   const [checkedAt, setCheckedAt] = useState('');
+  const requestGeneration = useRef(0);
 
   const loadMethods = useCallback(async () => {
+    const generation = ++requestGeneration.current;
     setLoading(true);
     setError('');
+    setMethods([]);
+    setCheckedAt('');
     try {
-      const response = await fetch('/api/v1/payment-methods', { cache: 'no-store' });
+      const response = await fetch('/api/v1/payment-methods?include_unavailable=true', { cache: 'no-store' });
       const payload = await response.json().catch(() => ({})) as {
         data?: unknown;
         error?: { message?: string };
       };
       if (!response.ok) throw new Error(payload.error?.message || `Daftar metode gagal dimuat (${response.status}).`);
       if (!Array.isArray(payload.data)) throw new Error('Respons daftar metode tidak valid.');
-      setMethods(payload.data.filter((item): item is PublicPaymentMethod => Boolean(item && typeof item === 'object' &&
-        typeof (item as PublicPaymentMethod).id === 'string' && typeof (item as PublicPaymentMethod).label === 'string')));
+      const verifiedMethods = payload.data.map((item) => {
+        if (!item || typeof item !== 'object') throw new Error('Status metode tidak dapat diverifikasi dari respons upstream.');
+        const method = item as Partial<PublicPaymentMethod>;
+        if (typeof method.id !== 'string' || typeof method.label !== 'string' ||
+          (method.status !== 'available' && method.status !== 'disabled')) {
+          throw new Error('Status metode tidak dapat diverifikasi dari respons upstream.');
+        }
+        return method as PublicPaymentMethod;
+      });
+      if (generation !== requestGeneration.current) return;
+      setMethods(verifiedMethods);
       setCheckedAt(new Date().toISOString());
     } catch (err) {
+      if (generation !== requestGeneration.current) return;
+      setMethods([]);
+      setCheckedAt('');
       setError(err instanceof Error ? err.message : 'Tidak dapat memeriksa metode pembayaran sekarang.');
     } finally {
-      setLoading(false);
+      if (generation === requestGeneration.current) setLoading(false);
     }
   }, []);
 
@@ -1363,8 +1380,18 @@ function LivePaymentMethodsPanel() {
     return () => window.clearInterval(timer);
   }, [loadMethods]);
 
-  const qrisCount = methods.filter(isQrisPaymentMethod).length;
-  const otherMethodCount = methods.length - qrisCount;
+  const availableMethods = methods.filter((method) => method.status === 'available');
+  const unavailableCount = methods.length - availableMethods.length;
+  const qrisCount = availableMethods.filter(isQrisPaymentMethod).length;
+  const otherMethodCount = availableMethods.length - qrisCount;
+  const summaryStatus = loading ? 'checking' : error ? 'unverified' : availableMethods.length > 0 ? 'available' : 'unavailable';
+  const summaryText = loading
+    ? 'Memeriksa ketersediaan…'
+    : error
+      ? 'Status metode tidak dapat diverifikasi'
+      : availableMethods.length > 0
+        ? `${availableMethods.length} metode dilaporkan tersedia`
+        : 'Tidak ada metode dilaporkan tersedia';
   return <section className="panel public-methods-panel" aria-labelledby="public-methods-title" aria-busy={loading}>
     <div className="panel-heading panel-heading--wrap public-methods-heading">
       <div className="public-methods-heading-copy"><span className="eyebrow">STATUS METODE · UPSTREAM</span><h3 id="public-methods-title">Metode pembayaran</h3></div>
@@ -1374,29 +1401,33 @@ function LivePaymentMethodsPanel() {
     </div>
     <div className="public-methods-summary" aria-live="polite">
       <div className="public-methods-summary-count">
-        <strong>{loading && methods.length === 0 ? 'Memeriksa ketersediaan…' : methods.length > 0 ? `${methods.length} metode dilaporkan tersedia` : 'Belum ada metode dilaporkan tersedia'}</strong>
-        {methods.length > 0 && <span>{qrisCount} QRIS · {otherMethodCount} metode lainnya</span>}
+        <strong className={`public-methods-summary-status public-methods-summary-status--${summaryStatus}`}>{summaryText}</strong>
+        {!loading && !error && methods.length > 0 && <span>{qrisCount} QRIS · {otherMethodCount} metode lainnya tersedia{unavailableCount > 0 ? ` · ${unavailableCount} tidak tersedia` : ''}</span>}
       </div>
-      <span className="public-methods-summary-meta">{checkedAt ? `Pembaruan terakhir · ${formatDate(checkedAt)}` : 'Diperbarui berkala'}</span>
+      <span className="public-methods-summary-meta">{error ? 'Pemeriksaan gagal' : checkedAt ? `Pembaruan terakhir · ${formatDate(checkedAt)}` : 'Menunggu pemeriksaan'}</span>
     </div>
-    {error && <p className="public-methods-error" role="status"><AlertTriangle size={14} /> {error}</p>}
+    {error && <p className="public-methods-error" role="status"><WifiOff size={14} /><span><strong>Status upstream tidak dapat diverifikasi; metode tidak ditandai tersedia.</strong> {error}</span></p>}
     {methods.length > 0 ? <div className="public-method-grid">{methods.map((method) => {
       const isQris = isQrisPaymentMethod(method);
-      return <article className="public-method-card" key={method.id}>
+      return <article className={`public-method-card ${method.status === 'disabled' ? 'public-method-card--disabled' : ''}`} key={method.id}>
         <div className="public-method-card-top">
           <strong>{method.label}</strong>
           <span className={`public-method-kind ${isQris ? 'public-method-kind--qris' : 'public-method-kind--alternate'}`}>
             {paymentMethodCategoryLabel(method)}
           </span>
         </div>
+        <span className={`public-method-availability public-method-availability--${method.status}`}>
+          {method.status === 'available' ? <CheckCircle2 size={12} aria-hidden="true" /> : <AlertTriangle size={12} aria-hidden="true" />}
+          {method.status === 'available' ? 'Dilaporkan tersedia' : 'Tidak tersedia'}
+        </span>
         <code>{method.id}</code>
-        <small>{method.gateway === 'xendit' ? 'Xendit' : method.gateway === 'midtrans' ? 'Midtrans' : method.gateway || 'Gateway upstream'}{method.min_price !== null ? ` · minimum ${formatCurrency(method.min_price)}` : ''}</small>
+        <small>{method.gateway === 'xendit' ? 'Xendit' : method.gateway === 'midtrans' ? 'Midtrans' : method.gateway || 'Gateway upstream'}{method.min_price != null ? ` · minimum ${formatCurrency(method.min_price)}` : ''}</small>
         {method.description && <p>{method.description}</p>}
       </article>;
     })}</div>
-      : loading ? <div className="public-methods-loading"><CircleDashed size={17} className="spin" /> Mengambil metode yang tersedia…</div>
-        : !error && <EmptyState title="Belum ada metode tersedia" detail="Upstream belum melaporkan metode pembayaran aktif saat ini." />}
-    <p className="public-methods-caveat">Daftar ini mengikuti status upstream untuk gateway Xendit dan Midtrans. Ketersediaan tidak menjamin checkout berhasil; status PAID tetap menunggu webhook terverifikasi.</p>
+      : loading ? <div className="public-methods-loading"><CircleDashed size={17} className="spin" /> Mengambil status metode…</div>
+        : !error && <EmptyState title="Belum ada metode yang tersedia" detail="Upstream belum melaporkan metode pembayaran aktif saat ini." />}
+    <p className="public-methods-caveat">Daftar ini mengikuti status upstream untuk gateway Xendit dan Midtrans; hanya status <code>available</code> yang dihitung tersedia. Respons gagal ditampilkan sebagai tidak dapat diverifikasi, bukan dianggap tersedia. Ketersediaan tidak menjamin checkout berhasil; status PAID tetap menunggu webhook terverifikasi.</p>
   </section>;
 }
 

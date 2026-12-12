@@ -163,6 +163,7 @@ export const guardedTrakteerFetch: TrakteerFetch = async (input, init) => {
 export interface PublicTrakteerPaymentMethod {
   id: string;
   label: string;
+  status: 'available' | 'disabled';
   description: string;
   group_label: string;
   gateway: string | null;
@@ -373,8 +374,12 @@ function toHttpError(
   );
 }
 
+function isSupportedGatewayMethod(method: TrakteerPaymentMethod): boolean {
+  return !method.login_required && Boolean(method.gateway && PAYMENT_METHODS.has(method.gateway));
+}
+
 function isSupportedMethod(method: TrakteerPaymentMethod): boolean {
-  return method.status === 'available' && !method.login_required && Boolean(method.gateway && PAYMENT_METHODS.has(method.gateway));
+  return method.status === 'available' && isSupportedGatewayMethod(method);
 }
 
 async function paymentMethods(
@@ -388,13 +393,14 @@ async function paymentMethods(
   }
 }
 
-export async function listTrakteerPaymentMethods(requestId?: string): Promise<PublicTrakteerPaymentMethod[]> {
+export async function listTrakteerPaymentMethods(requestId?: string, includeUnavailable = false): Promise<PublicTrakteerPaymentMethod[]> {
   const methods = await paymentMethods('list_payment_methods', requestId);
   return Object.entries(methods)
-    .filter(([, method]) => isSupportedMethod(method))
+    .filter(([, method]) => includeUnavailable ? isSupportedGatewayMethod(method) : isSupportedMethod(method))
     .map(([id, method]) => ({
       id,
       label: method.label,
+      status: method.status,
       description: method.description,
       group_label: method.group_label,
       gateway: method.gateway,
