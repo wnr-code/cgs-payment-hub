@@ -5,6 +5,8 @@ export interface Env {
   ENVIRONMENT?: string;
   ADMIN_API_KEY?: string;
   CHECKOUT_TOKEN_SECRET?: string;
+  /** Public Midtrans Snap client key for the Trakteer-backed Support popup (never a server key). */
+  MIDTRANS_SNAP_CLIENT_KEY?: string;
   CREDENTIALS_ENCRYPTION_KEY?: string;
   TRAKTEER_WEBHOOK_TOKEN?: string;
   /** WNR Central Report Relay app key (Cloudflare Worker secret; never expose client-side). */

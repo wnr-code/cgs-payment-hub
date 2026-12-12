@@ -8,7 +8,7 @@ const checkoutTokenSecret = 'checkout-token-secret-that-is-at-least-32-chars';
 function checkoutEnv(
   instructions: Record<string, unknown>,
   websiteUrl: string | null = null,
-  options: { status?: string; expiresAt?: string; statusAfterExpiry?: string; paidAtAfterExpiry?: string; amount?: number; requestedAmount?: number; applicationId?: string } = {},
+  options: { status?: string; expiresAt?: string; statusAfterExpiry?: string; paidAtAfterExpiry?: string; amount?: number; requestedAmount?: number; applicationId?: string; midtransSnapClientKey?: string } = {},
 ) {
   let currentStatus = options.status ?? 'PENDING';
   let currentPaidAt: string | null = null;
@@ -52,6 +52,7 @@ function checkoutEnv(
   };
   const env = {
     CHECKOUT_TOKEN_SECRET: checkoutTokenSecret,
+    MIDTRANS_SNAP_CLIENT_KEY: options.midtransSnapClientKey,
     'bin-pay': database,
   } as unknown as Env;
   return env;
@@ -171,6 +172,40 @@ describe('public checkout response', () => {
       payment_instructions: null,
     });
     expect(JSON.stringify(blocked)).not.toContain('evil.example');
+  });
+
+  it('returns the Snap token and matching public client key only for an active Support checkout', async () => {
+    const gatewayUrl = 'https://app.midtrans.com/snap/v4/redirection/snap-bank-session#/bank-transfer/other-va';
+    const support = await getCheckoutInfo(checkoutEnv({
+      provider: 'trakteer',
+      gateway: 'midtrans',
+      payment_method: 'bank_transfer',
+      payment_method_label: 'Bank Transfer',
+      amount: 5000,
+      requested_amount: 5000,
+      checkout_url: gatewayUrl,
+      qr_string: null,
+    }, null, {
+      applicationId: PUBLIC_SUPPORT_APPLICATION_ID,
+      midtransSnapClientKey: 'Mid-client-public_test_key_123',
+    }), 'support-bank-checkout-token');
+    const otherApp = await getCheckoutInfo(checkoutEnv({
+      provider: 'trakteer',
+      gateway: 'midtrans',
+      payment_method: 'bank_transfer',
+      payment_method_label: 'Bank Transfer',
+      amount: 5000,
+      requested_amount: 5000,
+      checkout_url: gatewayUrl,
+      qr_string: null,
+    }, null, { midtransSnapClientKey: 'Mid-client-public_test_key_123' }), 'regular-app-checkout-token');
+
+    expect(support.midtrans_snap).toEqual({
+      token: 'snap-bank-session',
+      client_key: 'Mid-client-public_test_key_123',
+      environment: 'production',
+    });
+    expect(otherApp.midtrans_snap).toBeNull();
   });
 
   it('returns only exact allowlisted gateway URLs for a pending non-QRIS checkout', async () => {

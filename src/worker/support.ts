@@ -1,4 +1,5 @@
 import { HttpError } from './errors';
+import { hasMidtransSnapClientKey } from './midtrans-snap';
 import { jsonResponse } from './http';
 import { createPaymentForApp, PUBLIC_SUPPORT_APPLICATION_ID, PUBLIC_SUPPORT_MAX_UNITS, PUBLIC_SUPPORT_PAYMENT_METHOD_ID } from './payments';
 import { getPublicSupportPaymentCategory, getTrakteerMethodRequiredFields, getTrakteerUnitPrice, listTrakteerPaymentMethods } from './trakteer';
@@ -35,7 +36,7 @@ interface SupportPaymentMethod {
   min_units: number;
   max_units: number;
   category: 'qris' | 'e_wallet' | 'virtual_account' | 'bank_transfer';
-  checkout_mode: 'inline_qr' | 'redirect';
+  checkout_mode: 'inline_qr' | 'redirect' | 'snap_popup';
   required_fields: ('phone' | 'cashtag')[];
 }
 
@@ -91,6 +92,7 @@ async function supportConfiguration(env: Env, requestId?: string): Promise<Suppo
     throw new HttpError(503, 'support_unit_price_unavailable', 'Harga unit dukungan Trakteer belum dapat digunakan untuk checkout.');
   }
 
+  const snapPopupAvailable = hasMidtransSnapClientKey(env.MIDTRANS_SNAP_CLIENT_KEY, 'production');
   const paymentMethods = upstreamMethods
     .filter((method) => method.status === 'available')
     .flatMap((method): SupportPaymentMethod[] => {
@@ -106,7 +108,11 @@ async function supportConfiguration(env: Env, requestId?: string): Promise<Suppo
         min_units: range.min_units,
         max_units: range.max_units,
         category,
-        checkout_mode: category === 'qris' ? 'inline_qr' : 'redirect',
+        checkout_mode: category === 'qris'
+          ? 'inline_qr'
+          : method.gateway === 'midtrans' && snapPopupAvailable
+            ? 'snap_popup'
+            : 'redirect',
         required_fields: getTrakteerMethodRequiredFields(method.id, method.gateway),
       }];
     })

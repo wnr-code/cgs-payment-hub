@@ -5,6 +5,7 @@ describe('checkout handoff destinations', () => {
   it('allows only HTTPS Xendit and Midtrans hosts for partner checkout', () => {
     expect(sanitizeCheckoutRedirectUrl('https://checkout.xendit.co/sessions/session-1')).toBe('https://checkout.xendit.co/sessions/session-1');
     expect(sanitizeCheckoutRedirectUrl('https://app.midtrans.com/snap/v4/redirection/token')).toBe('https://app.midtrans.com/snap/v4/redirection/token');
+    expect(sanitizeCheckoutRedirectUrl('https://app.sandbox.midtrans.com/snap/v4/redirection/token')).toBe('https://app.sandbox.midtrans.com/snap/v4/redirection/token');
     expect(sanitizeCheckoutRedirectUrl('https://evil.example/collect')).toBeNull();
     expect(sanitizeCheckoutRedirectUrl('http://app.midtrans.com/snap/token')).toBeNull();
     expect(sanitizeCheckoutRedirectUrl('https://user@app.midtrans.com/snap/token')).toBeNull();

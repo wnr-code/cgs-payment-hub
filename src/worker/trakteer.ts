@@ -16,14 +16,15 @@ const PAYMENT_METHODS = new Set(['xendit', 'midtrans']);
 // The internal client calls these two Trakteer hosts directly. Redirects may reach only
 // the exact checkout hosts below; returned checkout URLs are validated separately.
 const TRUSTED_UPSTREAM_HOSTS = new Set(['trakteer.id', 'api.trakteer.id']);
-// Exact production checkout hosts from the observed flow and partner documentation.
+// Exact Midtrans production/sandbox and Xendit checkout hosts accepted by the adapter.
 const TRUSTED_CHECKOUT_HOSTS = new Set([
   'trakteer.id',
   'checkout.xendit.co',
   'xen.to',
   'app.midtrans.com',
+  'app.sandbox.midtrans.com',
 ]);
-const TRUSTED_EXTERNAL_GATEWAY_HOSTS = new Set(['checkout.xendit.co', 'app.midtrans.com']);
+const TRUSTED_EXTERNAL_GATEWAY_HOSTS = new Set(['checkout.xendit.co', 'app.midtrans.com', 'app.sandbox.midtrans.com']);
 const REDIRECT_STATUSES = new Set([301, 302, 303, 307, 308]);
 const MAX_UPSTREAM_REDIRECTS = 3;
 const MAX_PAYMENT_AMOUNT = 10_000_000;

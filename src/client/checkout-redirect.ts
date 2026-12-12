@@ -1,4 +1,4 @@
-const TRUSTED_EXTERNAL_CHECKOUT_HOSTS = new Set(['checkout.xendit.co', 'app.midtrans.com']);
+const TRUSTED_EXTERNAL_CHECKOUT_HOSTS = new Set(['checkout.xendit.co', 'app.midtrans.com', 'app.sandbox.midtrans.com']);
 
 /** Defense in depth: never render an arbitrary provider URL as a checkout link. */
 export function sanitizeCheckoutRedirectUrl(value: unknown, publicSupport = false): string | null {
