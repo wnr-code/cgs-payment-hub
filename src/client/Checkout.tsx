@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { QRCodeCanvas } from 'qrcode.react';
-import { AlertTriangle, ArrowUpRight, CalendarDays, CheckCircle2, CircleHelp, Clock3, CreditCard, Download, FileText, LockKeyhole, QrCode, RefreshCw, ShieldCheck, ShoppingCart } from 'lucide-react';
+import { AlertTriangle, ArrowUpRight, CalendarDays, CheckCircle2, CircleHelp, Clock3, CreditCard, Download, FileText, LockKeyhole, RefreshCw, ShieldCheck, ShoppingCart } from 'lucide-react';
 import { resolveCheckoutAmount } from './checkout-amount';
 import { PaymentMethodLogo } from './payment-method-brand';
 import { sanitizeCheckoutRedirectUrl } from './checkout-redirect';
@@ -196,10 +196,22 @@ export default function Checkout() {
       const qrX = (width - qrSize) / 2;
       context.fillStyle = '#ffffff';
       context.fillRect(qrX - 10, y - 10, qrSize + 20, qrSize + 20);
-      // Copy the provider QR canvas unchanged; the glowing text remains outside its matrix.
+      // Keep the provider QR payload untouched; the center label is a small visual overlay only.
       context.imageSmoothingEnabled = false;
       context.drawImage(qrCanvas, qrX, y, qrSize, qrSize);
       context.imageSmoothingEnabled = true;
+      if (isQrisMethod) {
+        const centerLabelWidth = Math.min(qrSize * .2, 120);
+        const centerLabelHeight = Math.max(qrSize * .08, 24);
+        const centerLabelY = y + (qrSize - centerLabelHeight) / 2;
+        context.fillStyle = '#fff';
+        context.fillRect((width - centerLabelWidth) / 2, centerLabelY, centerLabelWidth, centerLabelHeight);
+        context.fillStyle = '#080808';
+        context.font = `800 ${Math.max(qrSize * .04, 12)}px Arial, sans-serif`;
+        context.textAlign = 'center';
+        context.textBaseline = 'middle';
+        context.fillText('QRIS', width / 2, y + qrSize / 2);
+      }
       y += qrSize + gapAfterQr;
 
       context.font = '500 18px Arial, sans-serif';
@@ -330,12 +342,13 @@ export default function Checkout() {
                   <div className="checkout-qr-brand">
                     <img src="/bridge-cgspay-wordmark-glow.webp" alt="BRIDGE CGS PAY" />
                   </div>
-                  <div className={`checkout-qris-logo ${isQrisMethod ? 'checkout-qris-logo--qris' : 'checkout-qris-logo--alternate'}`} role="img" aria-label={displayPaymentMethodLabel}>
-                    <span>{isQrisMethod ? <QrCode size={16} aria-hidden="true" /> : <CreditCard size={15} aria-hidden="true" />}</span><strong>{displayPaymentMethodLabel}</strong>
-                  </div>
+                  {!isQrisMethod && <div className="checkout-qris-logo checkout-qris-logo--alternate" role="img" aria-label={displayPaymentMethodLabel}>
+                    <span><CreditCard size={15} aria-hidden="true" /></span><strong>{displayPaymentMethodLabel}</strong>
+                  </div>}
                   <div className="checkout-qr-code">
-                    {/* Keep the provider payload unmodified; branding stays outside the QR matrix. */}
-                    <QRCodeCanvas ref={qrCanvasRef} value={instructions.qr_string} size={300} level="M" includeMargin title={`Kode QR ${displayPaymentMethodLabel} untuk pembayaran`} />
+                    {/* The center label is visual only; QRCodeCanvas still encodes the provider's exact payload. */}
+                    <QRCodeCanvas ref={qrCanvasRef} value={instructions.qr_string} size={300} level={isQrisMethod ? 'H' : 'M'} includeMargin title={`Kode QR ${displayPaymentMethodLabel} untuk pembayaran`} />
+                    {isQrisMethod && <span className="checkout-qr-center-label" aria-hidden="true">QRIS</span>}
                   </div>
                   <small className="checkout-qr-caption">{isQrisMethod ? 'Pindai kode QRIS dengan aplikasi pembayaran Anda.' : 'Pindai kode menggunakan aplikasi pembayaran yang didukung.'}</small>
                   <button className="button button--secondary checkout-qr-download" type="button" onClick={downloadPaymentQr}>
