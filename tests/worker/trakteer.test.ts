@@ -430,6 +430,9 @@ describe('CGS Trakteer integration adapter', () => {
     expect(sanitizePublicSupportCheckoutUrl('https://trakteer.id/redirect?url=https://evil.example')).toBeNull();
     expect(sanitizePublicSupportCheckoutUrl('https://trakteer.id/payment-status/order-1?next=https://evil.example')).toBeNull();
     expect(sanitizePublicSupportCheckoutUrl('https://app.midtrans.com/snap/v4/redirection/token')).toBe('https://app.midtrans.com/snap/v4/redirection/token');
+    expect(sanitizePublicSupportCheckoutUrl('https://app.midtrans.com/payment-status/order-1')).toBeNull();
+    expect(sanitizePublicSupportCheckoutUrl('https://app.midtrans.com/snap/v4/redirection/token?next=https://evil.example')).toBeNull();
+    expect(sanitizePublicSupportCheckoutUrl('https://app.sandbox.midtrans.com/snap/v4/redirection/sandbox-token')).toBe('https://app.sandbox.midtrans.com/snap/v4/redirection/sandbox-token');
     expect(validateTrakteerCheckoutUrl('https://trakteer.id/payment-status/order-1')).toContain('trakteer.id');
     expect(validateTrakteerCheckoutUrl('https://checkout.xendit.co/sessions/session-1')).toContain('checkout.xendit.co');
     expect(validateTrakteerCheckoutUrl('https://xen.to/short-code')).toContain('xen.to');

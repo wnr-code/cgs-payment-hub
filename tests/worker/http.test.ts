@@ -8,18 +8,12 @@ describe('checkout security headers', () => {
     expect(response.headers.get('content-security-policy')).not.toContain('midtrans.com');
   });
 
-  it('allows only the selected Midtrans Snap environment on a configured checkout page', () => {
-    const production = withSecurityHeaders(new Response('page'), 'production');
-    const productionPolicy = production.headers.get('content-security-policy') ?? '';
-    expect(productionPolicy).toContain('https://app.midtrans.com');
-    expect(productionPolicy).toContain('https://api.midtrans.com');
-    expect(productionPolicy).not.toContain('sandbox.midtrans.com');
-    expect(productionPolicy).toContain('frame-ancestors \'none\'');
-
-    const sandbox = withSecurityHeaders(new Response('page'), 'sandbox');
-    const sandboxPolicy = sandbox.headers.get('content-security-policy') ?? '';
-    expect(sandboxPolicy).toContain('https://app.sandbox.midtrans.com');
-    expect(sandboxPolicy).toContain('https://api.sandbox.midtrans.com');
-    expect(sandboxPolicy).not.toContain('https://app.midtrans.com');
+  it('keeps checkout pages self-only without Midtrans Snap.js, frames, or a client key', () => {
+    const response = withSecurityHeaders(new Response('page'));
+    const policy = response.headers.get('content-security-policy') ?? '';
+    expect(policy).toContain("script-src 'self'");
+    expect(policy).toContain("frame-ancestors 'none'");
+    expect(policy).not.toContain('midtrans.com');
+    expect(policy).not.toContain('frame-src');
   });
 });

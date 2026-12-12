@@ -1,7 +1,18 @@
 import { describe, expect, it } from 'vitest';
-import { sanitizeCheckoutRedirectUrl } from '../../src/client/checkout-redirect';
+import { isMidtransSnapRedirectionUrl, sanitizeCheckoutRedirectUrl } from '../../src/client/checkout-redirect';
 
 describe('checkout handoff destinations', () => {
+  it('recognizes only exact Midtrans Snap redirection URLs for popup checkout', () => {
+    expect(isMidtransSnapRedirectionUrl('https://app.midtrans.com/snap/v4/redirection/token_abc-123#/bank-transfer/other-va')).toBe(true);
+    expect(isMidtransSnapRedirectionUrl('https://app.sandbox.midtrans.com/snap/v4/redirection/sandbox-token')).toBe(true);
+    expect(isMidtransSnapRedirectionUrl('https://app.midtrans.com/snap/v4/redirection/token?next=https://evil.example')).toBe(false);
+    expect(isMidtransSnapRedirectionUrl('https://app.midtrans.com/snap/v4/redirection/token/extra')).toBe(false);
+    expect(isMidtransSnapRedirectionUrl('https://user@app.midtrans.com/snap/v4/redirection/token')).toBe(false);
+    expect(isMidtransSnapRedirectionUrl('https://evil.example/snap/v4/redirection/token')).toBe(false);
+    expect(isMidtransSnapRedirectionUrl('http://app.midtrans.com/snap/v4/redirection/token')).toBe(false);
+    expect(isMidtransSnapRedirectionUrl('https://app.midtrans.com:8443/snap/v4/redirection/token')).toBe(false);
+  });
+
   it('allows only HTTPS Xendit and Midtrans hosts for partner checkout', () => {
     expect(sanitizeCheckoutRedirectUrl('https://checkout.xendit.co/sessions/session-1')).toBe('https://checkout.xendit.co/sessions/session-1');
     expect(sanitizeCheckoutRedirectUrl('https://app.midtrans.com/snap/v4/redirection/token')).toBe('https://app.midtrans.com/snap/v4/redirection/token');
