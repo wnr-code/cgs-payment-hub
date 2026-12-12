@@ -1107,7 +1107,7 @@ html, body { overflow-x: hidden; }
 .checkout-qris-logo--alternate > span { color: #4364bd; background: rgba(99, 102, 241, .12); }
 .checkout-qris-logo--alternate > strong { letter-spacing: .35px; }
 .checkout-qr-code { position: relative; z-index: 1; width: min(100%, 320px); display: grid; place-items: center; padding: 4px; border-radius: 14px; background: #fff; box-shadow: 0 7px 22px rgba(7, 29, 49, .08); }
-.checkout-qr-code canvas { width: 300px; height: auto; max-width: 100%; image-rendering: pixelated; }
+.checkout-qr-code canvas { display: block; width: 300px; height: auto; max-width: 100%; aspect-ratio: 1; }
 .checkout-qr-center-logo { width: min(24%, 72px); position: absolute; z-index: 2; top: 50%; left: 50%; display: grid; place-items: center; padding: 3px; transform: translate(-50%, -50%); border-radius: 4px; background: #fff; pointer-events: none; user-select: none; }
 .checkout-qr-center-logo img { display: block; width: 100%; height: auto; object-fit: contain; }
 .checkout-qr-caption { position: relative; z-index: 1; width: min(100%, 320px); max-width: 320px; padding-top: 8px; border-top: 1px solid rgba(14, 116, 180, .28); color: #153451 !important; font-size: 10px !important; font-weight: 650; line-height: 1.45; text-align: center; }
