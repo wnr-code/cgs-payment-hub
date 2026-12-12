@@ -86,6 +86,16 @@ export function getPaymentMethodBrand(source: PaymentMethodBrandSource): Payment
   return { key: 'generic', wordmark: fallbackWordmark(source.label) };
 }
 
+function QrisBrandImages({ className = '' }: { className?: string }) {
+  const imageClass = (theme: 'light' | 'dark') =>
+    `payment-method-brand-image payment-method-brand-image--${theme} ${className}`.trim();
+
+  return <>
+    <img className={imageClass('light')} src="/qris-brand-logo.webp" alt="" decoding="async" />
+    <img className={imageClass('dark')} src="/qris-brand-logo-dark.webp" alt="" decoding="async" />
+  </>;
+}
+
 export function PaymentMethodLogo({
   methodId,
   label,
@@ -100,7 +110,7 @@ export function PaymentMethodLogo({
   const brand = getPaymentMethodBrand({ id: methodId, label, groupLabel });
   return <span className={`payment-method-logo payment-method-logo--${brand.key} ${className}`.trim()} aria-hidden="true">
     {brand.key === 'qris'
-      ? <img className="payment-method-logo-image" src="/qris-brand-logo.webp" alt="" decoding="async" />
+      ? <QrisBrandImages className="payment-method-logo-image" />
       : <span className="payment-method-logo-wordmark">{brand.wordmark}</span>}
   </span>;
 }
@@ -125,5 +135,5 @@ export function PaymentMethodName({
     role="img"
     aria-label={name}
     title={name}
-  ><img src="/qris-brand-logo.webp" alt="" decoding="async" /></span>;
+  ><QrisBrandImages /></span>;
 }
