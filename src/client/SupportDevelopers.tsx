@@ -136,7 +136,7 @@ export default function SupportDevelopers() {
           </a>
           <div className="support-header-actions">
             <span className="support-live"><i /> CGS CHECKOUT</span>
-            <a className="support-header-link" href="/cgs_payment_hub.html"><ArrowLeft size={15} /> Developer hub</a>
+            <a className="support-header-link" href="/cgs_payment_hub.html"><ArrowLeft className="support-icon-arrow" size={15} /> Developer hub</a>
           </div>
         </header>
 
@@ -150,12 +150,12 @@ export default function SupportDevelopers() {
             </p>
 
             <div className="support-creator-card">
-              <div className="support-creator-avatar" aria-hidden="true"><HeartHandshake size={22} /></div>
+              <div className="support-creator-avatar" aria-hidden="true"><HeartHandshake className="support-icon-float support-icon-float--heart" size={22} /></div>
               <div className="support-creator-meta">
                 <span>SUPPORT ACCOUNT</span>
                 <strong>{supportInfo?.creator_handle ?? '@lanteraku'}</strong>
               </div>
-              <span className="support-creator-tag">CGS PAY <ShieldCheck size={13} /></span>
+              <span className="support-creator-tag">CGS PAY <ShieldCheck className="support-icon-float" size={13} /></span>
             </div>
 
             <form className="support-donation-form" onSubmit={(event) => void createCheckout(event)}>
@@ -166,14 +166,14 @@ export default function SupportDevelopers() {
                 </div>
                 <div className="support-amount-stepper">
                   <button type="button" className="support-stepper-button" onClick={() => changeUnits(unitCount - 1)} disabled={!supportInfo || unitCount <= supportInfo.min_units} aria-label="Kurangi jumlah unit">
-                    <Minus size={17} />
+                    <Minus className="support-icon-control" size={17} />
                   </button>
                   <div className="support-amount-value" aria-live="polite">
                     <small>{unitCount} {unitCount === 1 ? 'UNIT DUKUNGAN' : 'UNIT DUKUNGAN'}</small>
                     <strong>{supportInfo ? formatCurrency(amount) : '—'}</strong>
                   </div>
                   <button type="button" className="support-stepper-button" onClick={() => changeUnits(unitCount + 1)} disabled={!supportInfo || unitCount >= (supportInfo?.max_units ?? 0)} aria-label="Tambah jumlah unit">
-                    <Plus size={17} />
+                    <Plus className="support-icon-control" size={17} />
                   </button>
                 </div>
                 {quickUnits.length > 1 && <div className="support-quick-amounts" aria-label="Pilihan jumlah unit">
@@ -182,20 +182,20 @@ export default function SupportDevelopers() {
               </div>
 
               <div className="support-payment-method">
-                <span className="support-method-icon"><QrCode size={18} /></span>
+                <span className="support-method-icon"><QrCode className="support-icon-float" size={18} /></span>
                 <span><small>METODE PEMBAYARAN</small><strong>{supportInfo?.payment_method_label ?? 'QRIS'}</strong></span>
                 <span className="support-method-badge">INLINE</span>
               </div>
 
-              {(infoError || createError) && <div className="support-form-alert" role="alert"><CircleHelp size={15} /><span>{infoError || createError}</span></div>}
-              {createNotice && <div className="support-form-notice" role="status"><Check size={15} /><span>{createNotice}</span></div>}
+              {(infoError || createError) && <div className="support-form-alert" role="alert"><CircleHelp className="support-icon-pulse" size={15} /><span>{infoError || createError}</span></div>}
+              {createNotice && <div className="support-form-notice" role="status"><Check className="support-icon-pulse" size={15} /><span>{createNotice}</span></div>}
 
               <button className="support-primary-cta" type="submit" disabled={!supportInfo || loadingInfo || Boolean(infoError) || creating}>
-                {creating ? <RefreshCw className="support-spin" size={18} /> : <HeartHandshake size={19} />}
+                {creating ? <RefreshCw className="support-spin" size={18} /> : <HeartHandshake className="support-icon-bob" size={19} />}
                 <span>{creating ? 'Menyiapkan checkout…' : 'Lanjut ke checkout CGS Pay'}</span>
-                {!creating && <ArrowRight size={18} />}
+                {!creating && <ArrowRight className="support-icon-arrow" size={18} />}
               </button>
-              <div className="support-cta-note"><LockKeyhole size={13} /><span>Checkout tetap di CGS Pay; API key tidak pernah dikirim ke browser.</span></div>
+              <div className="support-cta-note"><LockKeyhole className="support-icon-float" size={13} /><span>Checkout tetap di CGS Pay; API key tidak pernah dikirim ke browser.</span></div>
             </form>
           </div>
 
@@ -210,8 +210,8 @@ export default function SupportDevelopers() {
               <span className="support-logo-fragment support-logo-fragment--southwest" aria-hidden="true" />
               <span className="support-logo-fragment support-logo-fragment--southeast" aria-hidden="true" />
             </div>
-            <div className="support-floating-chip support-floating-chip--top"><span className="support-chip-icon"><CreditCard size={14} /></span><span><small>PAYMENT ROUTE</small><strong>CGS Pay → QRIS</strong></span></div>
-            <div className="support-floating-chip support-floating-chip--bottom"><span className="support-chip-icon support-chip-icon--blue"><ShieldCheck size={15} /></span><span><small>CHECKOUT</small><strong>Tetap di CGS Pay</strong></span></div>
+            <div className="support-floating-chip support-floating-chip--top"><span className="support-chip-icon"><CreditCard className="support-icon-float" size={14} /></span><span><small>PAYMENT ROUTE</small><strong>CGS Pay → QRIS</strong></span></div>
+            <div className="support-floating-chip support-floating-chip--bottom"><span className="support-chip-icon support-chip-icon--blue"><ShieldCheck className="support-icon-float" size={15} /></span><span><small>CHECKOUT</small><strong>Tetap di CGS Pay</strong></span></div>
           </aside>
         </section>
 
@@ -222,17 +222,17 @@ export default function SupportDevelopers() {
           </div>
           <div className="support-steps">
             <article className="support-step">
-              <div className="support-step-top"><span>01</span><CreditCard size={18} /></div>
+              <div className="support-step-top"><span>01</span><CreditCard className="support-icon-float" size={18} /></div>
               <h3>Pilih jumlah unit</h3>
               <p>Harga unit mengikuti konfigurasi dukungan yang aktif dan nominalnya ditampilkan di halaman ini.</p>
             </article>
             <article className="support-step">
-              <div className="support-step-top"><span>02</span><WalletCards size={18} /></div>
+              <div className="support-step-top"><span>02</span><WalletCards className="support-icon-float" size={18} /></div>
               <h3>Buat checkout CGS</h3>
               <p>CGS menyiapkan intent QRIS lewat server. Kredensial aplikasi tidak berada di browser.</p>
             </article>
             <article className="support-step">
-              <div className="support-step-top"><span>03</span><QrCode size={18} /></div>
+              <div className="support-step-top"><span>03</span><QrCode className="support-icon-float" size={18} /></div>
               <h3>Bayar di halaman CGS</h3>
               <p>QRIS tampil inline jika data tersedia. Status pembayaran diperbarui setelah konfirmasi resmi diterima.</p>
             </article>
@@ -240,7 +240,7 @@ export default function SupportDevelopers() {
         </section>
 
         <section className="support-payment-note" aria-label="Catatan metode pembayaran">
-          <span className="support-note-icon"><CircleHelp size={19} /></span>
+          <span className="support-note-icon"><CircleHelp className="support-icon-float support-icon-float--blue" size={19} /></span>
           <div>
             <span className="support-section-kicker">TANPA PENGALIHAN KE PROVIDER</span>
             <p>
@@ -250,12 +250,12 @@ export default function SupportDevelopers() {
               ke situs lain.
             </p>
           </div>
-          <span className="support-note-lock"><LockKeyhole size={16} /></span>
+          <span className="support-note-lock"><LockKeyhole className="support-icon-pulse" size={16} /></span>
         </section>
 
         <footer className="support-footer">
           <div><span className="support-footer-brand">BRIDGE <span>CGS PAY</span></span><span className="support-footer-separator">/</span><span>Support Developers</span></div>
-          <span className="support-footer-trust"><Check size={14} /> QRIS · checkout dan status tetap di CGS Pay.</span>
+          <span className="support-footer-trust"><Check className="support-icon-pulse" size={14} /> QRIS · checkout dan status tetap di CGS Pay.</span>
         </footer>
       </div>
     </main>
