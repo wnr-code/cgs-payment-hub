@@ -5,10 +5,12 @@ describe('Support Developers quick unit options', () => {
   it('offers the requested presets within the available unit range', () => {
     expect(supportQuickUnitCounts(1, 249)).toEqual([2, 5, 10, 20, 30, 50, 100, 200]);
     expect(supportQuickUnitCounts(1, 250)).toEqual([2, 5, 10, 20, 30, 50, 100, 200, 250]);
+    expect(supportQuickUnitCounts(1, 499)).toEqual([2, 5, 10, 20, 30, 50, 100, 200, 250, 300]);
+    expect(supportQuickUnitCounts(1, 500)).toEqual([2, 5, 10, 20, 30, 50, 100, 200, 250, 300, 500]);
   });
 
   it('omits presets outside the provider range', () => {
     expect(supportQuickUnitCounts(30, 50)).toEqual([30, 50]);
-    expect(supportQuickUnitCounts(251, 300)).toEqual([]);
+    expect(supportQuickUnitCounts(301, 499)).toEqual([]);
   });
 });
