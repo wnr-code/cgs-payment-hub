@@ -403,7 +403,7 @@ export default function SupportDevelopers() {
             <article className="support-step">
               <div className="support-step-top"><span>03</span><QrCode className="support-icon-float" size={18} /></div>
               <h3>Bayar di halaman CGS</h3>
-              <p>QR tampil langsung bila tersedia; Midtrans dapat dibuka sebagai popup di halaman CGS jika konfigurasi resmi tersedia. Metode lain memakai handoff HTTPS yang divalidasi. Status lunas hanya berubah setelah webhook terautentikasi.</p>
+              <p>QR tampil langsung bila tersedia; checkout Snap Midtrans dibuka di jendela popup browser setelah tombol bayar diklik. Halaman CGS tetap terbuka dan status lunas hanya berubah setelah webhook terautentikasi.</p>
             </article>
           </div>
         </section>
@@ -414,10 +414,10 @@ export default function SupportDevelopers() {
             <span className="support-section-kicker">HANDOFF PEMBAYARAN TERJAGA</span>
             <p>
               Daftar mengikuti status available dari Trakteer dan hanya mencakup QRIS, dompet digital, transfer bank, atau
-              virtual account melalui alur Xendit/Midtrans yang CGS implementasikan. QRIS tampil inline; Snap dapat dibuka
-              sebagai popup resmi di halaman CGS bila client key yang cocok telah dikonfigurasi, sementara metode lain
-              memakai handoff HTTPS terverifikasi. Batas 20 unit tetap divalidasi server; hanya webhook terautentikasi yang
-              dapat menetapkan status PAID.
+              virtual account melalui alur Xendit/Midtrans yang CGS implementasikan. QRIS tampil inline; sesi Snap Midtrans
+              dibuka di jendela popup browser dari URL pembayaran yang tervalidasi, tanpa membutuhkan client key Trakteer.
+              Jika browser memblokir popup, izinkan popup untuk situs ini lalu tekan tombol bayar lagi. Batas 20 unit tetap
+              divalidasi server; hanya webhook terautentikasi yang dapat menetapkan status PAID.
             </p>
           </div>
           <span className="support-note-lock"><LockKeyhole className="support-icon-pulse" size={16} /></span>

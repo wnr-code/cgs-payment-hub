@@ -1,7 +1,6 @@
 import { authenticateApp } from './auth';
 import { randomId, sha256Hex, deriveCheckoutToken, hmacHex } from './crypto';
 import { HttpError } from './errors';
-import { getMidtransSnapCheckout } from './midtrans-snap';
 import { getQrisAmount } from './qris';
 import { jsonResponse, readJson } from './http';
 import { asRecord, optionalString, positiveInteger, validateCurrency, validateMetadata, validateReturnUrl, validateWebhookUrl } from './validation';
@@ -528,9 +527,6 @@ export async function getCheckoutInfo(env: Env, token: string): Promise<Record<s
   const paymentInstructions = isPublicSupportCheckout
     ? publicSupportPaymentInstructions(parsedInstructions)
     : parsedInstructions;
-  const midtransSnap = isPublicSupportCheckout && row.status === 'PENDING' && paymentInstructions?.gateway === 'midtrans'
-    ? getMidtransSnapCheckout(paymentInstructions.checkout_url, env.MIDTRANS_SNAP_CLIENT_KEY)
-    : null;
   return {
     payment_id: row.payment_id,
     application_id: row.application_id,
@@ -544,7 +540,6 @@ export async function getCheckoutInfo(env: Env, token: string): Promise<Record<s
     paid_at: row.paid_at,
     return_url: row.return_url,
     payment_instructions: paymentInstructions,
-    midtrans_snap: midtransSnap,
     description: row.description,
     application_name: row.application_name,
     application_icon_url: row.application_id === PUBLIC_SUPPORT_APPLICATION_ID

@@ -22,7 +22,7 @@ vi.mock('../../src/worker/payments', async (importOriginal) => {
   return { ...actual, createPaymentForApp: supportMocks.createPaymentForApp };
 });
 
-function supportEnv(creatorUserId = 'q07y4nvqzmk03wkx', midtransSnapClientKey?: string) {
+function supportEnv(creatorUserId = 'q07y4nvqzmk03wkx') {
   const database = {
     prepare(sql: string) {
       const statement = {
@@ -40,7 +40,7 @@ function supportEnv(creatorUserId = 'q07y4nvqzmk03wkx', midtransSnapClientKey?: 
       return statement;
     },
   } as unknown as D1Database;
-  const env = { 'bin-pay': database, MIDTRANS_SNAP_CLIENT_KEY: midtransSnapClientKey } as unknown as Env;
+  const env = { 'bin-pay': database } as unknown as Env;
   return { env };
 }
 
@@ -146,27 +146,27 @@ describe('public Support Developers checkout', () => {
         {
           id: 'bank_transfer', label: 'Bank Transfer', status: 'available', gateway: 'midtrans',
           group_label: 'Bank Transfer', min_units: 1, max_units: 20, category: 'bank_transfer',
-          checkout_mode: 'redirect', required_fields: [],
+          checkout_mode: 'snap_popup', required_fields: [],
         },
         {
           id: 'bca_va', label: 'BCA Virtual Account', status: 'available', gateway: 'midtrans',
           group_label: 'Virtual Account', min_units: 1, max_units: 20, category: 'virtual_account',
-          checkout_mode: 'redirect', required_fields: [],
+          checkout_mode: 'snap_popup', required_fields: [],
         },
         {
           id: 'gopay', label: 'GoPay', status: 'available', gateway: 'midtrans',
           group_label: 'E-wallet', min_units: 1, max_units: 20, category: 'e_wallet',
-          checkout_mode: 'redirect', required_fields: [],
+          checkout_mode: 'snap_popup', required_fields: [],
         },
         {
           id: 'shopeepay', label: 'ShopeePay', status: 'available', gateway: 'midtrans',
           group_label: 'E-wallet', min_units: 1, max_units: 20, category: 'e_wallet',
-          checkout_mode: 'redirect', required_fields: [],
+          checkout_mode: 'snap_popup', required_fields: [],
         },
         {
           id: 'linkaja', label: 'LinkAja', status: 'available', gateway: 'midtrans',
           group_label: 'E-wallet', min_units: 1, max_units: 20, category: 'e_wallet',
-          checkout_mode: 'redirect', required_fields: [],
+          checkout_mode: 'snap_popup', required_fields: [],
         },
         {
           id: 'ovo', label: 'OVO', status: 'available', gateway: 'xendit',
@@ -189,8 +189,8 @@ describe('public Support Developers checkout', () => {
     expect(supportMocks.getTrakteerUnitPrice).toHaveBeenCalledWith('q07y4nvqzmk03wkx', expect.any(String));
   });
 
-  it('advertises Snap popup only for Midtrans methods when a production client key is configured', async () => {
-    const { env } = supportEnv('q07y4nvqzmk03wkx', 'Mid-client-public_test_key_123');
+  it('advertises Snap popup for Midtrans methods without requiring a Worker client key', async () => {
+    const { env } = supportEnv();
     const response = await worker.fetch(
       new Request('https://pay.cgs.my.id/api/v1/public/support/info'),
       env,
@@ -241,7 +241,7 @@ describe('public Support Developers checkout', () => {
 
     expect(response.status).toBe(200);
     expect(payload.default_payment_method).toBe('bank_transfer');
-    expect(payload.checkout_mode).toBe('redirect');
+    expect(payload.checkout_mode).toBe('snap_popup');
     expect(payload.payment_methods.map((method) => method.id)).toEqual(['bank_transfer', 'bca_va', 'ovo']);
   });
 

@@ -11,19 +11,13 @@ import { cleanupExpiredIdempotencyRecords, cleanupExpiredPublicSupportRateLimits
 import { handleTrakteerWebhook, replayWebhookDelivery } from './webhooks';
 import { listTrakteerPaymentMethods } from './trakteer';
 import { verifyApplicationWebhook } from './webhook-verification';
-import type { MidtransSnapEnvironment } from './midtrans-snap';
 import type { Env } from './types';
 
-async function serveAsset(
-  request: Request,
-  env: Env,
-  pathname?: string,
-  midtransSnapEnvironment?: MidtransSnapEnvironment,
-): Promise<Response> {
+async function serveAsset(request: Request, env: Env, pathname?: string): Promise<Response> {
   if (!env.ASSETS) throw new HttpError(503, 'assets_not_configured', 'Static asset binding ASSETS belum dikonfigurasi.');
   const assetUrl = new URL(pathname ?? new URL(request.url).pathname, request.url);
   const assetRequest = new Request(assetUrl, request);
-  return withSecurityHeaders(await env.ASSETS.fetch(assetRequest), midtransSnapEnvironment);
+  return withSecurityHeaders(await env.ASSETS.fetch(assetRequest));
 }
 
 function decodePathSegment(value: string): string {
@@ -149,14 +143,8 @@ async function route(request: Request, env: Env, executionContext: ExecutionCont
   const checkoutPageMatch = path.match(/^\/checkout\/([^/]+)$/);
   if (checkoutPageMatch) {
     if (method !== 'GET') throw new HttpError(405, 'method_not_allowed', 'Gunakan GET.');
-    const checkout = await getCheckoutInfo(env, decodePathSegment(checkoutPageMatch[1]));
-    const snapCheckout = checkout.midtrans_snap;
-    const snapEnvironment = snapCheckout && typeof snapCheckout === 'object'
-      ? (snapCheckout as { environment?: unknown }).environment
-      : undefined;
-    const allowedSnapEnvironment: MidtransSnapEnvironment | undefined =
-      snapEnvironment === 'production' || snapEnvironment === 'sandbox' ? snapEnvironment : undefined;
-    return serveAsset(request, env, '/checkout.html', allowedSnapEnvironment);
+    await getCheckoutInfo(env, decodePathSegment(checkoutPageMatch[1]));
+    return serveAsset(request, env, '/checkout.html');
   }
 
   if (path === '/api/v1/webhooks/trakteer' || path === '/api/v1/trakteer/webhook-ingress') {
