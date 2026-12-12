@@ -1,6 +1,6 @@
 # Acuan Tambahan — Fitur & Alur Logika CGS Payment Hub
 
-> Acuan tambahan berdasarkan dokumen yang diberikan. Bagian kuota tenant/white-label adalah rancangan untuk dievaluasi, bukan klaim bahwa fitur tersebut sudah diimplementasikan. Saat ini checkout masih memakai brand/domain CGS bersama dan satu konfigurasi Trakteer utama; detail batas implementasi ada di [ringkasan platform](cgs-pay-platform-overview.md). Status pada dokumen sumber bisa sudah kedaluwarsa; gunakan catatan rekonsiliasi di bawah untuk kondisi yang sudah diketahui.
+> Acuan tambahan berdasarkan dokumen yang diberikan. Bagian kuota tenant/white-label adalah rancangan untuk dievaluasi, bukan klaim bahwa fitur tersebut sudah diimplementasikan. Integrasi yang tersedia saat ini masih memakai satu konfigurasi Trakteer utama, tetapi arah produk adalah provider-agnostic dan tidak berfokus eksklusif pada Trakteer. Dukungan banyak platform masih merupakan roadmap, belum fitur aktif; detail kondisi sekarang ada di [ringkasan platform](cgs-pay-platform-overview.md). Status pada dokumen sumber bisa sudah kedaluwarsa; gunakan catatan rekonsiliasi di bawah untuk kondisi yang sudah diketahui.
 >
 > **Keamanan:** dokumen sumber memuat nilai token webhook dalam teks biasa. Nilai itu sengaja tidak disalin ke acuan ini. Jangan menaruh token, API key, atau `whSecret` di dokumentasi atau Git.
 
@@ -17,13 +17,34 @@
 
 Hal-hal berikut tidak boleh dijelaskan seolah-olah sudah tersedia di CGS Pay:
 
+### Integrasi multi-platform dukungan/donasi — roadmap
+
+**Arah produk:** BRIDGE CGS Payment Hub direncanakan provider-agnostic dan tidak berfokus eksklusif pada Trakteer. Integrasi multi-platform berikut adalah fitur masa depan; belum ada provider alternatif yang diimplementasikan atau diverifikasi untuk checkout native CGS.
+
+**Presentasi publik:** halaman Support boleh menampilkan kartu `Segera hadir` untuk kandidat di bawah ini sebagai roadmap visual saja. Kartu bukan tombol/metode checkout, tidak membuat transaksi, dan tidak membuktikan kesiapan API, webhook, pembayaran, atau settlement. Alur Support aktif tetap QRIS inline melalui Trakteer `@lanteraku`.
+
+**Kandidat pemeriksaan awal:**
+
+- **Saweria** dan **BagiBagi** — prioritas audit berikutnya berdasarkan kandidat dan referensi yang disampaikan; dokumentasi, API pembuatan transaksi, signature webhook, batas penggunaan, dan izin pemakaian sebagai backend pihak ketiga tetap harus diverifikasi.
+- **SociaBuzz, Tako, Sangu, Jajanin, dan Treetmi** — kandidat lanjutan; kemampuan API, webhook terautentikasi, instruksi pembayaran native, dan syarat integrasinya belum dipastikan.
+- **Trakteer** — connector yang sudah ada saat ini, bukan satu-satunya target atau batas arah produk.
+
+**Kriteria sebelum provider dipilih:**
+
+1. Memiliki API server-side yang terdokumentasi untuk membuat transaksi dan memberikan identitas transaksi, nominal final, masa berlaku, serta instruksi pembayaran yang bisa ditampilkan secara native. Webhook saja tidak membuktikan bahwa checkout white-label/native dapat dibuat.
+2. Menyediakan webhook resmi dengan autentikasi/signature yang dapat diverifikasi; CGS harus memeriksa id transaksi, referensi, nominal gross, mata uang, status, masa berlaku, dan idempotensi. `PAID` hanya boleh ditetapkan oleh event provider yang terautentikasi.
+3. Target checkout tetap di `pay.cgs.my.id` menggunakan Custom Native UI—tanpa embed, scraping halaman pembayaran, atau redirect sebagai asumsi. Jika provider tidak memberikan kontrak/instruksi resmi yang cukup, provider belum memenuhi target ini.
+4. Dana tetap diselesaikan melalui provider ke akun penerima sesuai aturan provider; CGS tidak menjadi penampung atau mengalihkan dana. Kelayakan penggunaan komersial, kuota webhook, dan persetujuan provider harus diperiksa sebelum aktivasi.
+
+Penilaian dan klaim di atas adalah agenda riset, bukan hasil verifikasi teknis atau hukum dan bukan janji bahwa kandidat tertentu dapat memenuhi seluruh kriteria.
+
 - **White-label penuh per aplikasi:** kontrol tema, identitas/tata letak checkout, serta domain checkout milik aplikasi. Saat ini aplikasi hanya dapat memasang ikon situs secara otomatis dan opsional (tanpa unggah file); checkout tetap memakai brand/domain CGS bersama.
 - **Akun/provider terpisah per aplikasi atau tenant:** saat ini semua aplikasi menggunakan satu konfigurasi Trakteer utama (`account_key = primary`). Pemisahan akun kreator, gateway, routing settlement, atau payout belum tersedia.
 - **Portal tenant mandiri:** pendaftaran/login tenant, pengelolaan aplikasi sendiri, anggota/operator, dan isolasi kepemilikan tenant. Rancangannya dijelaskan pada bagian berikut.
 - **Credit, deposit/top-up, dan ledger biaya tenant:** belum ada saldo atau debit credit di D1; bagian rancangan di bawah bukan mekanisme aktif.
 - **Pengelolaan settlement/payout oleh CGS (belum diputuskan sebagai roadmap):** kode saat ini hanya mengelola data/status pembayaran dan callback, bukan saldo uang atau transfer dana. Jika kelak dibutuhkan, ini harus menjadi keputusan produk terpisah dengan desain provider dan peninjauan legal; jangan menganggapnya sudah direncanakan atau bagian dari alur sekarang.
 
-Klaim tentang batas layanan Trakteer (misalnya jumlah slot webhook atau ketersediaan API) juga harus diverifikasi terhadap informasi provider terbaru; klaim itu bukan fitur CGS dan tidak dapat dibuktikan dari source code ini.
+Klaim tentang batas layanan atau kebijakan Trakteer maupun kandidat provider lain (misalnya jumlah slot webhook, akses API, dan izin penggunaan backend pihak ketiga) harus diverifikasi terhadap informasi provider terbaru; klaim itu bukan fitur CGS dan tidak dapat dibuktikan dari source code ini.
 
 ## 1. Ingress Webhook Trakteer & transisi status `PAID`
 

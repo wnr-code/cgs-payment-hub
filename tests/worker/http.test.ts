@@ -16,4 +16,18 @@ describe('checkout security headers', () => {
     expect(policy).not.toContain('midtrans.com');
     expect(policy).not.toContain('frame-src');
   });
+
+  it('allows only first-party logo image hosts on the public Support page', () => {
+    const supportPolicy = withSecurityHeaders(new Response('page'), '/support-developers.html')
+      .headers.get('content-security-policy') ?? '';
+    const otherPagePolicy = withSecurityHeaders(new Response('page'), '/cgs_payment_hub.html')
+      .headers.get('content-security-policy') ?? '';
+
+    expect(supportPolicy).toContain('img-src \'self\' data: https://saweria.co https://bagibagi.co https://storage.sociabuzz.com https://tako.id https://sangu.id https://www.jajanin.id https://jajanin.id https://treetmi.id;');
+    expect(supportPolicy).toContain("script-src 'self'");
+    expect(supportPolicy).toContain("connect-src 'self'");
+    expect(supportPolicy).not.toContain('frame-src');
+    expect(otherPagePolicy).toContain("img-src 'self' data:");
+    expect(otherPagePolicy).not.toContain('saweria.co');
+  });
 });
