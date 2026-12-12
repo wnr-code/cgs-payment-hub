@@ -2,6 +2,7 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import { QRCodeCanvas } from 'qrcode.react';
 import { AlertTriangle, ArrowUpRight, CalendarDays, CheckCircle2, CircleHelp, Clock3, CreditCard, Download, FileText, LockKeyhole, QrCode, RefreshCw, ShieldCheck, ShoppingCart } from 'lucide-react';
 import { resolveCheckoutAmount } from './checkout-amount';
+import { isQrisPaymentMethod } from './payment-method-labels';
 
 interface PaymentInstructions {
   provider: 'trakteer';
@@ -21,6 +22,7 @@ interface PaymentInstructions {
 
 interface CheckoutInfo {
   payment_id: string;
+  application_id: string;
   order_id: string;
   reference_code: string;
   amount: number;
@@ -101,18 +103,22 @@ export default function Checkout() {
   const isPaid = info?.status === 'PAID';
   const isPending = info?.status === 'PENDING';
   const instructions = info?.payment_instructions;
-  const providerCheckoutMode = instructions?.qr_string ? 'qr' : instructions?.checkout_url ? 'gateway' : null;
+  const isPublicSupportCheckout = info?.application_id === 'app_support_developers';
+  const isQrisMethod = Boolean(instructions && isQrisPaymentMethod({ id: instructions.payment_method, label: instructions.payment_method_label }));
+  const providerCheckoutMode = instructions?.qr_string ? 'qr' : !isPublicSupportCheckout && instructions?.checkout_url ? 'gateway' : null;
   const applicationIconUrl = info?.application_icon_url ?? null;
   const showApplicationIcon = Boolean(applicationIconUrl && applicationIconUrl !== failedApplicationIconUrl);
   const amountDisplay = resolveCheckoutAmount(instructions, info?.amount ?? 0);
   const displayedAmount = amountDisplay.amount;
 
-  function downloadQris() {
+  function downloadPaymentQr() {
     const qrCanvas = qrCanvasRef.current;
     if (!qrCanvas || !qrCanvas.width || !qrCanvas.height) {
-      setQrDownloadError('QRIS belum siap diunduh.');
+      setQrDownloadError('Kode QR belum siap diunduh.');
       return;
     }
+
+    const paymentMethodLabel = instructions?.payment_method_label || 'pembayaran';
 
     try {
       const scale = 2;
@@ -169,7 +175,8 @@ export default function Checkout() {
       context.textAlign = 'center';
       context.textBaseline = 'middle';
       context.fillStyle = '#c0d4e3';
-      context.fillText('Scan QRIS untuk membayar', width / 2, y + captionHeight / 2);
+      const downloadCaption = isQrisMethod ? 'Scan QRIS untuk membayar' : `Scan ${paymentMethodLabel} untuk membayar`;
+      context.fillText(downloadCaption, width / 2, y + captionHeight / 2, width - padding * 2);
 
       context.lineWidth = 5;
       context.lineCap = 'round';
@@ -188,15 +195,16 @@ export default function Checkout() {
       context.shadowBlur = 0;
 
       const safeReference = info?.reference_code.replace(/[^a-zA-Z0-9_-]/g, '-') || 'payment';
+      const safeMethod = instructions?.payment_method.replace(/[^a-zA-Z0-9_-]/g, '-') || 'qr';
       const link = document.createElement('a');
       link.href = brandedCanvas.toDataURL('image/png');
-      link.download = `bridge-cgspay-${safeReference}-qris.png`;
+      link.download = `bridge-cgspay-${safeReference}-${safeMethod}.png`;
       document.body.append(link);
       link.click();
       link.remove();
       setQrDownloadError('');
     } catch {
-      setQrDownloadError('QRIS gagal diunduh. Coba lagi atau simpan gambar dari layar.');
+      setQrDownloadError('Kode QR gagal diunduh. Coba lagi atau simpan gambar dari layar.');
     }
   }
 
@@ -232,7 +240,7 @@ export default function Checkout() {
               <span>{amountDisplay.label}</span>
               <strong>{formatCurrency(displayedAmount, info.currency)}</strong>
               <small>{instructions
-                ? `${instructions.payment_method_label} · ${instructions.qr_string ? 'nominal akhir terlihat setelah scan' : 'ikuti instruksi pembayaran'}`
+                ? `${instructions.payment_method_label} · ${instructions.qr_string ? 'nominal akhir terlihat setelah scan' : isPublicSupportCheckout ? 'instruksi inline tidak tersedia; tidak ada redirect' : 'ikuti instruksi pembayaran'}`
                 : info.description || 'Pembayaran melalui BRIDGE CGS PAY'}</small>
             </div>
             {(!isPending || providerCheckoutMode !== 'qr') && <div className={`checkout-status ${isPaid ? 'checkout-status--paid' : isPending ? 'checkout-status--pending' : 'checkout-status--closed'}`}>
@@ -254,7 +262,9 @@ export default function Checkout() {
                   ? 'Scan QR dari aplikasi pembayaran yang didukung. Anda tetap di halaman BRIDGE CGS PAY; status diperbarui otomatis setelah pembayaran terverifikasi.'
                   : providerCheckoutMode === 'gateway'
                     ? 'Lanjutkan melalui halaman gateway terverifikasi yang dibuka di tab baru. Checkout CGS tetap terbuka untuk memeriksa status; status PAID hanya berasal dari webhook terautentikasi.'
-                    : 'Sesi pembayaran belum siap ditampilkan di checkout CGS. Segarkan halaman atau hubungi aplikasi penerima.'}</p>
+                    : isPublicSupportCheckout
+                      ? 'Instruksi QR inline untuk metode yang dipilih belum tersedia. Pembayaran tidak dialihkan ke provider atau gateway; silakan kembali dan pilih metode yang tersedia.'
+                      : 'Sesi pembayaran belum siap ditampilkan di checkout CGS. Segarkan halaman atau hubungi aplikasi penerima.'}</p>
               </div>
             </div>}
             {isPending && instructions && <div className="provider-instructions">
@@ -264,8 +274,8 @@ export default function Checkout() {
                   <span className="checkout-method-copy"><small>METODE PEMBAYARAN</small><strong>{instructions.payment_method_label}</strong></span>
                 </div>
                 {gatewayLabel(instructions.gateway) && <div className="checkout-method-row">
-                  <span className="checkout-method-icon checkout-method-icon--gateway"><ArrowUpRight size={18} /></span>
-                  <span className="checkout-method-copy"><small>GATEWAY PEMBAYARAN</small><strong>{gatewayLabel(instructions.gateway)}</strong></span>
+                  <span className="checkout-method-icon checkout-method-icon--gateway">{isPublicSupportCheckout ? <ShieldCheck size={17} /> : <ArrowUpRight size={18} />}</span>
+                  <span className="checkout-method-copy"><small>{isPublicSupportCheckout ? 'BRAND METODE PEMBAYARAN' : 'GATEWAY PEMBAYARAN'}</small><strong>{gatewayLabel(instructions.gateway)}</strong></span>
                 </div>}
               </div>
               {amountDisplay.showTrakteerPreview && instructions.estimated_fee !== null && instructions.estimated_fee > 0 &&
@@ -281,31 +291,35 @@ export default function Checkout() {
                   <div className="checkout-qr-brand">
                     <img src="/bridge-cgspay-wordmark-glow.webp" alt="BRIDGE CGS PAY" />
                   </div>
-                  <div className="checkout-qris-logo" role="img" aria-label="QRIS">
-                    <span><QrCode size={16} aria-hidden="true" /></span><strong>QRIS</strong>
+                  <div className={`checkout-qris-logo ${isQrisMethod ? 'checkout-qris-logo--qris' : 'checkout-qris-logo--alternate'}`} role="img" aria-label={instructions.payment_method_label}>
+                    <span>{isQrisMethod ? <QrCode size={16} aria-hidden="true" /> : <CreditCard size={15} aria-hidden="true" />}</span><strong>{instructions.payment_method_label}</strong>
                   </div>
                   <div className="checkout-qr-code">
                     {/* Keep the provider payload unmodified; branding stays outside the QR matrix. */}
-                    <QRCodeCanvas ref={qrCanvasRef} value={instructions.qr_string} size={300} level="M" includeMargin title="Kode QRIS untuk pembayaran" />
+                    <QRCodeCanvas ref={qrCanvasRef} value={instructions.qr_string} size={300} level="M" includeMargin title={`Kode QR ${instructions.payment_method_label} untuk pembayaran`} />
                   </div>
                   <small className="checkout-qr-caption">Scan QR menggunakan aplikasi pembayaran yang didukung.</small>
-                  <button className="button button--secondary checkout-qr-download" type="button" onClick={downloadQris}>
-                    <Download size={15} /> Unduh QRIS
+                  <button className="button button--secondary checkout-qr-download" type="button" onClick={downloadPaymentQr}>
+                    <Download size={15} /> Unduh QR
                   </button>
                   {qrDownloadError && <small className="checkout-qr-error" role="alert">{qrDownloadError}</small>}
                 </div>
-                : instructions.checkout_url
+                : instructions.checkout_url && !isPublicSupportCheckout
                   ? <a className="button button--primary provider-pay-link" href={instructions.checkout_url} target="_blank" rel="noopener noreferrer" referrerPolicy="no-referrer">
                     <ArrowUpRight size={16} /> Lanjutkan via {gatewayLabel(instructions.gateway) || 'gateway pembayaran'}
                   </a>
-                  : <p className="provider-total-note">Instruksi QR atau tautan gateway terverifikasi belum tersedia. Jangan membayar melalui tautan yang tidak tercantum di halaman ini.</p>}
+                  : <p className="provider-total-note">{isPublicSupportCheckout
+                    ? 'Instruksi QR inline belum tersedia. Tidak ada pengalihan ke situs provider atau gateway.'
+                    : 'Instruksi QR atau tautan gateway terverifikasi belum tersedia. Jangan membayar melalui tautan yang tidak tercantum di halaman ini.'}</p>}
               {instructions.qr_string && <div className="checkout-payment-tip">
                 <CircleHelp size={19} />
                 <span>{amountDisplay.source === 'qr'
-                  ? 'Nominal pada QRIS menjadi acuan pembayaran. Periksa instruksi akhir di aplikasi sebelum konfirmasi.'
+                  ? isQrisMethod
+                    ? 'Nominal pada QRIS menjadi acuan pembayaran. Periksa instruksi akhir di aplikasi sebelum konfirmasi.'
+                    : `Nominal tertanam pada QR ${instructions.payment_method_label} menjadi acuan. Periksa jumlah sebelum konfirmasi.`
                   : 'Scan QR dan periksa jumlah yang ditampilkan di aplikasi pembayaran sebelum menyetujui.'}</span>
               </div>}
-              {!instructions.qr_string && instructions.total_price !== null &&
+              {!isPublicSupportCheckout && !instructions.qr_string && instructions.total_price !== null &&
                 <small className="provider-total-note">Total ini merupakan perkiraan; ikuti jumlah akhir yang ditampilkan halaman pembayaran sebelum membayar.</small>}
             </div>}
             {isPaid && info.return_url && <div className="checkout-return">

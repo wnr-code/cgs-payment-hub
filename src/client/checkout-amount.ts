@@ -1,4 +1,8 @@
+import { isQrisPaymentMethod } from './payment-method-labels';
+
 export interface CheckoutAmountInstructions {
+  payment_method?: string | null;
+  payment_method_label?: string | null;
   qr_amount?: number | null;
   total_price?: number | null;
   qr_string?: string | null;
@@ -21,7 +25,12 @@ export function resolveCheckoutAmount(
   if (typeof qrAmount === 'number' && Number.isSafeInteger(qrAmount) && qrAmount > 0) {
     return {
       amount: qrAmount,
-      label: 'Nominal tertanam di QRIS',
+      label: instructions && isQrisPaymentMethod({
+        id: instructions.payment_method ?? '',
+        label: instructions.payment_method_label ?? '',
+      })
+        ? 'Nominal tertanam di QRIS'
+        : `Nominal tertanam di QR ${instructions?.payment_method_label || 'pembayaran'}`,
       source: 'qr',
       showTrakteerPreview: false,
       qrDifference: qrAmount - transactionAmount,

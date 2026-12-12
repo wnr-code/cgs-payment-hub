@@ -9,6 +9,7 @@ import {
   createTrakteerSession,
   getSupportedTrakteerMethod,
   getTrakteerUnitPrice,
+  isQrisTrakteerMethod,
   planTrakteerUnits,
   sanitizeGatewayCheckoutUrl,
   validateTrakteerMethodAmount,
@@ -18,6 +19,17 @@ import {
 
 export const PUBLIC_SUPPORT_APPLICATION_ID = 'app_support_developers';
 export const PUBLIC_SUPPORT_PAYMENT_METHOD_ID = 'midtrans-qris';
+export const PUBLIC_SUPPORT_MAX_UNITS = 20;
+
+// Upstream availability alone does not prove that a method can be rendered and
+// paid from CGS. Add IDs here only after their public-support QR flow is verified end to end.
+const VERIFIED_PUBLIC_SUPPORT_INLINE_QR_METHOD_IDS: ReadonlySet<string> = new Set([
+  PUBLIC_SUPPORT_PAYMENT_METHOD_ID,
+]);
+
+export function isVerifiedPublicSupportInlineQrMethod(methodId: string): boolean {
+  return VERIFIED_PUBLIC_SUPPORT_INLINE_QR_METHOD_IDS.has(methodId);
+}
 
 const IDEMPOTENCY_RETENTION_MS = 48 * 60 * 60 * 1000;
 const PUBLIC_SUPPORT_RATE_WINDOW_MS = 15 * 60 * 1000;
@@ -146,6 +158,8 @@ function parseTrakteerInstructions(value: string | null): TrakteerPaymentInstruc
       : null;
     return {
       ...parsed,
+      payment_method: typeof parsed.payment_method === 'string' ? parsed.payment_method : '',
+      payment_method_label: typeof parsed.payment_method_label === 'string' ? parsed.payment_method_label : '',
       gateway: parsed.gateway === 'xendit' || parsed.gateway === 'midtrans' ? parsed.gateway : null,
       total_price: totalPrice,
       estimated_fee: totalPrice !== null && amount !== null ? totalPrice - amount : null,
@@ -158,17 +172,26 @@ function parseTrakteerInstructions(value: string | null): TrakteerPaymentInstruc
   }
 }
 
+function publicSupportInlineInstructions(instructions: TrakteerPaymentInstructions | null): TrakteerPaymentInstructions | null {
+  if (!instructions || !isVerifiedPublicSupportInlineQrMethod(instructions.payment_method) ||
+      !isQrisTrakteerMethod({ id: '', label: instructions.payment_method_label }) ||
+      !instructions.qr_string || instructions.checkout_url) return null;
+  return { ...instructions, checkout_url: null };
+}
+
 async function responseForPayment(
   request: Request,
   env: Env,
   payment: PaymentRow,
   statusCode: number,
   includeToken: boolean,
+  publicSupport = false,
 ): Promise<Response> {
   const checkoutToken = includeToken
     ? await deriveCheckoutToken(payment.id, env.CHECKOUT_TOKEN_SECRET || '')
     : undefined;
-  const paymentInstructions = parseTrakteerInstructions(payment.instructions_json);
+  const parsedInstructions = parseTrakteerInstructions(payment.instructions_json);
+  const paymentInstructions = publicSupport ? publicSupportInlineInstructions(parsedInstructions) : parsedInstructions;
   const response: Record<string, unknown> = {
     payment_id: payment.id,
     order_id: payment.order_id,
@@ -220,8 +243,12 @@ export async function createPaymentForApp(
   if (options.publicSupport) {
     const body = asRecord(value);
     const allowedFields = new Set(['amount', 'currency', 'payment_method']);
-    if (Object.keys(body).some((field) => !allowedFields.has(field)) || body.payment_method !== PUBLIC_SUPPORT_PAYMENT_METHOD_ID) {
-      throw new HttpError(400, 'support_payment_request_invalid', 'Halaman dukungan hanya menerima nominal IDR dan metode QRIS.');
+    if (Object.keys(body).some((field) => !allowedFields.has(field)) ||
+        typeof body.payment_method !== 'string' || !body.payment_method.trim()) {
+      throw new HttpError(400, 'support_payment_request_invalid', 'Halaman dukungan hanya menerima nominal IDR dan metode QR inline yang terverifikasi.');
+    }
+    if (!isVerifiedPublicSupportInlineQrMethod(body.payment_method.trim().toLowerCase())) {
+      throw new HttpError(400, 'support_payment_method_unavailable', 'Metode pembayaran ini belum terverifikasi untuk checkout inline Support Developers.');
     }
   }
   const input = parseCreateInput(value, auth);
@@ -255,7 +282,7 @@ export async function createPaymentForApp(
     const payment = await loadPayment(env, auth.appId, prior.payment_id);
     if (!payment) throw new HttpError(500, 'idempotency_incomplete', 'Data idempotensi tidak lengkap; hubungi administrator.');
     const stillCreating = payment.status === 'PENDING' && !parseTrakteerInstructions(payment.instructions_json);
-    return responseForPayment(request, env, payment, stillCreating ? 202 : 200, true);
+    return responseForPayment(request, env, payment, stillCreating ? 202 : 200, true, Boolean(options.publicSupport));
   }
 
   if (options.publicSupport) await enforcePublicSupportRateLimit(request, env);
@@ -296,7 +323,14 @@ export async function createPaymentForApp(
     getSupportedTrakteerMethod(input.paymentMethod, requestId),
     getTrakteerUnitPrice(provider.creator_user_id, requestId),
   ]);
+  if (options.publicSupport && (!isVerifiedPublicSupportInlineQrMethod(input.paymentMethod) ||
+      !isQrisTrakteerMethod({ id: '', label: method.label }))) {
+    throw new HttpError(400, 'support_method_not_inline_verified', 'Metode pembayaran ini belum terverifikasi untuk checkout QR inline Support Developers.');
+  }
   const plan = planTrakteerUnits(input.amount, unitPrice, input.rounding);
+  if (options.publicSupport && plan.units > PUBLIC_SUPPORT_MAX_UNITS) {
+    throw new HttpError(400, 'support_amount_above_unit_limit', `Dukungan dibatasi maksimal ${PUBLIC_SUPPORT_MAX_UNITS} unit per transaksi.`);
+  }
   validateTrakteerMethodAmount(method, plan.amount);
 
   const orderId = randomId('ord');
@@ -356,7 +390,7 @@ export async function createPaymentForApp(
     const existing = await loadPayment(env, auth.appId, committed.payment_id);
     if (!existing) throw new HttpError(500, 'idempotency_incomplete', 'Data idempotensi tidak lengkap; hubungi administrator.');
     const stillCreating = existing.status === 'PENDING' && !parseTrakteerInstructions(existing.instructions_json);
-    return responseForPayment(request, env, existing, stillCreating ? 202 : 200, true);
+    return responseForPayment(request, env, existing, stillCreating ? 202 : 200, true, Boolean(options.publicSupport));
   }
 
   try {
@@ -371,7 +405,9 @@ export async function createPaymentForApp(
       method,
     }, requestId);
     const safeInstructions = parseTrakteerInstructions(JSON.stringify(instructions));
-    const supportInstructionsReady = safeInstructions?.payment_method === PUBLIC_SUPPORT_PAYMENT_METHOD_ID && Boolean(safeInstructions.qr_string);
+    const supportInstructionsReady = Boolean(safeInstructions?.payment_method === input.paymentMethod &&
+      isVerifiedPublicSupportInlineQrMethod(input.paymentMethod) && safeInstructions.qr_string && !safeInstructions.checkout_url &&
+      isQrisTrakteerMethod({ id: '', label: safeInstructions.payment_method_label }));
     if (options.publicSupport ? !supportInstructionsReady : !safeInstructions?.qr_string && !safeInstructions?.checkout_url) {
       throw new HttpError(
         502,
@@ -382,7 +418,7 @@ export async function createPaymentForApp(
       );
     }
     const storedInstructions = options.publicSupport && safeInstructions
-      ? { ...safeInstructions, gateway: null, checkout_url: null }
+      ? { ...safeInstructions, checkout_url: null }
       : safeInstructions;
     const savedAt = new Date().toISOString();
     await env['bin-pay'].prepare(
@@ -407,7 +443,7 @@ export async function createPaymentForApp(
 
   const payment = await loadPayment(env, auth.appId, paymentId);
   if (!payment) throw new HttpError(500, 'payment_create_failed', 'Payment intent tidak berhasil disimpan.');
-  return responseForPayment(request, env, payment, 201, true);
+  return responseForPayment(request, env, payment, 201, true, Boolean(options.publicSupport));
 }
 
 export async function getPayment(request: Request, env: Env, paymentId: string): Promise<Response> {
@@ -462,9 +498,14 @@ export async function getCheckoutInfo(env: Env, token: string): Promise<Record<s
     if (latest?.status === 'PAID') row.paid_at = latest.paid_at;
   }
 
-  const paymentInstructions = parseTrakteerInstructions(row.instructions_json as string | null);
+  const parsedInstructions = parseTrakteerInstructions(row.instructions_json as string | null);
+  const isPublicSupportCheckout = row.application_id === PUBLIC_SUPPORT_APPLICATION_ID;
+  const paymentInstructions = isPublicSupportCheckout
+    ? publicSupportInlineInstructions(parsedInstructions)
+    : parsedInstructions;
   return {
     payment_id: row.payment_id,
+    application_id: row.application_id,
     order_id: row.order_id,
     reference_code: row.reference_code,
     amount: row.amount,

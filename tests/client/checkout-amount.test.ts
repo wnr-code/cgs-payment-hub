@@ -4,6 +4,8 @@ import { resolveCheckoutAmount } from '../../src/client/checkout-amount';
 describe('checkout amount display', () => {
   it('uses the QR amount and suppresses Trakteer preview when their totals disagree', () => {
     expect(resolveCheckoutAmount({
+      payment_method: 'midtrans-qris',
+      payment_method_label: 'QRIS',
       total_price: 2016,
       qr_amount: 2117,
       qr_string: 'encoded-qr',
@@ -13,6 +15,19 @@ describe('checkout amount display', () => {
       source: 'qr',
       showTrakteerPreview: false,
       qrDifference: 117,
+    });
+  });
+
+  it('labels inline QR amounts with the selected non-QRIS method', () => {
+    expect(resolveCheckoutAmount({
+      payment_method: 'gopay',
+      payment_method_label: 'GoPay',
+      qr_amount: 5000,
+      qr_string: 'encoded-gopay-qr',
+    }, 5000)).toMatchObject({
+      amount: 5000,
+      label: 'Nominal tertanam di QR GoPay',
+      source: 'qr',
     });
   });
 

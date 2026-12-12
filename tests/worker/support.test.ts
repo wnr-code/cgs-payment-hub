@@ -3,7 +3,7 @@ import worker from '../../src/worker/index';
 import type { Env } from '../../src/worker/types';
 
 const supportMocks = vi.hoisted(() => ({
-  getSupportedTrakteerMethod: vi.fn(),
+  listTrakteerPaymentMethods: vi.fn(),
   getTrakteerUnitPrice: vi.fn(),
   createPaymentForApp: vi.fn(),
 }));
@@ -12,7 +12,7 @@ vi.mock('../../src/worker/trakteer', async (importOriginal) => {
   const actual = await importOriginal<typeof import('../../src/worker/trakteer')>();
   return {
     ...actual,
-    getSupportedTrakteerMethod: supportMocks.getSupportedTrakteerMethod,
+    listTrakteerPaymentMethods: supportMocks.listTrakteerPaymentMethods,
     getTrakteerUnitPrice: supportMocks.getTrakteerUnitPrice,
   };
 });
@@ -49,7 +49,28 @@ const executionContext = {} as unknown as ExecutionContext;
 describe('public Support Developers checkout', () => {
   beforeEach(() => {
     vi.clearAllMocks();
-    supportMocks.getSupportedTrakteerMethod.mockResolvedValue({ id: 'midtrans-qris', label: 'QRIS', min_price: 1000, max_price: null });
+    supportMocks.listTrakteerPaymentMethods.mockResolvedValue([
+      {
+        id: 'midtrans-qris', label: 'QRIS', status: 'available', description: 'Scan QRIS',
+        group_label: 'E-wallet and QRIS', gateway: 'midtrans', min_price: 1000, max_price: null,
+        fee: null, fee_percent: null,
+      },
+      {
+        id: 'xendit-qris', label: 'QRIS', status: 'available', description: 'QRIS Xendit',
+        group_label: 'QRIS', gateway: 'xendit', min_price: 1000, max_price: null,
+        fee: null, fee_percent: null,
+      },
+      {
+        id: 'gopay', label: 'GoPay', status: 'available', description: 'Dompet digital',
+        group_label: 'E-wallet', gateway: 'midtrans', min_price: 1000, max_price: null,
+        fee: null, fee_percent: null,
+      },
+      {
+        id: 'maintenance-qris', label: 'QRIS (maintenance)', status: 'disabled', description: 'Maintenance',
+        group_label: 'QRIS', gateway: 'midtrans', min_price: 1000, max_price: null,
+        fee: null, fee_percent: null,
+      },
+    ]);
     supportMocks.getTrakteerUnitPrice.mockResolvedValue(5000);
     supportMocks.createPaymentForApp.mockResolvedValue(new Response(JSON.stringify({
       payment_id: 'pay_support_test',
@@ -62,7 +83,7 @@ describe('public Support Developers checkout', () => {
     }), { headers: { 'content-type': 'application/json' } }));
   });
 
-  it('returns the active @lanteraku unit and the inline-only QRIS mode', async () => {
+  it('returns only available, verified inline QRIS methods and keeps QRIS as default', async () => {
     const { env } = supportEnv();
     const response = await worker.fetch(
       new Request('https://pay.cgs.my.id/api/v1/public/support/info'),
@@ -75,21 +96,34 @@ describe('public Support Developers checkout', () => {
       creator_handle: '@lanteraku',
       unit_price: 5000,
       currency: 'IDR',
+      default_payment_method: 'midtrans-qris',
+      payment_methods: [{
+        id: 'midtrans-qris',
+        label: 'QRIS',
+        status: 'available',
+        gateway: 'midtrans',
+        group_label: 'E-wallet and QRIS',
+        min_units: 1,
+        max_units: 20,
+        checkout_mode: 'inline_qr',
+      }],
       payment_method: 'midtrans-qris',
       payment_method_label: 'QRIS',
       min_units: 1,
       max_units: 20,
-      checkout_mode: 'inline_qris',
+      checkout_mode: 'inline_qr',
     });
-    expect(supportMocks.getSupportedTrakteerMethod).toHaveBeenCalledWith('midtrans-qris', expect.any(String));
+    expect(supportMocks.listTrakteerPaymentMethods).toHaveBeenCalledWith(expect.any(String));
     expect(supportMocks.getTrakteerUnitPrice).toHaveBeenCalledWith('q07y4nvqzmk03wkx', expect.any(String));
   });
 
   it('reports a QRIS-safe unit range when provider limits exceed the creator unit price', async () => {
     const { env } = supportEnv();
-    supportMocks.getSupportedTrakteerMethod.mockResolvedValueOnce({
-      id: 'midtrans-qris', label: 'QRIS', min_price: 6000, max_price: 12000,
-    });
+    supportMocks.listTrakteerPaymentMethods.mockResolvedValueOnce([{
+      id: 'midtrans-qris', label: 'QRIS', status: 'available', description: 'Scan QRIS',
+      group_label: 'QRIS', gateway: 'midtrans', min_price: 6000, max_price: 12000,
+      fee: null, fee_percent: null,
+    }]);
 
     const response = await worker.fetch(
       new Request('https://pay.cgs.my.id/api/v1/public/support/info'),
@@ -105,11 +139,13 @@ describe('public Support Developers checkout', () => {
     });
   });
 
-  it('fails closed when no whole creator unit fits the QRIS method limits', async () => {
+  it('hides a verified method when no whole creator unit fits its upstream price limits', async () => {
     const { env } = supportEnv();
-    supportMocks.getSupportedTrakteerMethod.mockResolvedValueOnce({
-      id: 'midtrans-qris', label: 'QRIS', min_price: 6000, max_price: 9000,
-    });
+    supportMocks.listTrakteerPaymentMethods.mockResolvedValueOnce([{
+      id: 'midtrans-qris', label: 'QRIS', status: 'available', description: 'Scan QRIS',
+      group_label: 'QRIS', gateway: 'midtrans', min_price: 6000, max_price: 9000,
+      fee: null, fee_percent: null,
+    }]);
     supportMocks.getTrakteerUnitPrice.mockResolvedValueOnce(10000);
 
     const response = await worker.fetch(
@@ -118,8 +154,13 @@ describe('public Support Developers checkout', () => {
       executionContext,
     );
 
-    expect(response.status).toBe(503);
-    expect(await response.json()).toMatchObject({ error: { code: 'support_qris_amount_unavailable' } });
+    expect(response.status).toBe(200);
+    expect(await response.json()).toMatchObject({
+      default_payment_method: null,
+      payment_methods: [],
+      min_units: null,
+      max_units: null,
+    });
   });
 
   it('creates a public support intent only from the same origin and binds it to the dedicated system app', async () => {
