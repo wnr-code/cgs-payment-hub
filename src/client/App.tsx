@@ -860,7 +860,7 @@ function App() {
         <div className="hero-copy">
           <div className="eyebrow"><span className="live-indicator" /> PAYMENT ORCHESTRATION / D1</div>
           <h2>Semua pembayaran,<br /><em>satu jalur tepercaya.</em></h2>
-          <p>CGS Payment Hub menampilkan daftar metode provider yang tersedia dinamis, lalu menyiapkan QR inline atau tombol handoff gateway terverifikasi bila sesi mendukung. Konfirmasi pembayaran diteruskan ke aplikasi Anda; halaman status CGS tetap di pay.cgs.my.id dan URL halaman Trakteer tidak dibuka oleh browser.</p>
+          <p>Dashboard memantau feed ketersediaan upstream untuk integrasi umum. Checkout publik Support Developers memakai daftar terpisah dan sementara hanya menerima QRIS inline; status PAID tetap menunggu webhook terverifikasi.</p>
           <div className="hero-actions">
             <button className="button button--primary" onClick={() => openModule('webhooks')}><Webhook size={16} /> Pantau webhook</button>
             <button className="button button--ghost" onClick={() => openModule('docs')}><BookOpen size={16} /> Buka API Docs</button>
@@ -1386,15 +1386,15 @@ function LivePaymentMethodsPanel() {
   const otherMethodCount = availableMethods.length - qrisCount;
   const summaryStatus = loading ? 'checking' : error ? 'unverified' : availableMethods.length > 0 ? 'available' : 'unavailable';
   const summaryText = loading
-    ? 'Memeriksa ketersediaan…'
+    ? 'Memeriksa ketersediaan upstream…'
     : error
-      ? 'Status metode tidak dapat diverifikasi'
+      ? 'Status upstream tidak dapat diverifikasi'
       : availableMethods.length > 0
-        ? `${availableMethods.length} metode dilaporkan tersedia`
-        : 'Tidak ada metode dilaporkan tersedia';
+        ? `${availableMethods.length} metode dilaporkan tersedia di upstream`
+        : 'Tidak ada metode dilaporkan tersedia di upstream';
   return <section className="panel public-methods-panel" aria-labelledby="public-methods-title" aria-busy={loading}>
     <div className="panel-heading panel-heading--wrap public-methods-heading">
-      <div className="public-methods-heading-copy"><span className="eyebrow">STATUS METODE · UPSTREAM</span><h3 id="public-methods-title">Metode pembayaran</h3></div>
+      <div className="public-methods-heading-copy"><span className="eyebrow">FEED UMUM · UPSTREAM</span><h3 id="public-methods-title">Ketersediaan provider</h3></div>
       <button className="button button--secondary public-methods-refresh" onClick={() => void loadMethods()} disabled={loading} aria-label="Muat ulang metode pembayaran">
         <RefreshCw size={14} className={loading ? 'spin' : ''} /> Muat ulang
       </button>
@@ -1402,9 +1402,13 @@ function LivePaymentMethodsPanel() {
     <div className="public-methods-summary" aria-live="polite">
       <div className="public-methods-summary-count">
         <strong className={`public-methods-summary-status public-methods-summary-status--${summaryStatus}`}>{summaryText}</strong>
-        {!loading && !error && methods.length > 0 && <span>{qrisCount} QRIS · {otherMethodCount} metode lainnya tersedia{unavailableCount > 0 ? ` · ${unavailableCount} tidak tersedia` : ''}</span>}
+        {!loading && !error && methods.length > 0 && <span>Feed umum: {qrisCount} QRIS · {otherMethodCount} metode non-QRIS tersedia upstream{unavailableCount > 0 ? ` · ${unavailableCount} tidak tersedia upstream` : ''}</span>}
       </div>
       <span className="public-methods-summary-meta">{error ? 'Pemeriksaan gagal' : checkedAt ? `Pembaruan terakhir · ${formatDate(checkedAt)}` : 'Menunggu pemeriksaan'}</span>
+    </div>
+    <div className="public-methods-scope-note" role="note">
+      <HeartHandshake size={16} aria-hidden="true" />
+      <span><strong>Support Developers:</strong> daftar checkout publik terpisah—sementara hanya QRIS inline. Metode non-QRIS di feed upstream ini tidak ditawarkan atau diterima oleh checkout Support native.</span>
     </div>
     {error && <p className="public-methods-error" role="status"><WifiOff size={14} /><span><strong>Status upstream tidak dapat diverifikasi; metode tidak ditandai tersedia.</strong> {error}</span></p>}
     {methods.length > 0 ? <div className="public-method-grid">{methods.map((method) => {
@@ -1418,7 +1422,7 @@ function LivePaymentMethodsPanel() {
         </div>
         <span className={`public-method-availability public-method-availability--${method.status}`}>
           {method.status === 'available' ? <CheckCircle2 size={12} aria-hidden="true" /> : <AlertTriangle size={12} aria-hidden="true" />}
-          {method.status === 'available' ? 'Dilaporkan tersedia' : 'Tidak tersedia'}
+          {method.status === 'available' ? 'Dilaporkan tersedia upstream' : 'Tidak tersedia upstream'}
         </span>
         <code>{method.id}</code>
         <small>{method.gateway === 'xendit' ? 'Xendit' : method.gateway === 'midtrans' ? 'Midtrans' : method.gateway || 'Gateway upstream'}{method.min_price != null ? ` · minimum ${formatCurrency(method.min_price)}` : ''}</small>
@@ -1427,7 +1431,7 @@ function LivePaymentMethodsPanel() {
     })}</div>
       : loading ? <div className="public-methods-loading"><CircleDashed size={17} className="spin" /> Mengambil status metode…</div>
         : !error && <EmptyState title="Belum ada metode yang tersedia" detail="Upstream belum melaporkan metode pembayaran aktif saat ini." />}
-    <p className="public-methods-caveat">Daftar ini mengikuti status upstream untuk gateway Xendit dan Midtrans; hanya status <code>available</code> yang dihitung tersedia. Respons gagal ditampilkan sebagai tidak dapat diverifikasi, bukan dianggap tersedia. Ketersediaan tidak menjamin checkout berhasil; status PAID tetap menunggu webhook terverifikasi.</p>
+    <p className="public-methods-caveat">Ini adalah feed ketersediaan umum Trakteer untuk gateway Xendit dan Midtrans, bukan daftar metode yang diaktifkan pada Support Developers. Hanya status upstream <code>available</code> yang dihitung; ketersediaan upstream tidak menjamin sesi checkout siap. Support Developers hanya menerima QRIS inline sampai instruksi native non-QRIS tersedia secara resmi. Status PAID tetap menunggu webhook terverifikasi.</p>
   </section>;
 }
 

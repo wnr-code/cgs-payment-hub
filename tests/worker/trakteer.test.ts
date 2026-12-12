@@ -345,7 +345,7 @@ describe('CGS Trakteer integration adapter', () => {
     });
   });
 
-  it('exposes an exact Trakteer payment-status handoff only for public Support sessions', async () => {
+  it('does not return a hosted destination from a public Support session', async () => {
     const method = await getSupportedTrakteerMethod('ovo');
     const plan = planTrakteerUnits(5000, 5000, null);
     trakteerApi.createPayment.mockResolvedValueOnce({ url: new URL('https://trakteer.id/payment-status/ovo-order-123') });
@@ -366,7 +366,7 @@ describe('CGS Trakteer integration adapter', () => {
     expect(result).toMatchObject({
       payment_method: 'ovo',
       payment_method_group: 'E-wallet',
-      checkout_url: 'https://trakteer.id/payment-status/ovo-order-123',
+      checkout_url: null,
       qr_string: null,
     });
   });
@@ -420,19 +420,20 @@ describe('CGS Trakteer integration adapter', () => {
     );
   });
 
-  it('keeps generic gateway URLs exact and permits only the Support payment-status route', () => {
+  it('keeps generic gateway URLs exact and never exposes hosted destinations for public Support', () => {
     expect(sanitizeGatewayCheckoutUrl('https://checkout.xendit.co/sessions/session-1')).toBe('https://checkout.xendit.co/sessions/session-1');
     expect(sanitizeGatewayCheckoutUrl('https://app.midtrans.com/snap/v4/redirection/token')).toBe('https://app.midtrans.com/snap/v4/redirection/token');
     expect(sanitizeGatewayCheckoutUrl('https://trakteer.id/payment-status/order-1')).toBeNull();
     expect(sanitizeGatewayCheckoutUrl('https://xen.to/short-code')).toBeNull();
     expect(sanitizeGatewayCheckoutUrl('https://evil.example/checkout')).toBeNull();
-    expect(sanitizePublicSupportCheckoutUrl('https://trakteer.id/payment-status/order-1')).toBe('https://trakteer.id/payment-status/order-1');
-    expect(sanitizePublicSupportCheckoutUrl('https://trakteer.id/redirect?url=https://evil.example')).toBeNull();
-    expect(sanitizePublicSupportCheckoutUrl('https://trakteer.id/payment-status/order-1?next=https://evil.example')).toBeNull();
-    expect(sanitizePublicSupportCheckoutUrl('https://app.midtrans.com/snap/v4/redirection/token')).toBe('https://app.midtrans.com/snap/v4/redirection/token');
-    expect(sanitizePublicSupportCheckoutUrl('https://app.midtrans.com/payment-status/order-1')).toBeNull();
-    expect(sanitizePublicSupportCheckoutUrl('https://app.midtrans.com/snap/v4/redirection/token?next=https://evil.example')).toBeNull();
-    expect(sanitizePublicSupportCheckoutUrl('https://app.sandbox.midtrans.com/snap/v4/redirection/sandbox-token')).toBe('https://app.sandbox.midtrans.com/snap/v4/redirection/sandbox-token');
+    for (const url of [
+      'https://trakteer.id/payment-status/order-1',
+      'https://app.midtrans.com/snap/v4/redirection/token',
+      'https://app.sandbox.midtrans.com/snap/v4/redirection/sandbox-token',
+      'https://evil.example/collect',
+    ]) {
+      expect(sanitizePublicSupportCheckoutUrl(url)).toBeNull();
+    }
     expect(validateTrakteerCheckoutUrl('https://trakteer.id/payment-status/order-1')).toContain('trakteer.id');
     expect(validateTrakteerCheckoutUrl('https://checkout.xendit.co/sessions/session-1')).toContain('checkout.xendit.co');
     expect(validateTrakteerCheckoutUrl('https://xen.to/short-code')).toContain('xen.to');

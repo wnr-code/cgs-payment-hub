@@ -16,10 +16,16 @@ export interface CheckoutAmountDisplay {
   qrDifference: number | null;
 }
 
+export interface CheckoutAmountOptions {
+  /** Disable estimated gateway totals when the provider shows its own final amount at checkout. */
+  useTotalPriceEstimate?: boolean;
+}
+
 /** Prefer the amount encoded in the QR over Trakteer's fee preview. */
 export function resolveCheckoutAmount(
   instructions: CheckoutAmountInstructions | null | undefined,
   transactionAmount: number,
+  options: CheckoutAmountOptions = {},
 ): CheckoutAmountDisplay {
   const qrAmount = instructions?.qr_amount;
   if (typeof qrAmount === 'number' && Number.isSafeInteger(qrAmount) && qrAmount > 0) {
@@ -36,7 +42,7 @@ export function resolveCheckoutAmount(
       qrDifference: qrAmount - transactionAmount,
     };
   }
-  const totalPrice = instructions?.total_price;
+  const totalPrice = options.useTotalPriceEstimate === false ? null : instructions?.total_price;
   if (typeof totalPrice === 'number' && Number.isSafeInteger(totalPrice) && totalPrice > 0) {
     return {
       amount: totalPrice,

@@ -45,6 +45,22 @@ describe('checkout amount display', () => {
     });
   });
 
+  it('uses the transaction amount instead of a stale gateway estimate when requested', () => {
+    expect(resolveCheckoutAmount({
+      payment_method: 'bri_va',
+      payment_method_label: 'BRI VA',
+      total_price: 14_000,
+      qr_amount: null,
+      qr_string: null,
+    }, 10_000, { useTotalPriceEstimate: false })).toEqual({
+      amount: 10_000,
+      label: 'Nominal pembayaran',
+      source: 'transaction',
+      showTrakteerPreview: false,
+      qrDifference: null,
+    });
+  });
+
   it('labels an unreadable QR amount as a transaction amount that must be checked', () => {
     expect(resolveCheckoutAmount({
       total_price: null,

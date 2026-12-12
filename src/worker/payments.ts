@@ -176,13 +176,10 @@ function publicSupportPaymentInstructions(instructions: TrakteerPaymentInstructi
     group_label: instructions.payment_method_group ?? '',
     gateway: instructions.gateway ?? null,
   });
-  if (!category) return null;
-  if (category === 'qris') {
-    return instructions.qr_string && !instructions.checkout_url
-      ? { ...instructions, checkout_url: null }
-      : null;
-  }
-  return instructions.qr_string || instructions.checkout_url ? instructions : null;
+  if (category !== 'qris') return null;
+  return instructions.qr_string && !instructions.checkout_url
+    ? { ...instructions, checkout_url: null }
+    : null;
 }
 
 async function responseForPayment(
@@ -326,14 +323,6 @@ export async function createPaymentForApp(
     getSupportedTrakteerMethod(input.paymentMethod, requestId),
     getTrakteerUnitPrice(provider.creator_user_id, requestId),
   ]);
-  validateTrakteerMethodFields(input.paymentMethod, input.phone, input.cashtag, method.gateway);
-  if (options.publicSupport) {
-    const requiredFields = getTrakteerMethodRequiredFields(input.paymentMethod, method.gateway);
-    if ((input.phone && !requiredFields.includes('phone')) ||
-        (input.cashtag && !requiredFields.includes('cashtag'))) {
-      throw new HttpError(400, 'support_payment_request_invalid', 'Data telepon atau cashtag hanya boleh dikirim untuk metode yang memerlukannya.');
-    }
-  }
   const supportCategory = options.publicSupport
     ? getPublicSupportPaymentCategory({
       id: input.paymentMethod,
@@ -342,8 +331,20 @@ export async function createPaymentForApp(
       gateway: method.gateway,
     })
     : null;
-  if (options.publicSupport && !supportCategory) {
-    throw new HttpError(400, 'support_payment_method_unavailable', 'Metode ini tidak termasuk alur QRIS, e-wallet, transfer bank, atau virtual account yang didukung CGS.');
+  if (options.publicSupport && supportCategory !== 'qris') {
+    throw new HttpError(
+      400,
+      'support_payment_method_unavailable',
+      'Untuk sementara, Support Developers hanya menerima QRIS yang dapat ditampilkan inline di checkout CGS. Metode bank, virtual account, dan dompet digital dinonaktifkan sampai Trakteer menyediakan instruksi pembayaran native resmi.',
+    );
+  }
+  validateTrakteerMethodFields(input.paymentMethod, input.phone, input.cashtag, method.gateway);
+  if (options.publicSupport) {
+    const requiredFields = getTrakteerMethodRequiredFields(input.paymentMethod, method.gateway);
+    if ((input.phone && !requiredFields.includes('phone')) ||
+        (input.cashtag && !requiredFields.includes('cashtag'))) {
+      throw new HttpError(400, 'support_payment_request_invalid', 'Data telepon atau cashtag hanya boleh dikirim untuk metode yang memerlukannya.');
+    }
   }
   const plan = planTrakteerUnits(input.amount, unitPrice, input.rounding);
   if (options.publicSupport && plan.units > PUBLIC_SUPPORT_MAX_UNITS) {

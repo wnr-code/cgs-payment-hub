@@ -25,7 +25,6 @@ const TRUSTED_CHECKOUT_HOSTS = new Set([
   'app.sandbox.midtrans.com',
 ]);
 const TRUSTED_EXTERNAL_GATEWAY_HOSTS = new Set(['checkout.xendit.co', 'app.midtrans.com', 'app.sandbox.midtrans.com']);
-const MIDTRANS_SNAP_HOSTS = new Set(['app.midtrans.com', 'app.sandbox.midtrans.com']);
 const REDIRECT_STATUSES = new Set([301, 302, 303, 307, 308]);
 const MAX_UPSTREAM_REDIRECTS = 3;
 const MAX_PAYMENT_AMOUNT = 10_000_000;
@@ -51,17 +50,6 @@ class GuardedFetchError extends Error {
 
 function isTrustedHttpsUrl(url: URL, hosts: Set<string>): boolean {
   return url.protocol === 'https:' && hosts.has(url.hostname) && !url.username && !url.password && !url.port;
-}
-
-function isMidtransSnapRedirectionUrl(value: unknown): boolean {
-  if (typeof value !== 'string' || value.length > 2048) return false;
-  try {
-    const url = new URL(value);
-    return isTrustedHttpsUrl(url, MIDTRANS_SNAP_HOSTS) && !url.search &&
-      /^\/snap\/v4\/redirection\/[A-Za-z0-9_-]{1,256}$/.test(url.pathname);
-  } catch {
-    return false;
-  }
 }
 
 function isTrustedUpstreamUrl(url: URL): boolean {
@@ -592,28 +580,9 @@ export function sanitizeGatewayCheckoutUrl(value: unknown): string | null {
   }
 }
 
-/**
- * Support may also hand off to Trakteer's payment-status page when Xendit
- * returns an order ID instead of a direct partner URL. Midtrans is narrower:
- * only the exact Snap redirection route may leave CGS checkout and open in a popup.
- */
-export function sanitizePublicSupportCheckoutUrl(value: unknown): string | null {
-  const gatewayUrl = sanitizeGatewayCheckoutUrl(value);
-  if (gatewayUrl) {
-    const parsedGatewayUrl = new URL(gatewayUrl);
-    if (MIDTRANS_SNAP_HOSTS.has(parsedGatewayUrl.hostname) && !isMidtransSnapRedirectionUrl(gatewayUrl)) return null;
-    return gatewayUrl;
-  }
-  if (typeof value !== 'string' || value.length > 2048) return null;
-
-  try {
-    const url = new URL(value);
-    if (!isTrustedHttpsUrl(url, TRUSTED_UPSTREAM_HOSTS) || url.hostname !== 'trakteer.id' ||
-        !/^\/payment-status\/[A-Za-z0-9_-]{1,128}$/.test(url.pathname) || url.search || url.hash) return null;
-    return url.toString();
-  } catch {
-    return null;
-  }
+/** Public Support is native-only; no hosted provider URL may leave the Worker. */
+export function sanitizePublicSupportCheckoutUrl(_value: unknown): string | null {
+  return null;
 }
 
 export async function createTrakteerSession(

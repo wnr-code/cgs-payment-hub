@@ -1,7 +1,7 @@
 import { HttpError } from './errors';
 import { jsonResponse } from './http';
 import { createPaymentForApp, PUBLIC_SUPPORT_APPLICATION_ID, PUBLIC_SUPPORT_MAX_UNITS, PUBLIC_SUPPORT_PAYMENT_METHOD_ID } from './payments';
-import { getPublicSupportPaymentCategory, getTrakteerMethodRequiredFields, getTrakteerUnitPrice, listTrakteerPaymentMethods } from './trakteer';
+import { getPublicSupportPaymentCategory, getTrakteerUnitPrice, listTrakteerPaymentMethods } from './trakteer';
 import type { AppAuth, Env } from './types';
 
 export const SUPPORT_APPLICATION_ID = PUBLIC_SUPPORT_APPLICATION_ID;
@@ -9,13 +9,6 @@ export const SUPPORT_APPLICATION_SLUG = 'support-developers';
 export const SUPPORT_CREATOR_USER_ID = 'q07y4nvqzmk03wkx';
 const SUPPORT_CREATOR_HANDLE = '@lanteraku';
 const MAX_PAYMENT_AMOUNT = 10_000_000;
-const SUPPORT_CATEGORY_PRIORITY: Record<SupportPaymentMethod['category'], number> = {
-  qris: 0,
-  bank_transfer: 1,
-  virtual_account: 2,
-  e_wallet: 3,
-};
-
 interface SupportApplicationRow {
   id: string;
   name: string;
@@ -34,8 +27,8 @@ interface SupportPaymentMethod {
   group_label: string;
   min_units: number;
   max_units: number;
-  category: 'qris' | 'e_wallet' | 'virtual_account' | 'bank_transfer';
-  checkout_mode: 'inline_qr' | 'redirect' | 'snap_popup';
+  category: 'qris';
+  checkout_mode: 'inline_qr';
   required_fields: ('phone' | 'cashtag')[];
 }
 
@@ -96,7 +89,9 @@ async function supportConfiguration(env: Env, requestId?: string): Promise<Suppo
     .flatMap((method): SupportPaymentMethod[] => {
       const category = getPublicSupportPaymentCategory(method);
       const range = supportUnitRange(method, unitPrice);
-      if (!category || !range) return [];
+      // Until Trakteer provides documented native instructions for other
+      // methods, Support exposes only its implemented inline-QRIS flow.
+      if (category !== 'qris' || !range) return [];
       return [{
         id: method.id.trim().toLowerCase(),
         label: method.label,
@@ -105,21 +100,13 @@ async function supportConfiguration(env: Env, requestId?: string): Promise<Suppo
         group_label: method.group_label,
         min_units: range.min_units,
         max_units: range.max_units,
-        category,
-        checkout_mode: category === 'qris'
-          ? 'inline_qr'
-          : method.gateway === 'midtrans'
-            ? 'snap_popup'
-            : 'redirect',
-        required_fields: getTrakteerMethodRequiredFields(method.id, method.gateway),
+        category: 'qris',
+        checkout_mode: 'inline_qr',
+        required_fields: [],
       }];
-    })
-    .sort((left, right) => SUPPORT_CATEGORY_PRIORITY[left.category] - SUPPORT_CATEGORY_PRIORITY[right.category]);
+    });
   const defaultPaymentMethod = paymentMethods.find((method) => method.id === PUBLIC_SUPPORT_PAYMENT_METHOD_ID && canUseSupportMethod(method))
-    ?? paymentMethods.find((method) => canUseSupportMethod(method) && method.category === 'qris')
-    ?? paymentMethods.find((method) => canUseSupportMethod(method) && method.category === 'bank_transfer')
-    ?? paymentMethods.find((method) => canUseSupportMethod(method) && method.category === 'virtual_account')
-    ?? paymentMethods.find((method) => canUseSupportMethod(method) && method.category === 'e_wallet')
+    ?? paymentMethods.find((method) => canUseSupportMethod(method))
     ?? null;
 
   return {

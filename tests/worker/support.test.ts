@@ -123,7 +123,7 @@ describe('public Support Developers checkout', () => {
     }), { headers: { 'content-type': 'application/json' } }));
   });
 
-  it('returns only available methods with supported checkout families and keeps QRIS as default', async () => {
+  it('returns only the available inline QRIS method for the native Support checkout', async () => {
     const { env } = supportEnv();
     const response = await worker.fetch(
       new Request('https://pay.cgs.my.id/api/v1/public/support/info'),
@@ -143,41 +143,6 @@ describe('public Support Developers checkout', () => {
           group_label: 'E-wallet and QRIS', min_units: 1, max_units: 20, category: 'qris',
           checkout_mode: 'inline_qr', required_fields: [],
         },
-        {
-          id: 'bank_transfer', label: 'Bank Transfer', status: 'available', gateway: 'midtrans',
-          group_label: 'Bank Transfer', min_units: 1, max_units: 20, category: 'bank_transfer',
-          checkout_mode: 'snap_popup', required_fields: [],
-        },
-        {
-          id: 'bca_va', label: 'BCA Virtual Account', status: 'available', gateway: 'midtrans',
-          group_label: 'Virtual Account', min_units: 1, max_units: 20, category: 'virtual_account',
-          checkout_mode: 'snap_popup', required_fields: [],
-        },
-        {
-          id: 'gopay', label: 'GoPay', status: 'available', gateway: 'midtrans',
-          group_label: 'E-wallet', min_units: 1, max_units: 20, category: 'e_wallet',
-          checkout_mode: 'snap_popup', required_fields: [],
-        },
-        {
-          id: 'shopeepay', label: 'ShopeePay', status: 'available', gateway: 'midtrans',
-          group_label: 'E-wallet', min_units: 1, max_units: 20, category: 'e_wallet',
-          checkout_mode: 'snap_popup', required_fields: [],
-        },
-        {
-          id: 'linkaja', label: 'LinkAja', status: 'available', gateway: 'midtrans',
-          group_label: 'E-wallet', min_units: 1, max_units: 20, category: 'e_wallet',
-          checkout_mode: 'snap_popup', required_fields: [],
-        },
-        {
-          id: 'ovo', label: 'OVO', status: 'available', gateway: 'xendit',
-          group_label: 'E-wallet', min_units: 1, max_units: 20, category: 'e_wallet',
-          checkout_mode: 'redirect', required_fields: ['phone'],
-        },
-        {
-          id: 'dana', label: 'DANA', status: 'available', gateway: 'xendit',
-          group_label: 'E-wallet', min_units: 1, max_units: 20, category: 'e_wallet',
-          checkout_mode: 'redirect', required_fields: [],
-        },
       ],
       payment_method: 'midtrans-qris',
       payment_method_label: 'QRIS',
@@ -189,7 +154,7 @@ describe('public Support Developers checkout', () => {
     expect(supportMocks.getTrakteerUnitPrice).toHaveBeenCalledWith('q07y4nvqzmk03wkx', expect.any(String));
   });
 
-  it('advertises Snap popup for Midtrans methods without requiring a Worker client key', async () => {
+  it('does not advertise bank, VA, or wallet methods when only hosted instructions are available', async () => {
     const { env } = supportEnv();
     const response = await worker.fetch(
       new Request('https://pay.cgs.my.id/api/v1/public/support/info'),
@@ -197,18 +162,17 @@ describe('public Support Developers checkout', () => {
       executionContext,
     );
     const payload = await response.json() as {
-      payment_methods: Array<{ id: string; gateway: string | null; checkout_mode: string }>;
+      payment_methods: Array<{ id: string; checkout_mode: string }>;
     };
-    const byId = new Map(payload.payment_methods.map((method) => [method.id, method]));
 
-    expect(byId.get('midtrans-qris')?.checkout_mode).toBe('inline_qr');
-    expect(byId.get('bank_transfer')?.checkout_mode).toBe('snap_popup');
-    expect(byId.get('bca_va')?.checkout_mode).toBe('snap_popup');
-    expect(byId.get('gopay')?.checkout_mode).toBe('snap_popup');
-    expect(byId.get('ovo')?.checkout_mode).toBe('redirect');
+    expect(payload.payment_methods).toEqual([{
+      id: 'midtrans-qris', label: 'QRIS', status: 'available', gateway: 'midtrans',
+      group_label: 'E-wallet and QRIS', min_units: 1, max_units: 20, category: 'qris',
+      checkout_mode: 'inline_qr', required_fields: [],
+    }]);
   });
 
-  it('prioritizes bank transfer and virtual account before e-wallets when QRIS is unavailable', async () => {
+  it('returns no selectable methods when no inline QRIS is available', async () => {
     const { env } = supportEnv();
     supportMocks.listTrakteerPaymentMethods.mockResolvedValueOnce([
       {
@@ -240,9 +204,9 @@ describe('public Support Developers checkout', () => {
     };
 
     expect(response.status).toBe(200);
-    expect(payload.default_payment_method).toBe('bank_transfer');
-    expect(payload.checkout_mode).toBe('snap_popup');
-    expect(payload.payment_methods.map((method) => method.id)).toEqual(['bank_transfer', 'bca_va', 'ovo']);
+    expect(payload.default_payment_method).toBeNull();
+    expect(payload.checkout_mode).toBeNull();
+    expect(payload.payment_methods).toEqual([]);
   });
 
   it('reports a QRIS-safe unit range when provider limits exceed the creator unit price', async () => {

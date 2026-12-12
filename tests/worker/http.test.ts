@@ -8,7 +8,7 @@ describe('checkout security headers', () => {
     expect(response.headers.get('content-security-policy')).not.toContain('midtrans.com');
   });
 
-  it('keeps checkout pages self-only without Midtrans Snap.js, frames, or a client key', () => {
+  it('keeps checkout pages self-only without provider scripts, frames, or a client key', () => {
     const response = withSecurityHeaders(new Response('page'));
     const policy = response.headers.get('content-security-policy') ?? '';
     expect(policy).toContain("script-src 'self'");

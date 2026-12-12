@@ -130,84 +130,33 @@ describe('public checkout response', () => {
     expect(JSON.stringify(result)).not.toContain('app.midtrans.com');
   });
 
-  it('exposes only exact Midtrans Snap redirection URLs for public Support and keeps them pending', async () => {
-    const gatewayUrl = 'https://app.midtrans.com/snap/v4/redirection/bca-va-session';
-    const valid = await getCheckoutInfo(checkoutEnv({
+  it.each([
+    { id: 'bca_va', label: 'BCA Virtual Account', gateway: 'midtrans' },
+    { id: 'bank_transfer', label: 'Bank Transfer', gateway: 'midtrans' },
+    { id: 'gopay', label: 'GoPay', gateway: 'midtrans' },
+    { id: 'ovo', label: 'OVO', gateway: 'xendit' },
+  ])('hides hosted $id instructions from public Support checkout', async (method) => {
+    const result = await getCheckoutInfo(checkoutEnv({
       provider: 'trakteer',
-      gateway: 'midtrans',
-      payment_method: 'bca_va',
-      payment_method_label: 'BCA Virtual Account',
-      payment_method_group: 'Virtual Account',
+      gateway: method.gateway,
+      payment_method: method.id,
+      payment_method_label: method.label,
       amount: 5000,
       requested_amount: 5000,
-      checkout_url: gatewayUrl,
+      checkout_url: method.gateway === 'midtrans'
+        ? 'https://app.midtrans.com/snap/v4/redirection/native-ui-disabled'
+        : 'https://trakteer.id/payment-status/support-order-123',
       qr_string: null,
-    }, null, { applicationId: PUBLIC_SUPPORT_APPLICATION_ID }), 'support-bca-va-token');
-    const unsafePath = await getCheckoutInfo(checkoutEnv({
-      provider: 'trakteer',
-      gateway: 'midtrans',
-      payment_method: 'bca_va',
-      payment_method_label: 'BCA Virtual Account',
-      payment_method_group: 'Virtual Account',
-      amount: 5000,
-      requested_amount: 5000,
-      checkout_url: 'https://app.midtrans.com/payment-status/order-123',
-      qr_string: null,
-    }, null, { applicationId: PUBLIC_SUPPORT_APPLICATION_ID }), 'support-bca-va-unsafe-path-token');
-    const blocked = await getCheckoutInfo(checkoutEnv({
-      provider: 'trakteer',
-      gateway: 'midtrans',
-      payment_method: 'bca_va',
-      payment_method_label: 'BCA Virtual Account',
-      payment_method_group: 'Virtual Account',
-      amount: 5000,
-      requested_amount: 5000,
-      checkout_url: 'https://evil.example/collect',
-      qr_string: null,
-    }, null, { applicationId: PUBLIC_SUPPORT_APPLICATION_ID }), 'support-bca-va-blocked-token');
+    }, null, { applicationId: PUBLIC_SUPPORT_APPLICATION_ID }), `support-${method.id}-checkout-token`);
 
-    expect(valid).toMatchObject({
+    expect(result).toMatchObject({
       application_id: PUBLIC_SUPPORT_APPLICATION_ID,
       status: 'PENDING',
-      provider_checkout_ready: true,
-      payment_instructions: {
-        payment_method: 'bca_va',
-        checkout_url: gatewayUrl,
-        qr_string: null,
-      },
+      provider_checkout_ready: false,
+      payment_instructions: null,
     });
-    for (const invalid of [unsafePath, blocked]) {
-      expect(invalid).toMatchObject({
-        status: 'PENDING',
-        provider_checkout_ready: false,
-        payment_instructions: null,
-      });
-    }
-    expect(JSON.stringify(unsafePath)).not.toContain('payment-status');
-    expect(JSON.stringify(blocked)).not.toContain('evil.example');
-  });
-
-  it('returns the validated Snap URL to tokenized Support checkout without requiring a Worker client key', async () => {
-    const gatewayUrl = 'https://app.midtrans.com/snap/v4/redirection/snap-bank-session#/bank-transfer/other-va';
-    const support = await getCheckoutInfo(checkoutEnv({
-      provider: 'trakteer',
-      gateway: 'midtrans',
-      payment_method: 'bank_transfer',
-      payment_method_label: 'Bank Transfer',
-      payment_method_group: 'Bank Transfer',
-      amount: 5000,
-      requested_amount: 5000,
-      checkout_url: gatewayUrl,
-      qr_string: null,
-    }, null, { applicationId: PUBLIC_SUPPORT_APPLICATION_ID }), 'support-bank-checkout-token');
-
-    expect(support).toMatchObject({
-      application_id: PUBLIC_SUPPORT_APPLICATION_ID,
-      status: 'PENDING',
-      provider_checkout_ready: true,
-      payment_instructions: { checkout_url: gatewayUrl, qr_string: null },
-    });
-    expect(support).not.toHaveProperty('midtrans_snap');
+    expect(JSON.stringify(result)).not.toContain('app.midtrans.com');
+    expect(JSON.stringify(result)).not.toContain('trakteer.id');
   });
 
   it('returns only exact allowlisted gateway URLs for a pending non-QRIS checkout', async () => {
