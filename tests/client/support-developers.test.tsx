@@ -18,4 +18,21 @@ describe('public Support page copy', () => {
     expect(visibleText).toContain('Dukungan Pengembang');
     expect(visibleText).not.toMatch(/\b(?:payment intent|intent|webhook|settlement|payload|gateway|API|native|inline|PAID|Developer hub|Support Developers)\b/i);
   });
+
+  it('uses a simulated payment flow instead of the animated Bridge logo in the hero visual', () => {
+    const markup = renderToStaticMarkup(<SupportDevelopers />);
+    const visualStart = markup.indexOf('<aside class="support-visual"');
+    const visualEnd = markup.indexOf('</aside>', visualStart);
+    const visualMarkup = markup.slice(visualStart, visualEnd);
+
+    expect(visualStart).toBeGreaterThan(-1);
+    expect(visualMarkup).toContain('support-flow-visual');
+    expect(visualMarkup).toContain('SIMULASI');
+    expect(visualMarkup).toContain('BRIDGE');
+    expect(visualMarkup).toContain('Trakteer');
+    expect(visualMarkup).toContain('QRIS');
+    expect(visualMarkup).toContain('Konfirmasi kembali ke Bridge CGS Pay');
+    expect(visualMarkup).not.toContain('<img');
+    expect(visualMarkup).not.toContain('support-logo-fragment');
+  });
 });
