@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { isQrisPaymentMethod, paymentMethodCategoryLabel } from './payment-method-labels';
 import { PaymentMethodName } from './payment-method-brand';
+import { IntegrationGuide } from './IntegrationGuide';
 import {
   Activity,
   AlertTriangle,
@@ -1066,190 +1067,7 @@ function App() {
     </>}
   </section>;
 
-  const renderDocs = () => {
-    const nodeCreateExample = `const CGS_BASE_URL = 'https://pay.cgs.my.id';
-const CGS_APP_API_KEY = process.env.CGS_APP_API_KEY;
-
-export async function createCgsCheckout(order) {
-  if (!CGS_APP_API_KEY) throw new Error('CGS_APP_API_KEY belum dikonfigurasi');
-  const idempotencyKey = 'order-' + String(order.id); // stabil per order; retry dalam retensi 48 jam
-
-  const response = await fetch(CGS_BASE_URL + '/api/v1/payments/create', {
-    method: 'POST',
-    headers: {
-      authorization: 'Bearer ' + CGS_APP_API_KEY,
-      'idempotency-key': idempotencyKey,
-      'content-type': 'application/json',
-    },
-    body: JSON.stringify({
-      amount: order.totalIdr,
-      currency: 'IDR',
-      payment_method: order.paymentMethod, // id yang dipilih dari GET /api/v1/payment-methods
-      external_reference: String(order.id),
-      description: 'Order ' + order.id,
-      return_url: 'https://merchant.example.com/payment/return',
-      // Tambahkan rounding: 'up' hanya jika nominal pembulatan disetujui.
-    }),
-  });
-  const body = await response.json();
-  if (!response.ok) throw new Error(body?.error?.message || 'CGS API gagal');
-  // Simpan payment_id/order_id di database merchant; kirim checkout_url ke pelanggan.
-  return body;
-}`;
-    const nodeWebhookExample = `import express from 'express';
-import { createHmac, timingSafeEqual } from 'node:crypto';
-
-const app = express();
-const secret = process.env.CGS_WH_SECRET;
-const MAX_SKEW_SECONDS = 300;
-
-app.post('/webhooks/cgs', express.raw({ type: 'application/json', limit: '64kb' }), async (req, res) => {
-  const rawBody = req.body.toString('utf8'); // verifikasi raw body, sebelum JSON.parse
-  const timestamp = req.get('x-cgs-timestamp') || '';
-  const signature = req.get('x-cgs-signature') || '';
-  const eventId = req.get('x-cgs-event-id') || '';
-  const match = /^sha256=([a-f0-9]{64})$/i.exec(signature);
-
-  if (!secret || !/^\\d{10}$/.test(timestamp) ||
-      Math.abs(Date.now() / 1000 - Number(timestamp)) > MAX_SKEW_SECONDS || !match) {
-    return res.sendStatus(401);
-  }
-  const expected = createHmac('sha256', secret).update(timestamp + '.' + rawBody).digest();
-  const supplied = Buffer.from(match[1], 'hex');
-  if (supplied.length !== expected.length || !timingSafeEqual(supplied, expected)) return res.sendStatus(401);
-
-  let event;
-  try { event = JSON.parse(rawBody); } catch { return res.sendStatus(400); }
-  if (!eventId || event.id !== eventId) return res.sendStatus(400);
-  if (event.event === 'webhook.test') {
-    const challenge = typeof event.data?.challenge === 'string' ? event.data.challenge : '';
-    if (!challenge || challenge.length > 200) return res.sendStatus(400);
-    return res.status(200).json({
-      event: 'webhook.test',
-      challenge,
-      message: 'Webhook test berhasil. Tidak ada pembayaran yang diproses.'
-    });
-  }
-  if (event.event !== 'payment.paid' || event.data?.status !== 'PAID') {
-    return res.sendStatus(400);
-  }
-  try {
-    // processEventOnce must insert eventId with a UNIQUE constraint and update
-    // the merchant order in the same DB transaction. Duplicate ID = no-op.
-    await processEventOnce(eventId, event.data);
-    return res.sendStatus(204);
-  } catch (error) {
-    console.error('CGS webhook processing failed', error);
-    return res.sendStatus(500); // minta retry; pemrosesan harus idempoten
-  }
-});
-
-app.use(express.json()); // letakkan setelah route raw webhook`;
-    const bubblewrapCommands = `npm install --global @bubblewrap/cli
-bubblewrap init --manifest=https://pay.cgs.my.id/manifest.webmanifest
-bubblewrap build
-# APK/AAB berada pada folder output build Bubblewrap`;
-    const assetLinksExample = `[
-  {
-    "relation": ["delegate_permission/common.handle_all_urls"],
-    "target": {
-      "namespace": "android_app",
-      "package_name": "<ANDROID_APPLICATION_ID>",
-      "sha256_cert_fingerprints": ["<RELEASE_CERT_SHA256_FINGERPRINT>"]
-    }
-  }
-]`;
-
-    return <div className="docs-layout docs-layout--reference">
-      <section className="panel docs-main">
-        <div className="panel-heading panel-heading--wrap"><div><span className="eyebrow">AUDIT SOURCE CODE / THIRD-PARTY GUIDE</span><h3>Dokumentasi Integrasi</h3></div><span className="badge badge--blue">REST API v1</span></div>
-        <p className="panel-intro">Audit fitur saat ini, contoh integrasi backend, penerimaan webhook, serta pemasangan PWA/TWA. Secret aplikasi hanya boleh dipakai di server; jangan salin ke frontend, APK, atau repository.</p>
-
-        <details className="docs-section" open>
-          <summary><span><strong>Fitur yang tersedia dan fungsinya</strong><small>Ringkasan audit source code</small></span><ChevronDown size={17} /></summary>
-          <div className="docs-section-body">
-            <ul className="docs-feature-list">
-              <li><CheckCircle2 size={16} /><span><strong>Payments & checkout:</strong> daftar metode dinamis, intent IDR/idempotensi, harga unit Trakteer, QR inline atau handoff ke gateway HTTPS terverifikasi, halaman checkout token, polling status, dan expiry otomatis.</span></li>
-              <li><CheckCircle2 size={16} /><span><strong>Integrasi Trakteer:</strong> daftar metode live, creator ID, webhook native bertoken, pencocokan reference/currency/nominal, deduplikasi event.</span></li>
-              <li><CheckCircle2 size={16} /><span><strong>Outgoing relay:</strong> outbox D1, HMAC per aplikasi, retry/backoff, pemantauan, replay admin, dan Cron per menit.</span></li>
-              <li><CheckCircle2 size={16} /><span><strong>Admin PWA:</strong> overview, mutasi, daftar/detail aplikasi, hapus app tanpa riwayat, connector, audit logs, settings, sesi admin HttpOnly 8 jam.</span></li>
-              <li><CheckCircle2 size={16} /><span><strong>Security & mobile web:</strong> secret terenkripsi/hash, checkout token ter-hash, API tidak di-cache, PWA shell offline, endpoint Digital Asset Links.</span></li>
-            </ul>
-            <div className="docs-limit-note"><AlertTriangle size={16} /><span><strong>Belum tersedia:</strong> Login/Register tenant, dasbor Owner/Tenant, ledger/top-up credit white-label, dan APK Android bawaan repository. Untuk onboarding saat ini, Owner membuat aplikasi dan kredensial melalui admin. Fitur tenant lanjutan masih berupa rancangan.</span></div>
-            <p className="docs-small-note">Catatan source branch: settlement memakai gross <code>price</code> bila tersedia; jika tidak, parser menerima alias gross <code>amount</code>, <code>paid_amount</code>, atau <code>support_amount</code> (di root atau <code>data</code>) dan mencocokkannya secara persis dengan nominal tagihan. <code>net_amount</code> hanya dicatat untuk audit, bukan dasar settlement. Jangan menganggap perubahan pada branch ini sudah ada di production sampai dirilis dan payload Trakteer live dikonfirmasi.</p>
-          </div>
-        </details>
-
-        <details className="docs-section" open>
-          <summary><span><strong>Endpoint aplikasi pihak ketiga</strong><small>Server-to-server · autentikasi Bearer</small></span><ChevronDown size={17} /></summary>
-          <div className="docs-section-body">
-            <p className="docs-callout">Gunakan API key aplikasi melalui <code>Authorization: Bearer …</code> dari backend. Body menentukan amount dalam IDR; <code>app_id</code> opsional dan bila dikirim harus cocok dengan API key.</p>
-            <DocBlock method="GET" path="/api/v1/payment-methods" note="Secara default, endpoint hanya mengembalikan metode dengan status available. Tambahkan ?include_unavailable=true untuk melihat metode disabled berlabel tidak tersedia; jangan tawarkan metode disabled sebagai pilihan checkout." code={`curl --fail-with-body 'https://pay.cgs.my.id/api/v1/payment-methods?include_unavailable=true'`} onCopy={copy} copied={copied} />
-            <DocBlock method="POST" path="/api/v1/payments/create" note="Buat intent dan checkout URL CGS. Idempotency-Key stabil per order (8–128 karakter ASCII tanpa spasi) dan berlaku 48 jam; retry harus memakai key + body yang sama. external_reference non-null tetap unik per app. amount harus IDR integer; rounding hanya menerima nilai up." code={`curl --fail-with-body -X POST https://pay.cgs.my.id/api/v1/payments/create \\
-  -H 'Authorization: Bearer <CGS_APP_API_KEY>' \\
-  -H 'Idempotency-Key: order-INV-2026-0042' \\
-  -H 'Content-Type: application/json' \\
-  -d '{"amount":15000,"currency":"IDR","payment_method":"<ID_METODE_DARI_GET_PAYMENT_METHODS>","external_reference":"INV-2026-0042","return_url":"https://merchant.example.com/payment/return"}'`} onCopy={copy} copied={copied} />
-            <DocBlock method="GET" path="/api/v1/payments/{payment_id}" note="Baca status payment milik aplikasi yang terautentikasi." code={`curl --fail-with-body https://pay.cgs.my.id/api/v1/payments/pay_<payment-id> \\
-  -H 'Authorization: Bearer <CGS_APP_API_KEY>'`} onCopy={copy} copied={copied} />
-            <DocBlock method="GET" path="/api/v1/orders/{order_id}/status" note="Polling status order dari backend merchant; jangan menganggap return_url sebagai konfirmasi pembayaran." code={`curl --fail-with-body https://pay.cgs.my.id/api/v1/orders/ord_<order-id>/status \\
-  -H 'Authorization: Bearer <CGS_APP_API_KEY>'`} onCopy={copy} copied={copied} />
-            <DocBlock method="GET" path="/api/v1/payments?limit=50&status=PAID" note="Daftar payment milik aplikasi. limit 1–100; status opsional." code={`curl --fail-with-body 'https://pay.cgs.my.id/api/v1/payments?limit=50&status=PAID' \\
-  -H 'Authorization: Bearer <CGS_APP_API_KEY>'`} onCopy={copy} copied={copied} />
-            <div className="docs-callout docs-callout--warning"><AlertTriangle size={15} /><span>Untuk pembulatan, ikuti harga unit kreator aktif; tidak ada langkah universal. Jika mengirim <code>rounding: "up"</code>, tampilkan <code>requested_amount</code> dan nominal tagihan <code>amount</code> dari respons.</span></div>
-          </div>
-        </details>
-
-        <details className="docs-section">
-          <summary><span><strong>Contoh backend Node.js</strong><small>Buat intent, simpan ID, teruskan checkout</small></span><ChevronDown size={17} /></summary>
-          <div className="docs-section-body">
-            <p className="docs-small-note">Simpan <code>CGS_APP_API_KEY</code> di environment/secret manager server. Checkout yang dikirim kepada pelanggan harus URL CGS dari respons.</p>
-            <DocCodeBlock label="Node.js create payment" language="Node.js" code={nodeCreateExample} onCopy={copy} copied={copied} />
-          </div>
-        </details>
-
-        <details className="docs-section">
-          <summary><span><strong>Terima callback HMAC</strong><small>Express raw body · timestamp · event idempotency</small></span><ChevronDown size={17} /></summary>
-          <div className="docs-section-body">
-            <p className="docs-small-note">Simpan one-time <code>whSecret</code> di backend penerima. Verifikasi signature pada raw body sebelum parsing JSON; simpan event ID dengan unique constraint.</p>
-            <DocCodeBlock label="Node.js verify CGS webhook" language="Node.js · Express" code={nodeWebhookExample} onCopy={copy} copied={copied} />
-            <DocCodeBlock label="Rumus HMAC callback" language="Signature" code={['hex(HMAC-SHA256(APP_WH_SECRET, X-CGS-Timestamp + "." + RAW_HTTP_BODY))', 'Header: X-CGS-Signature: sha256=<64-char-hex>', 'Dedupe key: X-CGS-Event-Id (stabil saat retry)'].join('\n')} onCopy={copy} copied={copied} />
-          </div>
-        </details>
-
-        <details className="docs-section">
-          <summary><span><strong>Instalasi website PWA, Android APK, dan TWA</strong><small>PWA tidak memerlukan APK; TWA memakai wrapper Android</small></span><ChevronDown size={17} /></summary>
-          <div className="docs-section-body docs-install-guide">
-            <h4>Website sebagai PWA</h4>
-            <ol><li><strong>Android Chrome:</strong> buka <code>https://pay.cgs.my.id</code> → menu <code>⋮</code> → <strong>Install app</strong> atau <strong>Add to Home screen</strong>.</li><li><strong>Desktop Chrome/Edge:</strong> pilih ikon install pada address bar atau menu browser → <strong>Install CGS Payment Hub</strong>.</li><li><strong>iPhone/iPad:</strong> buka melalui Safari → Share → <strong>Add to Home Screen</strong>. Data/API/checkout tetap memerlukan internet.</li></ol>
-            <h4>APK Android dengan Trusted Web Activity</h4>
-            <p>Repository ini tidak berisi APK/project native. Bangun wrapper TWA terpisah dan gunakan package ID serta SHA-256 fingerprint sertifikat rilis yang benar. Jika association belum aktif, TWA dapat fallback ke browser.</p>
-            <DocCodeBlock label="Bubblewrap build APK" language="Terminal · Bubblewrap" code={bubblewrapCommands} onCopy={copy} copied={copied} />
-            <p>Atur Worker variables <code>TWA_ANDROID_PACKAGE_NAME</code> dan <code>TWA_ANDROID_SHA256_CERT_FINGERPRINTS</code>, deploy, lalu pastikan <code>/.well-known/assetlinks.json</code> mengembalikan HTTP 200 dan nilai cocok dengan APK. Saat belum diatur endpoint mengembalikan <code>[]</code>.</p>
-            <DocCodeBlock label="Digital Asset Links sample" language="JSON · placeholder" code={assetLinksExample} onCopy={copy} copied={copied} />
-            <DocCodeBlock label="Install APK with adb" language="Terminal · Android" code={`adb install -r path/to/your-release.apk`} onCopy={copy} copied={copied} />
-            <p>Untuk pemasangan langsung di perangkat, unduh APK bertanda tangan dari kanal resmi/tepercaya, izinkan <strong>Install unknown apps</strong> sementara untuk aplikasi pengunduh yang digunakan, buka APK, lalu konfirmasi. Jangan pasang APK yang asal atau signature-nya tidak dapat diverifikasi.</p>
-            <div className="docs-callout docs-callout--warning"><AlertTriangle size={15} /><span>Fingerprint dan package ID di atas bersifat placeholder. Jangan gunakan nilai contoh untuk rilis. Untuk APK sideload, verifikasi sumber dan signature; aktifkan izin install unknown apps hanya untuk sumber yang dipercaya.</span></div>
-          </div>
-        </details>
-
-        <details className="docs-section">
-          <summary><span><strong>Checklist keamanan & batasan</strong><small>Hal penting sebelum integrasi production</small></span><ChevronDown size={17} /></summary>
-          <div className="docs-section-body">
-            <ul className="docs-check-list"><li>API key hanya pada backend; <code>whSecret</code> hanya pada server penerima.</li><li>Gunakan HTTPS, stable idempotency key, dan event ID unik di database merchant.</li><li>Jangan tandai order paid dari browser, query parameter, atau redirect return URL.</li><li>Balas 2xx setelah event sudah diproses/terduplikasi dengan aman; kegagalan sementara dapat dibalas non-2xx agar retry.</li><li>TWA memerlukan Digital Asset Links dengan package/fingerprint resmi; PWA install tidak memerlukan file APK.</li></ul>
-            <p className="docs-small-note">Dokumentasi repository lengkap: <code>docs/third-party-integration.md</code>. Fitur Register/Login tenant dan dashboard Owner/Tenant adalah rencana lanjutan, bukan endpoint aktif saat ini.</p>
-          </div>
-        </details>
-      </section>
-      <aside className="panel panel--dark docs-aside">
-        <span className="eyebrow">QUICK AUDIT</span><h3>Alur tepercaya</h3>
-        <ol className="docs-quick-steps"><li>Backend app mengambil ID dari daftar metode dinamis lalu membuat payment intent.</li><li>Pelanggan membayar dengan QR inline atau tombol ke gateway HTTPS yang di-allowlist pada checkout CGS.</li><li>Webhook Trakteer yang terautentikasi menentukan status PAID.</li><li>Outbox mengirim callback HMAC ke aplikasi dan retry otomatis bila perlu.</li></ol>
-        <div className="security-callout"><ShieldCheck size={16} /><span><strong>Ingress ≠ egress.</strong> <code>X-Webhook-Token</code> mengautentikasi Trakteer→CGS; <code>X-CGS-Signature</code> menandatangani CGS→aplikasi.</span></div>
-        <div className="security-callout"><Clock3 size={16} /><span>Order pending berlaku sekitar 30 menit. Outgoing delivery memiliki retry terbatas dan dapat dipantau/replay oleh admin.</span></div>
-        <div className="security-callout"><LockKeyhole size={16} /><span>API docs ini untuk integrator server. Tidak ada Login/Register tenant atau portal pihak ketiga yang aktif saat ini.</span></div>
-      </aside>
-    </div>;
-  };
+  const renderDocs = () => <IntegrationGuide onCopy={copy} copied={copied} />;
 
   const renderSettings = () => <div className="content-grid content-grid--settings">
     <section className="panel">
@@ -1456,20 +1274,6 @@ function formatMetadata(value: string): string {
   } catch {
     return '—';
   }
-}
-
-function DocBlock({ method, path, note, code, onCopy, copied }: { method: string; path: string; note: string; code: string; onCopy: (label: string, value: string) => void; copied: string }) {
-  const label = `${method} ${path}`;
-  const isCopied = copied === label;
-  return <article className="doc-block"><div className="doc-route"><span className={`method method--${method.toLowerCase()}`}>{method}</span><code>{path}</code><button className="copy-button" onClick={() => void onCopy(label, code)} aria-label={isCopied ? `Contoh ${label} tersalin` : `Salin contoh ${label}`} title={isCopied ? 'Tersalin' : `Salin contoh ${label}`}>{isCopied ? <CheckCircle2 size={16} /> : <Copy size={16} />}</button></div><p>{note}</p><pre><code>{code}</code></pre></article>;
-}
-
-function DocCodeBlock({ label, language, code, onCopy, copied }: { label: string; language: string; code: string; onCopy: (label: string, value: string) => void; copied: string }) {
-  const isCopied = copied === label;
-  return <article className="doc-code-card">
-    <div className="doc-code-toolbar"><span>{language}</span><button className="doc-copy-button" onClick={() => void onCopy(label, code)} aria-label={isCopied ? `Kode ${label} tersalin` : `Salin ${label}`} title={isCopied ? 'Tersalin' : `Salin ${label}`}><span aria-live="polite">{isCopied ? 'Tersalin' : 'Salin'}</span>{isCopied ? <CheckCircle2 size={16} /> : <Copy size={16} />}</button></div>
-    <pre><code>{code}</code></pre>
-  </article>;
 }
 
 export default App;
