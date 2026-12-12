@@ -225,6 +225,6 @@ describe('public checkout response', () => {
       applicationId: PUBLIC_SUPPORT_APPLICATION_ID,
     }), 'checkout-token');
 
-    expect(result.application_icon_url).toBe('/bridge-cgspay-logo.png');
+    expect(result.application_icon_url).toBe('/bridge-cgspay-profile.webp');
   });
 });

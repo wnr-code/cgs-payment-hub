@@ -260,7 +260,7 @@ export default function Checkout() {
         : error && !info ? <div className="checkout-error"><AlertTriangle size={20} /><strong>Pembayaran tidak tersedia</strong><span>{error}</span></div>
           : info ? <>
             <div className="checkout-merchant">
-              <div className={`merchant-logo ${showApplicationIcon ? 'merchant-logo--image' : ''} ${applicationIconUrl === '/bridge-cgspay-logo.png' ? 'merchant-logo--bridge' : ''}`} aria-hidden="true">
+              <div className={`merchant-logo ${showApplicationIcon ? 'merchant-logo--image' : ''} ${applicationIconUrl === '/bridge-cgspay-profile.webp' ? 'merchant-logo--bridge' : ''}`} aria-hidden="true">
                 {showApplicationIcon && applicationIconUrl
                   ? <img src={applicationIconUrl} alt="" decoding="async" onError={() => setFailedApplicationIconUrl(applicationIconUrl)} />
                   : <span>{applicationInitials(info.application_name)}</span>}
