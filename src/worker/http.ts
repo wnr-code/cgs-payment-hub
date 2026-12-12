@@ -1,4 +1,5 @@
 import { HttpError } from './errors';
+import type { MidtransSnapEnvironment } from './midtrans-snap';
 
 export function jsonResponse(data: unknown, status = 200, extraHeaders?: HeadersInit): Response {
   const headers = new Headers(extraHeaders);
@@ -68,12 +69,38 @@ export function requestId(request: Request): string {
   return request.headers.get('cf-ray') || crypto.randomUUID();
 }
 
-export function withSecurityHeaders(response: Response): Response {
+export function withSecurityHeaders(
+  response: Response,
+  midtransSnapEnvironment?: MidtransSnapEnvironment,
+): Response {
   const headers = new Headers(response.headers);
   headers.set('x-content-type-options', 'nosniff');
   headers.set('referrer-policy', 'no-referrer');
   headers.set('permissions-policy', 'camera=(), microphone=(), geolocation=()');
   headers.set('x-frame-options', 'DENY');
-  headers.set('content-security-policy', "default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' data:; connect-src 'self'; font-src 'self'; base-uri 'self'; form-action 'self'; frame-ancestors 'none'");
+
+  if (midtransSnapEnvironment) {
+    const appOrigin = midtransSnapEnvironment === 'sandbox'
+      ? 'https://app.sandbox.midtrans.com'
+      : 'https://app.midtrans.com';
+    const apiOrigin = midtransSnapEnvironment === 'sandbox'
+      ? 'https://api.sandbox.midtrans.com'
+      : 'https://api.midtrans.com';
+    headers.set('content-security-policy', [
+      "default-src 'self'",
+      `script-src 'self' ${appOrigin}`,
+      "style-src 'self' 'unsafe-inline'",
+      `img-src 'self' data: ${appOrigin} ${apiOrigin}`,
+      `connect-src 'self' ${appOrigin} ${apiOrigin}`,
+      `font-src 'self' ${appOrigin}`,
+      `frame-src ${appOrigin} ${apiOrigin}`,
+      `form-action 'self' ${appOrigin}`,
+      "base-uri 'self'",
+      "object-src 'none'",
+      "frame-ancestors 'none'",
+    ].join('; '));
+  } else {
+    headers.set('content-security-policy', "default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' data:; connect-src 'self'; font-src 'self'; base-uri 'self'; form-action 'self'; frame-ancestors 'none'");
+  }
   return new Response(response.body, { status: response.status, statusText: response.statusText, headers });
 }

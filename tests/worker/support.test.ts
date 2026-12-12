@@ -22,7 +22,7 @@ vi.mock('../../src/worker/payments', async (importOriginal) => {
   return { ...actual, createPaymentForApp: supportMocks.createPaymentForApp };
 });
 
-function supportEnv(creatorUserId = 'q07y4nvqzmk03wkx') {
+function supportEnv(creatorUserId = 'q07y4nvqzmk03wkx', midtransSnapClientKey?: string) {
   const database = {
     prepare(sql: string) {
       const statement = {
@@ -40,7 +40,7 @@ function supportEnv(creatorUserId = 'q07y4nvqzmk03wkx') {
       return statement;
     },
   } as unknown as D1Database;
-  const env = { 'bin-pay': database } as unknown as Env;
+  const env = { 'bin-pay': database, MIDTRANS_SNAP_CLIENT_KEY: midtransSnapClientKey } as unknown as Env;
   return { env };
 }
 
@@ -187,6 +187,25 @@ describe('public Support Developers checkout', () => {
     });
     expect(supportMocks.listTrakteerPaymentMethods).toHaveBeenCalledWith(expect.any(String));
     expect(supportMocks.getTrakteerUnitPrice).toHaveBeenCalledWith('q07y4nvqzmk03wkx', expect.any(String));
+  });
+
+  it('advertises Snap popup only for Midtrans methods when a production client key is configured', async () => {
+    const { env } = supportEnv('q07y4nvqzmk03wkx', 'Mid-client-public_test_key_123');
+    const response = await worker.fetch(
+      new Request('https://pay.cgs.my.id/api/v1/public/support/info'),
+      env,
+      executionContext,
+    );
+    const payload = await response.json() as {
+      payment_methods: Array<{ id: string; gateway: string | null; checkout_mode: string }>;
+    };
+    const byId = new Map(payload.payment_methods.map((method) => [method.id, method]));
+
+    expect(byId.get('midtrans-qris')?.checkout_mode).toBe('inline_qr');
+    expect(byId.get('bank_transfer')?.checkout_mode).toBe('snap_popup');
+    expect(byId.get('bca_va')?.checkout_mode).toBe('snap_popup');
+    expect(byId.get('gopay')?.checkout_mode).toBe('snap_popup');
+    expect(byId.get('ovo')?.checkout_mode).toBe('redirect');
   });
 
   it('prioritizes bank transfer and virtual account before e-wallets when QRIS is unavailable', async () => {

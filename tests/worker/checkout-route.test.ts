@@ -4,7 +4,7 @@ import type { Env } from '../../src/worker/types';
 
 const tokenSecret = 'checkout-route-test-secret-long-enough-for-hmac';
 
-function checkoutEnv() {
+function checkoutEnv(withSnapPopup = false) {
   const staticFetch = vi.fn(async (_request: Request) => new Response('<main>CGS checkout shell</main>', {
     status: 200,
     headers: { 'content-type': 'text/html; charset=utf-8' },
@@ -26,7 +26,20 @@ function checkoutEnv() {
               expires_at: new Date(Date.now() + 30 * 60 * 1000).toISOString(),
               created_at: new Date().toISOString(),
               paid_at: null,
-              instructions_json: JSON.stringify({
+              instructions_json: JSON.stringify(withSnapPopup ? {
+                provider: 'trakteer',
+                gateway: 'midtrans',
+                payment_method: 'bank_transfer',
+                payment_method_label: 'Bank Transfer',
+                payment_method_group: 'Bank Transfer',
+                units: 2,
+                unit_price: 1000,
+                requested_amount: 2000,
+                amount: 2000,
+                total_price: 2100,
+                checkout_url: 'https://app.midtrans.com/snap/v4/redirection/snap-route-test',
+                qr_string: null,
+              } : {
                 provider: 'trakteer',
                 payment_method: 'qris',
                 payment_method_label: 'QRIS',
@@ -40,6 +53,7 @@ function checkoutEnv() {
               }),
               description: 'Test payment',
               return_url: null,
+              application_id: withSnapPopup ? 'app_support_developers' : 'app_quran',
               application_name: 'Test application',
             } as T;
           }
@@ -55,6 +69,7 @@ function checkoutEnv() {
   const env = {
     'bin-pay': database,
     CHECKOUT_TOKEN_SECRET: tokenSecret,
+    MIDTRANS_SNAP_CLIENT_KEY: withSnapPopup ? 'Mid-client-public_test_key_123' : undefined,
     ASSETS: { fetch: staticFetch },
   } as unknown as Env;
   return { env, staticFetch };
@@ -82,6 +97,20 @@ describe('public tokenized checkout routes', () => {
     expect(staticFetch).toHaveBeenCalledOnce();
     const assetRequest = staticFetch.mock.calls[0]![0] as Request;
     expect(new URL(assetRequest.url).pathname).toBe('/checkout.html');
+  });
+
+  it('adds Midtrans Snap script permissions only to a checkout with configured Snap popup data', async () => {
+    const { env } = checkoutEnv(true);
+    const context = { waitUntil: () => undefined } as unknown as ExecutionContext;
+    const response = await worker.fetch(
+      new Request('https://pay.cgs.my.id/checkout/public-test-token'),
+      env,
+      context,
+    );
+
+    expect(response.status).toBe(200);
+    expect(response.headers.get('content-security-policy')).toContain('https://app.midtrans.com');
+    expect(response.headers.get('content-security-policy')).toContain('frame-src');
   });
 
   it('returns current payment state and transparent requested/charged amounts without authentication', async () => {

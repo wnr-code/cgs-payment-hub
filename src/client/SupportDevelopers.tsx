@@ -26,7 +26,7 @@ interface SupportPaymentMethod {
   min_units: number;
   max_units: number;
   category: 'qris' | 'e_wallet' | 'virtual_account' | 'bank_transfer';
-  checkout_mode: 'inline_qr' | 'redirect';
+  checkout_mode: 'inline_qr' | 'redirect' | 'snap_popup';
   required_fields: ('phone' | 'cashtag')[];
 }
 
@@ -36,7 +36,7 @@ interface SupportInfo {
   currency: 'IDR';
   default_payment_method: string | null;
   payment_methods: SupportPaymentMethod[];
-  checkout_mode: 'inline_qr' | 'redirect' | null;
+  checkout_mode: 'inline_qr' | 'redirect' | 'snap_popup' | null;
 }
 
 function formatCurrency(value: number): string {
@@ -52,13 +52,16 @@ function isSupportPaymentMethod(value: unknown): value is SupportPaymentMethod {
   const method = value as Partial<SupportPaymentMethod>;
   const categories = new Set(['qris', 'e_wallet', 'virtual_account', 'bank_transfer']);
   const requiredFields = new Set(['phone', 'cashtag']);
+  const validCheckoutMode = method.category === 'qris'
+    ? method.checkout_mode === 'inline_qr'
+    : method.checkout_mode === 'redirect' ||
+      (method.checkout_mode === 'snap_popup' && method.gateway === 'midtrans');
   return typeof method.id === 'string' && method.id.length > 0 && typeof method.label === 'string' && method.label.length > 0 &&
     method.status === 'available' && (typeof method.gateway === 'string' || method.gateway === null) &&
     typeof method.group_label === 'string' && typeof method.min_units === 'number' &&
     Number.isSafeInteger(method.min_units) && method.min_units >= 1 && typeof method.max_units === 'number' &&
     Number.isSafeInteger(method.max_units) && method.max_units >= method.min_units &&
-    typeof method.category === 'string' && categories.has(method.category) &&
-    method.checkout_mode === (method.category === 'qris' ? 'inline_qr' : 'redirect') &&
+    typeof method.category === 'string' && categories.has(method.category) && validCheckoutMode &&
     Array.isArray(method.required_fields) && method.required_fields.every((field) => typeof field === 'string' && requiredFields.has(field));
 }
 
@@ -67,6 +70,12 @@ function supportMethodCategoryLabel(category: SupportPaymentMethod['category']):
   if (category === 'virtual_account') return 'Virtual account';
   if (category === 'bank_transfer') return 'Transfer bank';
   return 'QRIS';
+}
+
+function supportCheckoutModeLabel(mode: SupportPaymentMethod['checkout_mode']): string {
+  if (mode === 'inline_qr') return 'QR di halaman CGS';
+  if (mode === 'snap_popup') return 'Snap popup';
+  return 'Handoff terverifikasi';
 }
 
 function supportMethodGatewayLabel(gateway: string | null): string | null {
@@ -99,7 +108,7 @@ export default function SupportDevelopers() {
             (payload.default_payment_method !== null && typeof payload.default_payment_method !== 'string') ||
             (payload.payment_methods.length > 0 && payload.default_payment_method === null) ||
             (payload.default_payment_method !== null && !payload.payment_methods.some((method) => method.id === payload.default_payment_method)) ||
-            ![null, 'inline_qr', 'redirect'].includes(payload.checkout_mode) ||
+            ![null, 'inline_qr', 'redirect', 'snap_popup'].includes(payload.checkout_mode) ||
             (payload.default_payment_method !== null &&
               payload.payment_methods.find((method) => method.id === payload.default_payment_method)?.checkout_mode !== payload.checkout_mode) ||
             (payload.default_payment_method === null && payload.checkout_mode !== null)) {
@@ -277,7 +286,11 @@ export default function SupportDevelopers() {
                   {supportInfo.payment_methods.map((method) => {
                     const brand = getPaymentMethodBrand({ id: method.id, label: method.label, groupLabel: method.group_label });
                     const selected = selectedPaymentMethodId === method.id;
-                    const statusLabel = method.checkout_mode === 'inline_qr' ? 'Tersedia · QR inline' : 'Tersedia · redirect aman';
+                    const statusLabel = method.checkout_mode === 'inline_qr'
+                      ? 'Tersedia · QR inline'
+                      : method.checkout_mode === 'snap_popup'
+                        ? 'Tersedia · Snap popup'
+                        : 'Tersedia · handoff aman';
                     return <button
                       type="button"
                       key={method.id}
@@ -367,7 +380,7 @@ export default function SupportDevelopers() {
               <span className="support-logo-fragment support-logo-fragment--southeast" aria-hidden="true" />
             </div>
             <div className="support-floating-chip support-floating-chip--top"><span className="support-chip-icon"><CreditCard className="support-icon-float" size={14} /></span><span><small>PAYMENT ROUTE</small><strong>{selectedPaymentMethod ? `CGS Pay → ${selectedPaymentMethod.label}` : 'Belum tersedia'}</strong></span></div>
-            <div className="support-floating-chip support-floating-chip--bottom"><span className="support-chip-icon support-chip-icon--blue"><ShieldCheck className="support-icon-float" size={15} /></span><span><small>CHECKOUT</small><strong>{selectedPaymentMethod?.checkout_mode === 'redirect' ? 'Handoff terverifikasi' : 'QR di halaman CGS'}</strong></span></div>
+            <div className="support-floating-chip support-floating-chip--bottom"><span className="support-chip-icon support-chip-icon--blue"><ShieldCheck className="support-icon-float" size={15} /></span><span><small>CHECKOUT</small><strong>{selectedPaymentMethod ? supportCheckoutModeLabel(selectedPaymentMethod.checkout_mode) : 'Belum tersedia'}</strong></span></div>
           </aside>
         </section>
 
@@ -390,7 +403,7 @@ export default function SupportDevelopers() {
             <article className="support-step">
               <div className="support-step-top"><span>03</span><QrCode className="support-icon-float" size={18} /></div>
               <h3>Bayar di halaman CGS</h3>
-              <p>QR tampil langsung bila tersedia; metode lain membuka tujuan gateway HTTPS yang diizinkan. Status lunas hanya berubah setelah webhook terautentikasi.</p>
+              <p>QR tampil langsung bila tersedia; Midtrans dapat dibuka sebagai popup di halaman CGS jika konfigurasi resmi tersedia. Metode lain memakai handoff HTTPS yang divalidasi. Status lunas hanya berubah setelah webhook terautentikasi.</p>
             </article>
           </div>
         </section>
@@ -401,9 +414,10 @@ export default function SupportDevelopers() {
             <span className="support-section-kicker">HANDOFF PEMBAYARAN TERJAGA</span>
             <p>
               Daftar mengikuti status available dari Trakteer dan hanya mencakup QRIS, dompet digital, transfer bank, atau
-              virtual account melalui alur Xendit/Midtrans yang CGS implementasikan. QRIS tampil inline; metode lain boleh
-              membuka halaman pembayaran hanya pada host terverifikasi. Batas 20 unit tetap divalidasi server, dan halaman
-              sukses atau redirect tidak menandai transaksi lunas—status PAID hanya berasal dari webhook terautentikasi.
+              virtual account melalui alur Xendit/Midtrans yang CGS implementasikan. QRIS tampil inline; Snap dapat dibuka
+              sebagai popup resmi di halaman CGS bila client key yang cocok telah dikonfigurasi, sementara metode lain
+              memakai handoff HTTPS terverifikasi. Batas 20 unit tetap divalidasi server; hanya webhook terautentikasi yang
+              dapat menetapkan status PAID.
             </p>
           </div>
           <span className="support-note-lock"><LockKeyhole className="support-icon-pulse" size={16} /></span>
@@ -411,7 +425,7 @@ export default function SupportDevelopers() {
 
         <footer className="support-footer">
           <div><span className="support-footer-brand">BRIDGE <span>CGS PAY</span></span><span className="support-footer-separator">/</span><span>Support Developers</span></div>
-          <span className="support-footer-trust"><Check className="support-icon-pulse" size={14} /> {selectedPaymentMethod ? `${selectedPaymentMethod.label} · ${selectedPaymentMethod.checkout_mode === 'inline_qr' ? 'QR inline' : 'handoff terverifikasi'}` : 'Metode belum tersedia'} · status PAID menunggu webhook.</span>
+          <span className="support-footer-trust"><Check className="support-icon-pulse" size={14} /> {selectedPaymentMethod ? `${selectedPaymentMethod.label} · ${supportCheckoutModeLabel(selectedPaymentMethod.checkout_mode)}` : 'Metode belum tersedia'} · status PAID menunggu webhook.</span>
         </footer>
       </div>
     </main>
