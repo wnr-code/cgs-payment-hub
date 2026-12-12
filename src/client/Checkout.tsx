@@ -83,6 +83,7 @@ export default function Checkout() {
   const [failedApplicationIconUrl, setFailedApplicationIconUrl] = useState('');
   const [qrDownloadError, setQrDownloadError] = useState('');
   const qrCanvasRef = useRef<HTMLCanvasElement | null>(null);
+  const qrisCenterLogoRef = useRef<HTMLImageElement | null>(null);
 
   const refresh = useCallback(async () => {
     if (!token) {
@@ -137,7 +138,7 @@ export default function Checkout() {
   const displayedAmount = amountDisplay.amount;
   const amountDisplayLabel = isPublicSupportCheckout ? 'Nominal dukungan' : amountDisplay.label;
 
-  function downloadPaymentQr() {
+  async function downloadPaymentQr() {
     const qrCanvas = qrCanvasRef.current;
     if (!qrCanvas || !qrCanvas.width || !qrCanvas.height) {
       setQrDownloadError('Kode QR belum siap diunduh.');
@@ -145,8 +146,14 @@ export default function Checkout() {
     }
 
     const paymentMethodLabel = instructions?.payment_method_label || 'pembayaran';
+    const qrisCenterLogo = isQrisMethod ? qrisCenterLogoRef.current : null;
 
     try {
+      if (isQrisMethod) {
+        if (!qrisCenterLogo) throw new Error('QRIS logo unavailable');
+        await qrisCenterLogo.decode();
+        if (!qrisCenterLogo.naturalWidth || !qrisCenterLogo.naturalHeight) throw new Error('QRIS logo unavailable');
+      }
       const scale = 2;
       const padding = 40;
       const qrSize = Math.min(qrCanvas.width, qrCanvas.height) * scale;
@@ -196,21 +203,31 @@ export default function Checkout() {
       const qrX = (width - qrSize) / 2;
       context.fillStyle = '#ffffff';
       context.fillRect(qrX - 10, y - 10, qrSize + 20, qrSize + 20);
-      // Keep the provider QR payload untouched; the center label is a small visual overlay only.
+      // Keep the provider QR payload untouched; the transparent center logo is a visual overlay only.
       context.imageSmoothingEnabled = false;
       context.drawImage(qrCanvas, qrX, y, qrSize, qrSize);
       context.imageSmoothingEnabled = true;
-      if (isQrisMethod) {
-        const centerLabelWidth = Math.min(qrSize * .2, 120);
-        const centerLabelHeight = Math.max(qrSize * .08, 24);
-        const centerLabelY = y + (qrSize - centerLabelHeight) / 2;
+      if (isQrisMethod && qrisCenterLogo) {
+        const centerLogoWidth = Math.min(qrSize * .22, 132);
+        const centerLogoHeight = centerLogoWidth * (qrisCenterLogo.naturalHeight / qrisCenterLogo.naturalWidth);
+        const centerX = width / 2;
+        const centerY = y + qrSize / 2;
+        const labelPaddingX = qrSize * .012;
+        const labelPaddingY = qrSize * .01;
         context.fillStyle = '#fff';
-        context.fillRect((width - centerLabelWidth) / 2, centerLabelY, centerLabelWidth, centerLabelHeight);
-        context.fillStyle = '#080808';
-        context.font = `800 ${Math.max(qrSize * .04, 12)}px Arial, sans-serif`;
-        context.textAlign = 'center';
-        context.textBaseline = 'middle';
-        context.fillText('QRIS', width / 2, y + qrSize / 2);
+        context.fillRect(
+          centerX - centerLogoWidth / 2 - labelPaddingX,
+          centerY - centerLogoHeight / 2 - labelPaddingY,
+          centerLogoWidth + labelPaddingX * 2,
+          centerLogoHeight + labelPaddingY * 2,
+        );
+        context.drawImage(
+          qrisCenterLogo,
+          centerX - centerLogoWidth / 2,
+          centerY - centerLogoHeight / 2,
+          centerLogoWidth,
+          centerLogoHeight,
+        );
       }
       y += qrSize + gapAfterQr;
 
@@ -346,12 +363,14 @@ export default function Checkout() {
                     <span><CreditCard size={15} aria-hidden="true" /></span><strong>{displayPaymentMethodLabel}</strong>
                   </div>}
                   <div className="checkout-qr-code">
-                    {/* The center label is visual only; QRCodeCanvas still encodes the provider's exact payload. */}
+                    {/* The center logo is visual only; QRCodeCanvas still encodes the provider's exact payload. */}
                     <QRCodeCanvas ref={qrCanvasRef} value={instructions.qr_string} size={300} level={isQrisMethod ? 'H' : 'M'} includeMargin title={`Kode QR ${displayPaymentMethodLabel} untuk pembayaran`} />
-                    {isQrisMethod && <span className="checkout-qr-center-label" aria-hidden="true">QRIS</span>}
+                    {isQrisMethod && <span className="checkout-qr-center-logo" aria-hidden="true">
+                      <img ref={qrisCenterLogoRef} src="/qris-center-logo.webp" alt="" decoding="async" />
+                    </span>}
                   </div>
                   <small className="checkout-qr-caption">{isQrisMethod ? 'Pindai kode QRIS dengan aplikasi pembayaran Anda.' : 'Pindai kode menggunakan aplikasi pembayaran yang didukung.'}</small>
-                  <button className="button button--secondary checkout-qr-download" type="button" onClick={downloadPaymentQr}>
+                  <button className="button button--secondary checkout-qr-download" type="button" onClick={() => { void downloadPaymentQr(); }}>
                     <Download size={15} /> Unduh QR
                   </button>
                   {qrDownloadError && <small className="checkout-qr-error" role="alert">{qrDownloadError}</small>}
