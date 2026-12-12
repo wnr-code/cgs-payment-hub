@@ -1,6 +1,6 @@
 import { forwardRef, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { AlertTriangle, ArrowUpRight, CalendarDays, CheckCircle2, CircleHelp, Clock3, CreditCard, Download, FileText, LockKeyhole, RefreshCw, ShieldCheck, ShoppingCart } from 'lucide-react';
-import { createQrModuleMatrix, drawModernQr, type QrErrorCorrectionLevel } from './checkout-qr';
+import { BRANDED_QR_EXPORT_SIZE, createQrModuleMatrix, drawBrandedQrDownload, drawModernQr, type QrErrorCorrectionLevel } from './checkout-qr';
 import { resolveCheckoutAmount } from './checkout-amount';
 import { PaymentMethodLogo } from './payment-method-brand';
 import { sanitizeCheckoutRedirectUrl } from './checkout-redirect';
@@ -169,7 +169,6 @@ export default function Checkout() {
       return;
     }
 
-    const paymentMethodLabel = instructions?.payment_method_label || 'pembayaran';
     const qrisCenterLogo = isQrisMethod ? qrisCenterLogoRef.current : null;
 
     try {
@@ -178,105 +177,13 @@ export default function Checkout() {
         await qrisCenterLogo.decode();
         if (!qrisCenterLogo.naturalWidth || !qrisCenterLogo.naturalHeight) throw new Error('QRIS logo unavailable');
       }
-      const scale = 2;
-      const padding = 40;
-      const qrSize = Math.min(qrCanvas.width, qrCanvas.height) * scale;
-      const brandTextHeight = 96;
-      const captionHeight = 38;
-      const gapBeforeQr = 14;
-      const gapAfterQr = 18;
-      const width = qrSize + padding * 2;
-      const height = padding * 2 + brandTextHeight + gapBeforeQr + qrSize + gapAfterQr + captionHeight;
       const brandedCanvas = document.createElement('canvas');
-      brandedCanvas.width = width;
-      brandedCanvas.height = height;
+      brandedCanvas.width = BRANDED_QR_EXPORT_SIZE.width;
+      brandedCanvas.height = BRANDED_QR_EXPORT_SIZE.height;
       const context = brandedCanvas.getContext('2d');
       if (!context) throw new Error('Canvas unavailable');
+      drawBrandedQrDownload(context, qrCanvas, qrisCenterLogo);
 
-      const brandLead = 'BRIDGE';
-      const brandTail = 'CGS PAY';
-      const brandSeparator = ' ';
-      const brandText = `${brandLead}${brandSeparator}${brandTail}`;
-      const maxBrandTextWidth = qrSize;
-      const baseFontSize = Math.min(82, qrSize * .14);
-      context.font = `800 ${baseFontSize}px Arial, sans-serif`;
-      const naturalBrandTextWidth = context.measureText(brandText).width;
-      const brandFontSize = baseFontSize * Math.min(1, maxBrandTextWidth / naturalBrandTextWidth);
-      context.font = `800 ${brandFontSize}px Arial, sans-serif`;
-      const brandLeadWidth = context.measureText(brandLead).width;
-      const brandSeparatorWidth = context.measureText(brandSeparator).width;
-      const brandTailWidth = context.measureText(brandTail).width;
-      const brandTextWidth = brandLeadWidth + brandSeparatorWidth + brandTailWidth;
-      const brandTextStartX = (width - brandTextWidth) / 2;
-      let y = padding;
-      const brandTextY = y + brandTextHeight / 2;
-      context.textAlign = 'left';
-      context.textBaseline = 'middle';
-      context.shadowColor = 'rgba(9, 53, 91, .05)';
-      context.shadowBlur = 4;
-      context.shadowOffsetY = 1;
-      context.fillStyle = '#1565c0';
-      context.fillText(brandLead, brandTextStartX, brandTextY);
-      context.fillStyle = '#0b8e95';
-      context.fillText(brandTail, brandTextStartX + brandLeadWidth + brandSeparatorWidth, brandTextY);
-      context.shadowColor = 'transparent';
-      context.shadowBlur = 0;
-      context.shadowOffsetY = 0;
-      y += brandTextHeight + gapBeforeQr;
-
-      const qrX = (width - qrSize) / 2;
-      context.fillStyle = '#ffffff';
-      context.fillRect(qrX - 10, y - 10, qrSize + 20, qrSize + 20);
-      // Keep the provider QR payload untouched; the transparent center logo is a visual overlay only.
-      context.imageSmoothingEnabled = false;
-      context.drawImage(qrCanvas, qrX, y, qrSize, qrSize);
-      context.imageSmoothingEnabled = true;
-      if (isQrisMethod && qrisCenterLogo) {
-        const centerLogoWidth = Math.min(qrSize * .22, 132);
-        const centerLogoHeight = centerLogoWidth * (qrisCenterLogo.naturalHeight / qrisCenterLogo.naturalWidth);
-        const centerX = width / 2;
-        const centerY = y + qrSize / 2;
-        const labelPaddingX = qrSize * .012;
-        const labelPaddingY = qrSize * .01;
-        context.fillStyle = '#fff';
-        context.fillRect(
-          centerX - centerLogoWidth / 2 - labelPaddingX,
-          centerY - centerLogoHeight / 2 - labelPaddingY,
-          centerLogoWidth + labelPaddingX * 2,
-          centerLogoHeight + labelPaddingY * 2,
-        );
-        context.drawImage(
-          qrisCenterLogo,
-          centerX - centerLogoWidth / 2,
-          centerY - centerLogoHeight / 2,
-          centerLogoWidth,
-          centerLogoHeight,
-        );
-      }
-      y += qrSize + gapAfterQr;
-
-      context.font = '500 18px Arial, sans-serif';
-      context.textAlign = 'center';
-      context.textBaseline = 'middle';
-      context.fillStyle = '#c0d4e3';
-      const downloadCaption = isQrisMethod ? 'Pindai QRIS untuk membayar' : `Pindai ${paymentMethodLabel} untuk membayar`;
-      context.fillText(downloadCaption, width / 2, y + captionHeight / 2, width - padding * 2);
-
-      context.lineWidth = 5;
-      context.lineCap = 'round';
-      context.lineJoin = 'round';
-      context.strokeStyle = '#22c9ee';
-      context.shadowColor = 'rgba(34, 201, 238, .65)';
-      context.shadowBlur = 9;
-      const inset = 11;
-      const corner = 34;
-      context.beginPath();
-      context.moveTo(inset, inset + corner); context.lineTo(inset, inset); context.lineTo(inset + corner, inset);
-      context.moveTo(width - inset - corner, inset); context.lineTo(width - inset, inset); context.lineTo(width - inset, inset + corner);
-      context.moveTo(inset, height - inset - corner); context.lineTo(inset, height - inset); context.lineTo(inset + corner, height - inset);
-      context.moveTo(width - inset - corner, height - inset); context.lineTo(width - inset, height - inset); context.lineTo(width - inset, height - inset - corner);
-      context.stroke();
-      context.shadowBlur = 0;
 
       const safeReference = info?.reference_code.replace(/[^a-zA-Z0-9_-]/g, '-') || 'payment';
       const safeMethod = instructions?.payment_method.replace(/[^a-zA-Z0-9_-]/g, '-') || 'qr';

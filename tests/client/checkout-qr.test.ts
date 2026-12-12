@@ -1,6 +1,37 @@
 import qrcode from 'qrcode-generator';
 import { describe, expect, it, vi } from 'vitest';
-import { createQrModuleMatrix, drawModernQr } from '../../src/client/checkout-qr';
+import { BRANDED_QR_EXPORT_SIZE, createQrModuleMatrix, drawBrandedQrDownload, drawModernQr } from '../../src/client/checkout-qr';
+
+function createMockCanvasContext() {
+  const save = vi.fn();
+  const restore = vi.fn();
+  const scale = vi.fn();
+  const fillRect = vi.fn();
+  const drawImage = vi.fn();
+  const fillText = vi.fn();
+  const gradient = { addColorStop: vi.fn() };
+  const context = {
+    save,
+    restore,
+    scale,
+    fillRect,
+    drawImage,
+    fillText,
+    beginPath: vi.fn(),
+    closePath: vi.fn(),
+    fill: vi.fn(),
+    stroke: vi.fn(),
+    lineTo: vi.fn(),
+    moveTo: vi.fn(),
+    quadraticCurveTo: vi.fn(),
+    arc: vi.fn(),
+    createLinearGradient: vi.fn(() => gradient),
+    measureText: vi.fn((text: string) => ({ width: text.length * 10 }) as TextMetrics),
+    fillStyle: '',
+    imageSmoothingEnabled: true,
+  } as unknown as CanvasRenderingContext2D;
+  return { context, save, restore, scale, fillRect, drawImage, fillText };
+}
 
 describe('checkout QR styling', () => {
   it('generates a square high-correction matrix with intact finder patterns', () => {
@@ -41,23 +72,27 @@ describe('checkout QR styling', () => {
   });
 
   it('draws the rounded two-tone QR and restores the caller canvas state', () => {
-    const save = vi.fn();
-    const restore = vi.fn();
-    const context = {
-      beginPath() {},
-      closePath() {},
-      fill() {},
-      fillRect() {},
-      lineTo() {},
-      moveTo() {},
-      quadraticCurveTo() {},
-      restore,
-      save,
-      fillStyle: '',
-    } as unknown as CanvasRenderingContext2D;
+    const { context, save, restore } = createMockCanvasContext();
 
     expect(() => drawModernQr(context, createQrModuleMatrix('CGSPAY-QRIS-2026', 'H'), 600)).not.toThrow();
     expect(save).toHaveBeenCalledOnce();
     expect(restore).toHaveBeenCalledOnce();
+  });
+
+  it('exports a portrait QR card with reference-matched header, side spacing, CTA, and footer', () => {
+    const { context, scale, fillRect, drawImage, fillText } = createMockCanvasContext();
+    const qrCanvas = { width: 600, height: 600 } as HTMLCanvasElement;
+
+    expect(BRANDED_QR_EXPORT_SIZE).toEqual({ width: 1728, height: 2304 });
+    expect(BRANDED_QR_EXPORT_SIZE.width / BRANDED_QR_EXPORT_SIZE.height).toBe(.75);
+    drawBrandedQrDownload(context, qrCanvas, null);
+
+    expect(scale).toHaveBeenCalledWith(2, 2);
+    expect(fillRect).toHaveBeenCalledWith(0, 0, 864, 1152);
+    expect(drawImage).toHaveBeenCalledWith(qrCanvas, 105, 284, 654, 654);
+    expect(fillText).toHaveBeenCalledWith('PAYMENT BRIDGE', 432, 222);
+    expect(fillText).toHaveBeenCalledWith('SCAN UNTUK BAYAR', 432, 1034.5);
+    expect(fillText).toHaveBeenCalledWith('pay.cgs.my.id', 432, 1107);
+    expect(fillText).toHaveBeenCalledWith('POWERED BY CGS PAY BRIDGE', 432, 1133);
   });
 });
