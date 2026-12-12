@@ -204,13 +204,26 @@ button, input { font: inherit; }
 
 .support-alternatives { padding: 4px 0 34px; }
 .support-alternatives-heading { margin-bottom: 16px; }
-.support-provider-grid { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 11px; }
-.support-provider-card { min-width: 0; min-height: 144px; display: flex; flex-direction: column; justify-content: space-between; gap: 18px; position: relative; overflow: hidden; padding: 13px; border: 1px solid rgba(160, 199, 195, .13); border-radius: 16px; background: linear-gradient(145deg, rgba(18, 39, 47, .78), rgba(12, 27, 36, .67)); }
+.support-provider-lanes { display: grid; gap: 13px; }
+.support-provider-lane { min-width: 0; display: grid; gap: 6px; }
+.support-provider-lane-label { margin-left: 3px; color: #718d91; font: 7px/1.3 'JetBrains Mono Variable', ui-monospace, monospace; letter-spacing: 1px; }
+.support-provider-marquee { position: relative; overflow: hidden; mask-image: linear-gradient(90deg, transparent 0, #000 3%, #000 97%, transparent 100%); }
+.support-provider-track { width: max-content; display: flex; will-change: transform; animation-timing-function: linear; animation-iteration-count: infinite; }
+.support-provider-track--left { animation-name: support-provider-marquee-left; animation-duration: 39s; }
+.support-provider-track--right { animation-name: support-provider-marquee-right; animation-duration: 45s; }
+.support-provider-marquee:hover .support-provider-track,
+.support-provider-marquee:focus-within .support-provider-track { animation-play-state: paused; }
+.support-provider-set { display: flex; flex: 0 0 auto; gap: 12px; padding-right: 12px; }
+@keyframes support-provider-marquee-left { from { transform: translateX(0); } to { transform: translateX(-50%); } }
+@keyframes support-provider-marquee-right { from { transform: translateX(-50%); } to { transform: translateX(0); } }
+.support-provider-card { width: min(228px, 78vw); min-width: 0; min-height: 144px; flex: 0 0 min(228px, 78vw); display: flex; flex-direction: column; justify-content: space-between; gap: 18px; position: relative; overflow: hidden; padding: 13px; border: 1px solid rgba(160, 199, 195, .13); border-radius: 16px; background: linear-gradient(145deg, rgba(18, 39, 47, .78), rgba(12, 27, 36, .67)); }
 .support-provider-card::before { content: ''; width: 112px; height: 112px; position: absolute; top: -74px; right: -50px; border-radius: 50%; background: rgba(80, 223, 192, .08); filter: blur(10px); pointer-events: none; }
 .support-provider-card-top, .support-provider-card-bottom { min-width: 0; display: flex; align-items: flex-start; justify-content: space-between; gap: 8px; position: relative; z-index: 1; }
 .support-provider-mark { width: 82px; height: 48px; flex: 0 0 82px; display: grid; place-items: center; overflow: hidden; padding: 5px 7px; border: 1px solid rgba(20, 39, 50, .08); border-radius: 11px; background: #f7faf9; box-shadow: 0 5px 12px rgba(0, 0, 0, .12); }
 .support-provider-mark img { display: block; width: 100%; height: 100%; object-fit: contain; }
 .support-provider-mark img[hidden] { display: none; }
+.support-provider-mark--treetmi { width: 50px; height: 50px; flex-basis: 50px; padding: 0; border-color: rgba(255, 255, 255, .14); background: #050505; }
+.support-provider-mark--treetmi img { object-fit: cover; }
 .support-provider-mark-fallback { max-width: 100%; overflow: hidden; color: #19313a; font-size: 8px; font-weight: 760; letter-spacing: .1px; text-align: center; text-overflow: ellipsis; white-space: nowrap; }
 .support-provider-status { flex: 0 0 auto; display: inline-flex; align-items: center; gap: 5px; padding: 5px 7px; border: 1px solid rgba(243, 201, 139, .2); border-radius: 999px; color: #e9cd9d; background: rgba(243, 201, 139, .055); font: 7px/1.2 'JetBrains Mono Variable', ui-monospace, monospace; letter-spacing: .3px; white-space: nowrap; }
 .support-provider-status::before { content: ''; width: 4px; height: 4px; flex: 0 0 4px; border-radius: 50%; background: #e9bd79; box-shadow: 0 0 7px rgba(233, 189, 121, .38); }
@@ -249,7 +262,6 @@ button, input { font: inherit; }
   .support-page { padding: 0 22px; }
   .support-hero { grid-template-columns: minmax(0, 1fr) minmax(280px, .82fr); gap: 28px; padding-top: 47px; }
   .support-visual { min-height: 320px; }
-  .support-provider-grid { grid-template-columns: repeat(3, minmax(0, 1fr)); }
 }
 
 @media (max-width: 680px) {
@@ -266,9 +278,8 @@ button, input { font: inherit; }
   .support-visual { min-height: 320px; width: 100%; max-width: 470px; justify-self: center; }
   .support-section-heading { display: block; }
   .support-section-heading > p { margin-top: 10px; }
-  .support-provider-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; }
   .support-provider-card { min-height: 137px; padding: 11px; }
-  .support-provider-mark { width: 72px; flex-basis: 72px; }
+  .support-provider-mark:not(.support-provider-mark--treetmi) { width: 72px; flex-basis: 72px; }
   .support-steps { grid-template-columns: minmax(0, 1fr); gap: 9px; }
   .support-step { min-height: 0; padding: 15px; }
   .support-step h3 { margin-top: 12px; }
@@ -290,7 +301,7 @@ button, input { font: inherit; }
   .support-creator-tag { font-size: 7px; }
   .support-floating-chip { min-width: 166px; padding: 9px; }
   .support-provider-card { min-height: 132px; padding: 10px 9px; }
-  .support-provider-mark { width: 62px; height: 43px; flex-basis: 62px; padding: 4px; }
+  .support-provider-mark:not(.support-provider-mark--treetmi) { width: 62px; height: 43px; flex-basis: 62px; padding: 4px; }
   .support-provider-status { gap: 4px; padding: 4px 5px; font-size: 6px; }
   .support-provider-unavailable { font-size: 7px; }
   .support-provider-phase { font-size: 6px; }
@@ -305,4 +316,9 @@ button, input { font: inherit; }
   .support-logo-base { animation: none !important; opacity: 1; transform: none; }
   .support-logo-fragment { display: none; animation: none !important; }
   .support-icon-float, .support-icon-pulse, .support-icon-bob, .support-live i { animation: none !important; transform: none; filter: none; }
+  .support-provider-marquee { overflow: visible; mask-image: none; }
+  .support-provider-track { width: 100%; display: block; transform: none !important; animation: none !important; will-change: auto; }
+  .support-provider-set[aria-hidden='true'] { display: none; }
+  .support-provider-set[role='list'] { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(228px, 100%), 1fr)); gap: 10px; padding-right: 0; }
+  .support-provider-card { width: auto; flex-basis: auto; }
 }

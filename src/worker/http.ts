@@ -6,9 +6,7 @@ const SUPPORT_PROVIDER_IMAGE_SOURCES = [
   'https://storage.sociabuzz.com',
   'https://tako.id',
   'https://sangu.id',
-  'https://www.jajanin.id',
-  'https://jajanin.id',
-  'https://treetmi.id',
+  'https://t0.gstatic.com',
 ] as const;
 
 export function jsonResponse(data: unknown, status = 200, extraHeaders?: HeadersInit): Response {
@@ -85,7 +83,7 @@ export function withSecurityHeaders(response: Response, assetPath?: string): Res
   headers.set('referrer-policy', 'no-referrer');
   headers.set('permissions-policy', 'camera=(), microphone=(), geolocation=()');
   headers.set('x-frame-options', 'DENY');
-  // Keep external image access scoped to the public Support page's first-party provider marks.
+  // Keep remote provider-mark image access scoped to the public Support page.
   const supportImageSources = assetPath === '/support-developers.html' ? ` ${SUPPORT_PROVIDER_IMAGE_SOURCES.join(' ')}` : '';
   headers.set('content-security-policy', `default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' data:${supportImageSources}; connect-src 'self'; font-src 'self'; base-uri 'self'; form-action 'self'; frame-ancestors 'none'`);
   return new Response(response.body, { status: response.status, statusText: response.statusText, headers });

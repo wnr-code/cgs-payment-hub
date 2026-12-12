@@ -4,25 +4,39 @@ import SupportProviderTeasers from '../../src/client/SupportProviderTeasers';
 import { supportProviderTeasers } from '../../src/client/support-provider-teasers';
 
 describe('public Support provider teaser', () => {
-  it('lists the roadmap candidates with HTTPS marks hosted by their own sites', () => {
+  it('uses the user-supplied Jajanin image and the local Treetmi image', () => {
     expect(supportProviderTeasers.map(({ name }) => name)).toEqual([
       'Saweria', 'BagiBagi', 'SociaBuzz', 'Tako', 'Sangu', 'Jajanin', 'Treetmi',
     ]);
     expect(new Set(supportProviderTeasers.map(({ id }) => id)).size).toBe(supportProviderTeasers.length);
 
+    const supportOrigin = new URL('https://support.example.test');
     for (const provider of supportProviderTeasers) {
-      const markUrl = new URL(provider.markUrl);
-      expect(markUrl.protocol, provider.name).toBe('https:');
-      expect(markUrl.hostname, provider.name).toBe(provider.markHost);
+      const markUrl = new URL(provider.markUrl, supportOrigin);
+      if (provider.markHost === 'self') {
+        expect(markUrl.origin, provider.name).toBe(supportOrigin.origin);
+      } else {
+        expect(markUrl.protocol, provider.name).toBe('https:');
+        expect(markUrl.hostname, provider.name).toBe(provider.markHost);
+      }
     }
+
+    expect(supportProviderTeasers.find(({ id }) => id === 'jajanin')?.markUrl).toBe(
+      'https://t0.gstatic.com/faviconV2?client=SOCIAL&type=FAVICON&fallback_opts=TYPE,SIZE,URL&url=http://jajanin.id&size=256',
+    );
+    expect(supportProviderTeasers.find(({ id }) => id === 'treetmi')?.markUrl).toBe('/provider-logos/treetmi-logo.jpg');
   });
 
-  it('is a non-interactive roadmap preview and states that alternatives are unavailable', () => {
+  it('renders opposing non-interactive roadmap lanes and states that alternatives are unavailable', () => {
     const markup = renderToStaticMarkup(<SupportProviderTeasers />);
-    expect(markup.match(/<article\b/g)).toHaveLength(7);
+    expect(markup.match(/<article\b/g)).toHaveLength(supportProviderTeasers.length * 2);
+    expect(markup).toContain('support-provider-track--left');
+    expect(markup).toContain('support-provider-track--right');
+    expect(markup).toContain('support-provider-set" role="list" aria-hidden="true"');
     expect(markup).toContain('Segera hadir');
     expect(markup).toContain('Belum tersedia');
     expect(markup).toContain('bukan integrasi aktif');
+    expect(markup).toContain('belum bisa dipilih');
     expect(markup).toContain('@lanteraku');
     expect(markup).not.toMatch(/<(?:a|button)\b/);
   });
