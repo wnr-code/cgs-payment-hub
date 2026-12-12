@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { QRCodeCanvas } from 'qrcode.react';
-import { AlertTriangle, ArrowUpRight, CalendarDays, CheckCircle2, CircleHelp, Clock3, CreditCard, Download, FileText, LockKeyhole, RefreshCw, ShieldCheck, ShoppingCart } from 'lucide-react';
+import { AlertTriangle, ArrowUpRight, CalendarDays, CheckCircle2, CircleHelp, Clock3, CreditCard, Download, FileText, LockKeyhole, QrCode, RefreshCw, ShieldCheck, ShoppingCart } from 'lucide-react';
 import { resolveCheckoutAmount } from './checkout-amount';
 
 interface PaymentInstructions {
@@ -126,11 +126,13 @@ export default function Checkout() {
       const qrSize = Math.min(qrCanvas.width, qrCanvas.height) * scale;
       const logoMaxWidth = 220;
       const logoMaxHeight = 82;
+      const qrisBadgeHeight = 28;
       const captionHeight = 38;
-      const gapBeforeQr = 20;
+      const gapBeforeBadge = 12;
+      const gapBeforeQr = 14;
       const gapAfterQr = 18;
       const width = qrSize + padding * 2;
-      const height = padding * 2 + logoMaxHeight + gapBeforeQr + qrSize + gapAfterQr + captionHeight;
+      const height = padding * 2 + logoMaxHeight + gapBeforeBadge + qrisBadgeHeight + gapBeforeQr + qrSize + gapAfterQr + captionHeight;
       const brandedCanvas = document.createElement('canvas');
       brandedCanvas.width = width;
       brandedCanvas.height = height;
@@ -153,7 +155,32 @@ export default function Checkout() {
       context.imageSmoothingEnabled = true;
       context.imageSmoothingQuality = 'high';
       context.drawImage(logo, (width - logoWidth) / 2, y + (logoMaxHeight - logoHeight) / 2, logoWidth, logoHeight);
-      y += logoMaxHeight + gapBeforeQr;
+      y += logoMaxHeight + gapBeforeBadge;
+
+      // Keep the QRIS mark separate from the provider-generated QR matrix.
+      const badgeWidth = 112;
+      const badgeX = (width - badgeWidth) / 2;
+      context.fillStyle = '#0d2944';
+      context.fillRect(badgeX, y, badgeWidth, qrisBadgeHeight);
+      context.strokeStyle = '#258ba8';
+      context.lineWidth = 1.5;
+      context.strokeRect(badgeX + .75, y + .75, badgeWidth - 1.5, qrisBadgeHeight - 1.5);
+      context.strokeStyle = '#49d8eb';
+      context.fillStyle = '#49d8eb';
+      context.lineWidth = 1.5;
+      const markX = badgeX + 10;
+      const markY = y + 6;
+      for (const [dx, dy] of [[0, 0], [9, 0], [0, 9]] as const) {
+        context.strokeRect(markX + dx, markY + dy, 7, 7);
+        context.fillRect(markX + dx + 2, markY + dy + 2, 3, 3);
+      }
+      context.fillRect(markX + 10, markY + 10, 4, 4);
+      context.font = '700 14px Arial, sans-serif';
+      context.textAlign = 'left';
+      context.textBaseline = 'middle';
+      context.fillStyle = '#c8fbff';
+      context.fillText('QRIS', badgeX + 39, y + qrisBadgeHeight / 2);
+      y += qrisBadgeHeight + gapBeforeQr;
 
       const qrX = (width - qrSize) / 2;
       context.fillStyle = '#ffffff';
@@ -279,6 +306,9 @@ export default function Checkout() {
                   </div>
                   <div className="checkout-qr-brand">
                     <img ref={qrDownloadLogoRef} src="/bridge-cgspay-wordmark-glow.webp" alt="BRIDGE CGS PAY" />
+                  </div>
+                  <div className="checkout-qris-logo" role="img" aria-label="QRIS">
+                    <span><QrCode size={16} aria-hidden="true" /></span><strong>QRIS</strong>
                   </div>
                   <div className="checkout-qr-code">
                     {/* Keep the provider payload unmodified; branding stays outside the QR matrix. */}
