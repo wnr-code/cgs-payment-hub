@@ -21,7 +21,6 @@ import {
 
 export const PUBLIC_SUPPORT_APPLICATION_ID = 'app_support_developers';
 export const PUBLIC_SUPPORT_PAYMENT_METHOD_ID = 'midtrans-qris';
-export const PUBLIC_SUPPORT_MAX_UNITS = 20;
 
 const IDEMPOTENCY_RETENTION_MS = 48 * 60 * 60 * 1000;
 const PUBLIC_SUPPORT_RATE_WINDOW_MS = 15 * 60 * 1000;
@@ -347,9 +346,6 @@ export async function createPaymentForApp(
     }
   }
   const plan = planTrakteerUnits(input.amount, unitPrice, input.rounding);
-  if (options.publicSupport && plan.units > PUBLIC_SUPPORT_MAX_UNITS) {
-    throw new HttpError(400, 'support_amount_above_unit_limit', `Dukungan dibatasi maksimal ${PUBLIC_SUPPORT_MAX_UNITS} unit per transaksi.`);
-  }
   validateTrakteerMethodAmount(method, plan.amount);
 
   const orderId = randomId('ord');

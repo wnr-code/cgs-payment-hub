@@ -401,7 +401,7 @@ export default function SupportDevelopers() {
               Untuk sementara, alur Support hanya menampilkan QRIS jika Trakteer mengembalikan payload QR inline yang
               tervalidasi. Metode bank, virtual account, e-wallet, Snap, dan redirect tidak ditawarkan di checkout ini
               karena data instruksi native dan total final belum tersedia melalui kontrak API resmi yang digunakan CGS.
-              Batas 20 unit tetap divalidasi server; hanya webhook terautentikasi yang dapat menetapkan status PAID.
+              Jumlah unit mengikuti batas nominal QRIS Trakteer dan batas transaksi sistem CGS; hanya webhook terautentikasi yang dapat menetapkan status PAID.
             </p>
           </div>
           <span className="support-note-lock"><LockKeyhole className="support-icon-pulse" size={16} /></span>

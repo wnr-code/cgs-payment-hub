@@ -510,16 +510,53 @@ describe('payment creation and explicit rounding', () => {
     expect(trakteerMocks.createTrakteerSession).not.toHaveBeenCalled();
   });
 
-  it('enforces the public support unit cap on the server', async () => {
+  it('allows a public Support payment above 20 units when the QRIS provider limit permits it', async () => {
     const { env, state } = paymentCreationEnv();
+    trakteerMocks.getSupportedTrakteerMethod.mockResolvedValueOnce({ ...method, id: 'midtrans-qris', max_price: 125000 });
     trakteerMocks.getTrakteerUnitPrice.mockResolvedValueOnce(5000);
-    await expect(createPaymentForApp(
-      publicSupportPaymentRequest('support-over-unit-cap-1', { amount: 105000, currency: 'IDR', payment_method: 'midtrans-qris' }),
+    trakteerMocks.createTrakteerSession.mockResolvedValueOnce({
+      provider: 'trakteer',
+      gateway: 'midtrans',
+      payment_method: 'midtrans-qris',
+      payment_method_label: 'QRIS',
+      units: 25,
+      unit_price: 5000,
+      requested_amount: 125000,
+      amount: 125000,
+      total_price: 127000,
+      checkout_url: null,
+      qr_string: '000201support-25-units',
+    });
+
+    const response = await createPaymentForApp(
+      publicSupportPaymentRequest('support-over-20-units-1', { amount: 125000, currency: 'IDR', payment_method: 'midtrans-qris' }),
       env,
       { appId: 'app_support_developers', appName: 'Support Developers', credentialId: '' },
-      'req-support-over-unit-cap',
+      'req-support-over-20-units',
       { publicSupport: true, expectedCreatorUserId: 'creator-test-id' },
-    )).rejects.toMatchObject({ code: 'support_amount_above_unit_limit', status: 400 });
+    );
+    const payload = await response.json() as Record<string, unknown>;
+
+    expect(response.status).toBe(201);
+    expect(state.order).toMatchObject({ amount: 125000, status: 'PENDING' });
+    expect(state.payment).toMatchObject({ amount: 125000, requested_amount: 125000, status: 'PENDING' });
+    expect(payload).toMatchObject({ amount: 125000, requested_amount: 125000, provider_checkout_ready: true });
+    expect(trakteerMocks.createTrakteerSession).toHaveBeenCalledWith(expect.objectContaining({
+      plan: { units: 25, amount: 125000, requested_amount: 125000, unit_price: 5000 },
+    }), 'req-support-over-20-units');
+  });
+
+  it('rejects public Support amounts above the QRIS provider maximum', async () => {
+    const { env, state } = paymentCreationEnv();
+    trakteerMocks.getSupportedTrakteerMethod.mockResolvedValueOnce({ ...method, id: 'midtrans-qris', max_price: 100000 });
+    trakteerMocks.getTrakteerUnitPrice.mockResolvedValueOnce(5000);
+    await expect(createPaymentForApp(
+      publicSupportPaymentRequest('support-above-provider-max-1', { amount: 105000, currency: 'IDR', payment_method: 'midtrans-qris' }),
+      env,
+      { appId: 'app_support_developers', appName: 'Support Developers', credentialId: '' },
+      'req-support-above-provider-max',
+      { publicSupport: true, expectedCreatorUserId: 'creator-test-id' },
+    )).rejects.toMatchObject({ code: 'amount_above_method_maximum', status: 400 });
 
     expect(state.order).toBeNull();
     expect(state.payment).toBeNull();
