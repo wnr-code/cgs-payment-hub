@@ -41,12 +41,15 @@ vi.mock('../../src/worker/trakteer-client', () => {
 
 import {
   createTrakteerSession,
+  getPublicSupportPaymentCategory,
+  getTrakteerMethodRequiredFields,
   getSupportedTrakteerMethod,
   guardedTrakteerFetch,
   getTrakteerUnitPrice,
   listTrakteerPaymentMethods,
   planTrakteerUnits,
   sanitizeGatewayCheckoutUrl,
+  sanitizePublicSupportCheckoutUrl,
   validateTrakteerCheckoutUrl,
   validateTrakteerMethodAmount,
 } from '../../src/worker/trakteer';
@@ -142,6 +145,28 @@ describe('CGS Trakteer integration adapter', () => {
     await expect(getSupportedTrakteerMethod('midtrans-qris')).resolves.toMatchObject({
       label: 'QRIS', gateway: 'midtrans', min_price: 1500, max_price: 10_000_000,
     });
+  });
+
+  it('classifies only supported public Support QRIS, e-wallet, bank-transfer, and virtual-account methods', () => {
+    const classify = (id: string, label: string, group_label: string, gateway: string | null) =>
+      getPublicSupportPaymentCategory({ id, label, group_label, gateway });
+
+    expect(classify('midtrans-qris', 'QRIS', 'E-wallet and QRIS', 'midtrans')).toBe('qris');
+    expect(classify('gopay', 'GoPay', 'E-wallet', 'midtrans')).toBe('e_wallet');
+    expect(classify('ovo', 'OVO', 'E-wallet', 'xendit')).toBe('e_wallet');
+    expect(classify('bca_va', 'BCA Virtual Account', 'Virtual Account', 'midtrans')).toBe('virtual_account');
+    expect(classify('bank_transfer', 'Bank Transfer', 'Bank Transfer', 'xendit')).toBe('bank_transfer');
+    expect(classify('credit-card', 'Kartu kredit', 'Credit Card', 'midtrans')).toBeNull();
+    expect(classify('gopay', 'GoPay', 'E-wallet', 'flip')).toBeNull();
+    expect(classify('xendit-qris', 'QRIS', 'QRIS', 'xendit')).toBeNull();
+  });
+
+  it('normalizes method IDs before selecting method-specific required fields', () => {
+    expect(getTrakteerMethodRequiredFields(' OVO ', 'xendit')).toEqual(['phone']);
+    expect(getTrakteerMethodRequiredFields(' LinkAja ', 'xendit')).toEqual(['phone']);
+    expect(getTrakteerMethodRequiredFields('LinkAja', 'midtrans')).toEqual([]);
+    expect(getTrakteerMethodRequiredFields(' JENIUS ', 'xendit')).toEqual(['cashtag']);
+    expect(getTrakteerMethodRequiredFields('BCA_VA', 'midtrans')).toEqual([]);
   });
 
   it('explains an unreadable Trakteer response and logs only safe diagnostics', async () => {
@@ -320,6 +345,32 @@ describe('CGS Trakteer integration adapter', () => {
     });
   });
 
+  it('exposes an exact Trakteer payment-status handoff only for public Support sessions', async () => {
+    const method = await getSupportedTrakteerMethod('ovo');
+    const plan = planTrakteerUnits(5000, 5000, null);
+    trakteerApi.createPayment.mockResolvedValueOnce({ url: new URL('https://trakteer.id/payment-status/ovo-order-123') });
+    trakteerApi.getPaymentTotal.mockResolvedValueOnce({ payment_method: 'ovo', price: 5000, total_price: 5250 });
+
+    const result = await createTrakteerSession({
+      creatorUserId: 'creator-1',
+      paymentMethod: 'ovo',
+      referenceCode: 'CGSOVO123456',
+      phone: '081234567890',
+      cashtag: null,
+      requestedAmount: 5000,
+      plan,
+      method,
+      publicSupport: true,
+    });
+
+    expect(result).toMatchObject({
+      payment_method: 'ovo',
+      payment_method_group: 'E-wallet',
+      checkout_url: 'https://trakteer.id/payment-status/ovo-order-123',
+      qr_string: null,
+    });
+  });
+
   it('ignores a fee quote for a different method and logs only a safe mismatch summary', async () => {
     const method = await getSupportedTrakteerMethod('qris');
     const plan = planTrakteerUnits(5000, 5000, null);
@@ -369,12 +420,16 @@ describe('CGS Trakteer integration adapter', () => {
     );
   });
 
-  it('accepts exact Trakteer, Xendit, and Midtrans checkout hosts only', () => {
+  it('keeps generic gateway URLs exact and permits only the Support payment-status route', () => {
     expect(sanitizeGatewayCheckoutUrl('https://checkout.xendit.co/sessions/session-1')).toBe('https://checkout.xendit.co/sessions/session-1');
     expect(sanitizeGatewayCheckoutUrl('https://app.midtrans.com/snap/v4/redirection/token')).toBe('https://app.midtrans.com/snap/v4/redirection/token');
     expect(sanitizeGatewayCheckoutUrl('https://trakteer.id/payment-status/order-1')).toBeNull();
     expect(sanitizeGatewayCheckoutUrl('https://xen.to/short-code')).toBeNull();
     expect(sanitizeGatewayCheckoutUrl('https://evil.example/checkout')).toBeNull();
+    expect(sanitizePublicSupportCheckoutUrl('https://trakteer.id/payment-status/order-1')).toBe('https://trakteer.id/payment-status/order-1');
+    expect(sanitizePublicSupportCheckoutUrl('https://trakteer.id/redirect?url=https://evil.example')).toBeNull();
+    expect(sanitizePublicSupportCheckoutUrl('https://trakteer.id/payment-status/order-1?next=https://evil.example')).toBeNull();
+    expect(sanitizePublicSupportCheckoutUrl('https://app.midtrans.com/snap/v4/redirection/token')).toBe('https://app.midtrans.com/snap/v4/redirection/token');
     expect(validateTrakteerCheckoutUrl('https://trakteer.id/payment-status/order-1')).toContain('trakteer.id');
     expect(validateTrakteerCheckoutUrl('https://checkout.xendit.co/sessions/session-1')).toContain('checkout.xendit.co');
     expect(validateTrakteerCheckoutUrl('https://xen.to/short-code')).toContain('xen.to');

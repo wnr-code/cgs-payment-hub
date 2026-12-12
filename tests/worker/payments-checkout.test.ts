@@ -109,7 +109,7 @@ describe('public checkout response', () => {
     });
   });
 
-  it('hides all non-inline instructions and gateway URLs from Support Developers checkouts', async () => {
+  it('fails closed when the default QRIS method has no inline QR session', async () => {
     const gatewayUrl = 'https://app.midtrans.com/snap/v4/redirection/support-not-inline';
     const result = await getCheckoutInfo(checkoutEnv({
       provider: 'trakteer',
@@ -128,6 +128,49 @@ describe('public checkout response', () => {
       payment_instructions: null,
     });
     expect(JSON.stringify(result)).not.toContain('app.midtrans.com');
+  });
+
+  it('exposes only verified Support Developers virtual-account redirects and keeps them pending', async () => {
+    const gatewayUrl = 'https://app.midtrans.com/snap/v4/redirection/bca-va-session';
+    const valid = await getCheckoutInfo(checkoutEnv({
+      provider: 'trakteer',
+      gateway: 'midtrans',
+      payment_method: 'bca_va',
+      payment_method_label: 'BCA Virtual Account',
+      payment_method_group: 'Virtual Account',
+      amount: 5000,
+      requested_amount: 5000,
+      checkout_url: gatewayUrl,
+      qr_string: null,
+    }, null, { applicationId: PUBLIC_SUPPORT_APPLICATION_ID }), 'support-bca-va-token');
+    const blocked = await getCheckoutInfo(checkoutEnv({
+      provider: 'trakteer',
+      gateway: 'midtrans',
+      payment_method: 'bca_va',
+      payment_method_label: 'BCA Virtual Account',
+      payment_method_group: 'Virtual Account',
+      amount: 5000,
+      requested_amount: 5000,
+      checkout_url: 'https://evil.example/collect',
+      qr_string: null,
+    }, null, { applicationId: PUBLIC_SUPPORT_APPLICATION_ID }), 'support-bca-va-blocked-token');
+
+    expect(valid).toMatchObject({
+      application_id: PUBLIC_SUPPORT_APPLICATION_ID,
+      status: 'PENDING',
+      provider_checkout_ready: true,
+      payment_instructions: {
+        payment_method: 'bca_va',
+        checkout_url: gatewayUrl,
+        qr_string: null,
+      },
+    });
+    expect(blocked).toMatchObject({
+      status: 'PENDING',
+      provider_checkout_ready: false,
+      payment_instructions: null,
+    });
+    expect(JSON.stringify(blocked)).not.toContain('evil.example');
   });
 
   it('returns only exact allowlisted gateway URLs for a pending non-QRIS checkout', async () => {

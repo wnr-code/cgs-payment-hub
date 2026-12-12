@@ -3,9 +3,19 @@ export interface CreateSupportPaymentResponse {
   requested_amount?: number;
   checkout_url?: string;
   provider_checkout_ready?: boolean;
-  payment_instructions?: { payment_method?: string; payment_method_label?: string; qr_string?: string | null; checkout_url?: string | null } | null;
+  payment_instructions?: {
+    payment_method?: string;
+    payment_method_label?: string;
+    qr_string?: string | null;
+    checkout_url?: string | null;
+  } | null;
   status?: string;
   error?: { message?: string };
+}
+
+export interface SupportPaymentFields {
+  phone?: string;
+  cashtag?: string;
 }
 
 export interface SupportPaymentIntentResult {
@@ -25,6 +35,7 @@ export async function createSupportPaymentIntent(
   amount: number,
   paymentMethod: string,
   idempotencyKey: string,
+  paymentFields: SupportPaymentFields = {},
   fetcher: typeof fetch = fetch,
 ): Promise<SupportPaymentIntentResult> {
   const requestInit: RequestInit = {
@@ -34,7 +45,7 @@ export async function createSupportPaymentIntent(
       'content-type': 'application/json',
       'idempotency-key': idempotencyKey,
     },
-    body: JSON.stringify({ amount, currency: 'IDR', payment_method: paymentMethod }),
+    body: JSON.stringify({ amount, currency: 'IDR', payment_method: paymentMethod, ...paymentFields }),
   };
 
   let response = await fetcher('/api/v1/public/support/payments', requestInit);

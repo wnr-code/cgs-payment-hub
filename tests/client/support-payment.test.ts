@@ -26,7 +26,7 @@ describe('Support Developers payment intent recovery', () => {
     ];
     const fetcher = vi.fn(async (_input: RequestInfo | URL, _init?: RequestInit) => responses.shift()!);
 
-    const resultPromise = createSupportPaymentIntent(5000, 'midtrans-qris', 'support-idem-key-123', fetcher as typeof fetch);
+    const resultPromise = createSupportPaymentIntent(5000, 'midtrans-qris', 'support-idem-key-123', {}, fetcher as typeof fetch);
     await vi.runAllTimersAsync();
     const result = await resultPromise;
 
@@ -49,12 +49,33 @@ describe('Support Developers payment intent recovery', () => {
     const fetcher = vi.fn(async (_input: RequestInfo | URL, _init?: RequestInit) =>
       jsonResponse({ status: 'PENDING', provider_checkout_ready: false }, 202));
 
-    const resultPromise = createSupportPaymentIntent(5000, 'midtrans-qris', 'support-idem-key-456', fetcher as typeof fetch);
+    const resultPromise = createSupportPaymentIntent(5000, 'midtrans-qris', 'support-idem-key-456', {}, fetcher as typeof fetch);
     await vi.runAllTimersAsync();
     const result = await resultPromise;
 
     expect(fetcher).toHaveBeenCalledTimes(3);
     expect(result.response.status).toBe(202);
     expect(result.payload.status).toBe('PENDING');
+  });
+
+  it('sends only the payment fields requested by an upstream method', async () => {
+    const fetcher = vi.fn(async (_input: RequestInfo | URL, _init?: RequestInit) =>
+      jsonResponse({ status: 'PENDING', provider_checkout_ready: true }, 201));
+
+    await createSupportPaymentIntent(
+      5000,
+      'ovo',
+      'support-idem-key-ovo',
+      { phone: '081234567890' },
+      fetcher as typeof fetch,
+    );
+
+    const init = fetcher.mock.calls[0]?.[1];
+    expect(JSON.parse(String(init?.body))).toEqual({
+      amount: 5000,
+      currency: 'IDR',
+      payment_method: 'ovo',
+      phone: '081234567890',
+    });
   });
 });

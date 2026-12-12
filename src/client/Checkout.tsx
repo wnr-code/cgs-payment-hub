@@ -2,6 +2,8 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import { QRCodeCanvas } from 'qrcode.react';
 import { AlertTriangle, ArrowUpRight, CalendarDays, CheckCircle2, CircleHelp, Clock3, CreditCard, Download, FileText, LockKeyhole, QrCode, RefreshCw, ShieldCheck, ShoppingCart } from 'lucide-react';
 import { resolveCheckoutAmount } from './checkout-amount';
+import { PaymentMethodLogo } from './payment-method-brand';
+import { sanitizeCheckoutRedirectUrl } from './checkout-redirect';
 import { isQrisPaymentMethod } from './payment-method-labels';
 
 interface PaymentInstructions {
@@ -9,6 +11,7 @@ interface PaymentInstructions {
   gateway?: 'xendit' | 'midtrans' | null;
   payment_method: string;
   payment_method_label: string;
+  payment_method_group?: string;
   units: number;
   unit_price: number;
   requested_amount: number;
@@ -105,7 +108,10 @@ export default function Checkout() {
   const instructions = info?.payment_instructions;
   const isPublicSupportCheckout = info?.application_id === 'app_support_developers';
   const isQrisMethod = Boolean(instructions && isQrisPaymentMethod({ id: instructions.payment_method, label: instructions.payment_method_label }));
-  const providerCheckoutMode = instructions?.qr_string ? 'qr' : !isPublicSupportCheckout && instructions?.checkout_url ? 'gateway' : null;
+  const checkoutRedirectUrl = instructions?.checkout_url
+    ? sanitizeCheckoutRedirectUrl(instructions.checkout_url, isPublicSupportCheckout)
+    : null;
+  const providerCheckoutMode = instructions?.qr_string ? 'qr' : checkoutRedirectUrl ? 'gateway' : null;
   const applicationIconUrl = info?.application_icon_url ?? null;
   const showApplicationIcon = Boolean(applicationIconUrl && applicationIconUrl !== failedApplicationIconUrl);
   const amountDisplay = resolveCheckoutAmount(instructions, info?.amount ?? 0);
@@ -223,7 +229,7 @@ export default function Checkout() {
     <section className="checkout-card">
       <div className="checkout-topline">
         <span>PAY.CGS.MY.ID</span>
-        <span className="no-redirect"><ShieldCheck size={13} /> CGS CHECKOUT</span>
+        <span className="checkout-topline-badge"><ShieldCheck size={13} /> CGS CHECKOUT</span>
       </div>
       {loading && !info ? <div className="checkout-loading"><RefreshCw size={19} className="spin" /><span>Memuat detail checkout…</span></div>
         : error && !info ? <div className="checkout-error"><AlertTriangle size={20} /><strong>Checkout tidak tersedia</strong><span>{error}</span></div>
@@ -240,7 +246,7 @@ export default function Checkout() {
               <span>{amountDisplay.label}</span>
               <strong>{formatCurrency(displayedAmount, info.currency)}</strong>
               <small>{instructions
-                ? `${instructions.payment_method_label} · ${instructions.qr_string ? 'nominal akhir terlihat setelah scan' : isPublicSupportCheckout ? 'instruksi inline tidak tersedia; tidak ada redirect' : 'ikuti instruksi pembayaran'}`
+                ? `${instructions.payment_method_label} · ${instructions.qr_string ? 'nominal akhir terlihat setelah scan' : providerCheckoutMode === 'gateway' ? `lanjutkan melalui ${gatewayLabel(instructions.gateway) || 'provider'} terverifikasi` : 'ikuti instruksi pembayaran'}`
                 : info.description || 'Pembayaran melalui BRIDGE CGS PAY'}</small>
             </div>
             {(!isPending || providerCheckoutMode !== 'qr') && <div className={`checkout-status ${isPaid ? 'checkout-status--paid' : isPending ? 'checkout-status--pending' : 'checkout-status--closed'}`}>
@@ -261,21 +267,23 @@ export default function Checkout() {
                 <p>{providerCheckoutMode === 'qr'
                   ? 'Scan QR dari aplikasi pembayaran yang didukung. Anda tetap di halaman BRIDGE CGS PAY; status diperbarui otomatis setelah pembayaran terverifikasi.'
                   : providerCheckoutMode === 'gateway'
-                    ? 'Lanjutkan melalui halaman gateway terverifikasi yang dibuka di tab baru. Checkout CGS tetap terbuka untuk memeriksa status; status PAID hanya berasal dari webhook terautentikasi.'
+                    ? isPublicSupportCheckout
+                      ? 'Lanjutkan hanya melalui URL HTTPS Xendit/Midtrans atau halaman status Trakteer yang sudah divalidasi. Checkout CGS tetap terbuka; redirect tidak menandai lunas dan status PAID hanya berasal dari webhook terautentikasi.'
+                      : 'Lanjutkan melalui halaman gateway terverifikasi yang dibuka di tab baru. Checkout CGS tetap terbuka untuk memeriksa status; status PAID hanya berasal dari webhook terautentikasi.'
                     : isPublicSupportCheckout
-                      ? 'Instruksi QR inline untuk metode yang dipilih belum tersedia. Pembayaran tidak dialihkan ke provider atau gateway; silakan kembali dan pilih metode yang tersedia.'
+                      ? 'QR atau tujuan pembayaran terverifikasi untuk metode ini belum tersedia. Tidak ada tautan arbitrer yang ditampilkan; silakan kembali dan pilih metode lain.'
                       : 'Sesi pembayaran belum siap ditampilkan di checkout CGS. Segarkan halaman atau hubungi aplikasi penerima.'}</p>
               </div>
             </div>}
             {isPending && instructions && <div className="provider-instructions">
               <div className="checkout-methods">
                 <div className="checkout-method-row">
-                  <span className="checkout-method-icon"><CreditCard size={18} /></span>
+                  <span className="checkout-method-icon checkout-method-icon--brand"><PaymentMethodLogo methodId={instructions.payment_method} label={instructions.payment_method_label} groupLabel={instructions.payment_method_group} className="checkout-method-logo" /></span>
                   <span className="checkout-method-copy"><small>METODE PEMBAYARAN</small><strong>{instructions.payment_method_label}</strong></span>
                 </div>
                 {gatewayLabel(instructions.gateway) && <div className="checkout-method-row">
                   <span className="checkout-method-icon checkout-method-icon--gateway">{isPublicSupportCheckout ? <ShieldCheck size={17} /> : <ArrowUpRight size={18} />}</span>
-                  <span className="checkout-method-copy"><small>{isPublicSupportCheckout ? 'BRAND METODE PEMBAYARAN' : 'GATEWAY PEMBAYARAN'}</small><strong>{gatewayLabel(instructions.gateway)}</strong></span>
+                  <span className="checkout-method-copy"><small>GATEWAY PEMBAYARAN</small><strong>{gatewayLabel(instructions.gateway)}</strong></span>
                 </div>}
               </div>
               {amountDisplay.showTrakteerPreview && instructions.estimated_fee !== null && instructions.estimated_fee > 0 &&
@@ -304,12 +312,12 @@ export default function Checkout() {
                   </button>
                   {qrDownloadError && <small className="checkout-qr-error" role="alert">{qrDownloadError}</small>}
                 </div>
-                : instructions.checkout_url && !isPublicSupportCheckout
-                  ? <a className="button button--primary provider-pay-link" href={instructions.checkout_url} target="_blank" rel="noopener noreferrer" referrerPolicy="no-referrer">
-                    <ArrowUpRight size={16} /> Lanjutkan via {gatewayLabel(instructions.gateway) || 'gateway pembayaran'}
+                : providerCheckoutMode === 'gateway' && checkoutRedirectUrl
+                  ? <a className="button button--primary provider-pay-link" href={checkoutRedirectUrl} target="_blank" rel="noopener noreferrer" referrerPolicy="no-referrer">
+                    <ArrowUpRight size={16} /> Lanjutkan via {isPublicSupportCheckout ? instructions.payment_method_label : gatewayLabel(instructions.gateway) || 'gateway pembayaran'}
                   </a>
                   : <p className="provider-total-note">{isPublicSupportCheckout
-                    ? 'Instruksi QR inline belum tersedia. Tidak ada pengalihan ke situs provider atau gateway.'
+                    ? 'QR atau tujuan pembayaran HTTPS terverifikasi belum tersedia. Tidak ada URL arbitrer yang ditampilkan.'
                     : 'Instruksi QR atau tautan gateway terverifikasi belum tersedia. Jangan membayar melalui tautan yang tidak tercantum di halaman ini.'}</p>}
               {instructions.qr_string && <div className="checkout-payment-tip">
                 <CircleHelp size={19} />

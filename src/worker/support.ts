@@ -1,7 +1,7 @@
 import { HttpError } from './errors';
 import { jsonResponse } from './http';
-import { createPaymentForApp, isVerifiedPublicSupportInlineQrMethod, PUBLIC_SUPPORT_APPLICATION_ID, PUBLIC_SUPPORT_MAX_UNITS, PUBLIC_SUPPORT_PAYMENT_METHOD_ID } from './payments';
-import { getTrakteerUnitPrice, isQrisTrakteerMethod, listTrakteerPaymentMethods } from './trakteer';
+import { createPaymentForApp, PUBLIC_SUPPORT_APPLICATION_ID, PUBLIC_SUPPORT_MAX_UNITS, PUBLIC_SUPPORT_PAYMENT_METHOD_ID } from './payments';
+import { getPublicSupportPaymentCategory, getTrakteerMethodRequiredFields, getTrakteerUnitPrice, listTrakteerPaymentMethods } from './trakteer';
 import type { AppAuth, Env } from './types';
 
 export const SUPPORT_APPLICATION_ID = PUBLIC_SUPPORT_APPLICATION_ID;
@@ -9,6 +9,12 @@ export const SUPPORT_APPLICATION_SLUG = 'support-developers';
 export const SUPPORT_CREATOR_USER_ID = 'q07y4nvqzmk03wkx';
 const SUPPORT_CREATOR_HANDLE = '@lanteraku';
 const MAX_PAYMENT_AMOUNT = 10_000_000;
+const SUPPORT_CATEGORY_PRIORITY: Record<SupportPaymentMethod['category'], number> = {
+  qris: 0,
+  bank_transfer: 1,
+  virtual_account: 2,
+  e_wallet: 3,
+};
 
 interface SupportApplicationRow {
   id: string;
@@ -28,7 +34,9 @@ interface SupportPaymentMethod {
   group_label: string;
   min_units: number;
   max_units: number;
-  checkout_mode: 'inline_qr';
+  category: 'qris' | 'e_wallet' | 'virtual_account' | 'bank_transfer';
+  checkout_mode: 'inline_qr' | 'redirect';
+  required_fields: ('phone' | 'cashtag')[];
 }
 
 interface SupportConfiguration {
@@ -53,7 +61,7 @@ function supportUnitRange(
   return minUnits <= maxUnits ? { min_units: minUnits, max_units: maxUnits } : null;
 }
 
-function canUseInlineSupportMethod(method: SupportPaymentMethod): boolean {
+function canUseSupportMethod(method: SupportPaymentMethod): boolean {
   return method.status === 'available' && Number.isSafeInteger(method.min_units) &&
     Number.isSafeInteger(method.max_units) && method.min_units >= 1 && method.max_units >= method.min_units;
 }
@@ -84,25 +92,30 @@ async function supportConfiguration(env: Env, requestId?: string): Promise<Suppo
   }
 
   const paymentMethods = upstreamMethods
-    .filter((method) => method.status === 'available' &&
-      isVerifiedPublicSupportInlineQrMethod(method.id) &&
-      isQrisTrakteerMethod({ id: '', label: method.label }))
+    .filter((method) => method.status === 'available')
     .flatMap((method): SupportPaymentMethod[] => {
+      const category = getPublicSupportPaymentCategory(method);
       const range = supportUnitRange(method, unitPrice);
-      if (!range) return [];
+      if (!category || !range) return [];
       return [{
-        id: method.id,
+        id: method.id.trim().toLowerCase(),
         label: method.label,
         status: 'available',
         gateway: method.gateway,
         group_label: method.group_label,
         min_units: range.min_units,
         max_units: range.max_units,
-        checkout_mode: 'inline_qr',
+        category,
+        checkout_mode: category === 'qris' ? 'inline_qr' : 'redirect',
+        required_fields: getTrakteerMethodRequiredFields(method.id, method.gateway),
       }];
-    });
-  const defaultPaymentMethod = paymentMethods.find((method) => method.id === PUBLIC_SUPPORT_PAYMENT_METHOD_ID && canUseInlineSupportMethod(method))
-    ?? paymentMethods.find((method) => canUseInlineSupportMethod(method) && isQrisTrakteerMethod(method))
+    })
+    .sort((left, right) => SUPPORT_CATEGORY_PRIORITY[left.category] - SUPPORT_CATEGORY_PRIORITY[right.category]);
+  const defaultPaymentMethod = paymentMethods.find((method) => method.id === PUBLIC_SUPPORT_PAYMENT_METHOD_ID && canUseSupportMethod(method))
+    ?? paymentMethods.find((method) => canUseSupportMethod(method) && method.category === 'qris')
+    ?? paymentMethods.find((method) => canUseSupportMethod(method) && method.category === 'bank_transfer')
+    ?? paymentMethods.find((method) => canUseSupportMethod(method) && method.category === 'virtual_account')
+    ?? paymentMethods.find((method) => canUseSupportMethod(method) && method.category === 'e_wallet')
     ?? null;
 
   return {
@@ -126,7 +139,7 @@ export async function getPublicSupportInfo(env: Env, requestId?: string): Promis
     payment_method_label: support.defaultPaymentMethod?.label ?? null,
     min_units: support.defaultPaymentMethod?.min_units ?? null,
     max_units: support.defaultPaymentMethod?.max_units ?? null,
-    checkout_mode: 'inline_qr',
+    checkout_mode: support.defaultPaymentMethod?.checkout_mode ?? null,
   });
 }
 

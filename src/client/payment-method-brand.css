@@ -1,0 +1,46 @@
+.payment-method-logo {
+  width: 38px;
+  height: 38px;
+  flex: 0 0 38px;
+  display: grid;
+  place-items: center;
+  overflow: hidden;
+  padding: 3px;
+  border: 1px solid rgba(117, 148, 176, .19);
+  border-radius: 11px;
+  color: #e9f6ff;
+  background: linear-gradient(145deg, #18374a, #112a3b);
+  box-shadow: inset 0 1px rgba(255, 255, 255, .08), 0 4px 12px rgba(0, 0, 0, .12);
+}
+.payment-method-logo-wordmark {
+  display: block;
+  max-width: 100%;
+  overflow: hidden;
+  font: 850 9px/1 'Plus Jakarta Sans Variable', ui-sans-serif, system-ui, sans-serif;
+  letter-spacing: -.45px;
+  text-align: center;
+  text-overflow: clip;
+  white-space: nowrap;
+}
+.payment-method-logo--qris { border-color: rgba(77, 218, 201, .36); color: #07766e; background: linear-gradient(145deg, #e9fff9, #c8f4e9); }
+.payment-method-logo--gopay { border-color: rgba(53, 157, 255, .35); color: #0879db; background: linear-gradient(145deg, #f7fcff, #e2f3ff); }
+.payment-method-logo--shopeepay { border-color: rgba(238, 77, 45, .3); color: #e8452c; background: linear-gradient(145deg, #fff8f5, #ffe7dd); }
+.payment-method-logo--ovo { border-color: rgba(107, 78, 171, .34); color: #56358e; background: linear-gradient(145deg, #f8f4ff, #e9e0ff); }
+.payment-method-logo--dana { border-color: rgba(17, 142, 234, .3); color: #0874c5; background: linear-gradient(145deg, #f4fbff, #dcefff); }
+.payment-method-logo--linkaja { border-color: rgba(214, 35, 47, .3); color: #ce2435; background: linear-gradient(145deg, #fff8f8, #ffe6e8); }
+.payment-method-logo--jenius { border-color: rgba(237, 109, 38, .3); color: #e75e21; background: linear-gradient(145deg, #fff9f5, #ffeadc); }
+.payment-method-logo--bca { border-color: rgba(0, 92, 170, .3); color: #005ca7; background: linear-gradient(145deg, #f5faff, #e0efff); }
+.payment-method-logo--bni { border-color: rgba(239, 116, 32, .34); color: #e76720; background: linear-gradient(145deg, #fffaf5, #ffeadb); }
+.payment-method-logo--bri { border-color: rgba(0, 81, 156, .3); color: #00519c; background: linear-gradient(145deg, #f5faff, #e0efff); }
+.payment-method-logo--mandiri { border-color: rgba(0, 69, 127, .32); color: #005083; background: linear-gradient(145deg, #f7fbff, #e2f1ff); }
+.payment-method-logo--permata { border-color: rgba(0, 104, 169, .3); color: #0068a9; background: linear-gradient(145deg, #f6fbff, #e2f1ff); }
+.payment-method-logo--cimb { border-color: rgba(216, 28, 43, .3); color: #d51e2b; background: linear-gradient(145deg, #fff8f8, #ffe4e7); }
+.payment-method-logo--bsi { border-color: rgba(0, 151, 137, .3); color: #008779; background: linear-gradient(145deg, #f4fffc, #d9f5ef); }
+.payment-method-logo--danamon { border-color: rgba(222, 47, 44, .3); color: #cf2928; background: linear-gradient(145deg, #fff8f7, #ffe5df); }
+.payment-method-logo--virtual-account { border-color: rgba(91, 190, 172, .28); color: #138274; background: linear-gradient(145deg, #f3fffb, #d9f4ee); }
+.payment-method-logo--bank-transfer { border-color: rgba(89, 154, 209, .28); color: #3a82bc; background: linear-gradient(145deg, #f6fbff, #e1f0fb); }
+.payment-method-logo--generic { border-color: rgba(117, 148, 176, .2); color: #6eb9dc; background: linear-gradient(145deg, #f3f9fc, #dbeaf1); }
+
+.support-method-logo { box-shadow: 0 6px 14px rgba(0, 0, 0, .16), inset 0 1px rgba(255, 255, 255, .7); }
+.checkout-method-logo { width: 34px; height: 34px; flex-basis: 34px; border-radius: 10px; }
+.checkout-method-logo .payment-method-logo-wordmark { font-size: 8px; }
