@@ -71,7 +71,6 @@ export default function Checkout() {
   const [failedApplicationIconUrl, setFailedApplicationIconUrl] = useState('');
   const [qrDownloadError, setQrDownloadError] = useState('');
   const qrCanvasRef = useRef<HTMLCanvasElement | null>(null);
-  const qrDownloadLogoRef = useRef<HTMLImageElement | null>(null);
 
   const refresh = useCallback(async () => {
     if (!token) {
@@ -110,13 +109,8 @@ export default function Checkout() {
 
   function downloadQris() {
     const qrCanvas = qrCanvasRef.current;
-    const logo = qrDownloadLogoRef.current;
     if (!qrCanvas || !qrCanvas.width || !qrCanvas.height) {
       setQrDownloadError('QRIS belum siap diunduh.');
-      return;
-    }
-    if (!logo?.complete || !logo.naturalWidth || !logo.naturalHeight) {
-      setQrDownloadError('Logo belum siap. Coba unduh QRIS lagi sebentar.');
       return;
     }
 
@@ -124,68 +118,48 @@ export default function Checkout() {
       const scale = 2;
       const padding = 40;
       const qrSize = Math.min(qrCanvas.width, qrCanvas.height) * scale;
-      const logoMaxWidth = 220;
-      const logoMaxHeight = 82;
-      const qrisBadgeHeight = 28;
+      const brandTextHeight = 96;
       const captionHeight = 38;
-      const gapBeforeBadge = 12;
       const gapBeforeQr = 14;
       const gapAfterQr = 18;
       const width = qrSize + padding * 2;
-      const height = padding * 2 + logoMaxHeight + gapBeforeBadge + qrisBadgeHeight + gapBeforeQr + qrSize + gapAfterQr + captionHeight;
+      const height = padding * 2 + brandTextHeight + gapBeforeQr + qrSize + gapAfterQr + captionHeight;
       const brandedCanvas = document.createElement('canvas');
       brandedCanvas.width = width;
       brandedCanvas.height = height;
       const context = brandedCanvas.getContext('2d');
       if (!context) throw new Error('Canvas unavailable');
 
-      const background = context.createLinearGradient(0, 0, width, height);
-      background.addColorStop(0, '#071725');
-      background.addColorStop(1, '#0d2944');
-      context.fillStyle = background;
-      context.fillRect(0, 0, width, height);
-      context.strokeStyle = '#1b5278';
-      context.lineWidth = 2;
-      context.strokeRect(1, 1, width - 2, height - 2);
-
-      const logoScale = Math.min(logoMaxWidth / logo.naturalWidth, logoMaxHeight / logo.naturalHeight);
-      const logoWidth = logo.naturalWidth * logoScale;
-      const logoHeight = logo.naturalHeight * logoScale;
-      let y = padding;
-      context.imageSmoothingEnabled = true;
-      context.imageSmoothingQuality = 'high';
-      context.drawImage(logo, (width - logoWidth) / 2, y + (logoMaxHeight - logoHeight) / 2, logoWidth, logoHeight);
-      y += logoMaxHeight + gapBeforeBadge;
-
-      // Keep the QRIS mark separate from the provider-generated QR matrix.
-      const badgeWidth = 112;
-      const badgeX = (width - badgeWidth) / 2;
-      context.fillStyle = '#0d2944';
-      context.fillRect(badgeX, y, badgeWidth, qrisBadgeHeight);
-      context.strokeStyle = '#258ba8';
-      context.lineWidth = 1.5;
-      context.strokeRect(badgeX + .75, y + .75, badgeWidth - 1.5, qrisBadgeHeight - 1.5);
-      context.strokeStyle = '#49d8eb';
-      context.fillStyle = '#49d8eb';
-      context.lineWidth = 1.5;
-      const markX = badgeX + 10;
-      const markY = y + 6;
-      for (const [dx, dy] of [[0, 0], [9, 0], [0, 9]] as const) {
-        context.strokeRect(markX + dx, markY + dy, 7, 7);
-        context.fillRect(markX + dx + 2, markY + dy + 2, 3, 3);
-      }
-      context.fillRect(markX + 10, markY + 10, 4, 4);
-      context.font = '700 14px Arial, sans-serif';
-      context.textAlign = 'left';
+      const brandText = 'BRIDGE CGSPAY';
+      const maxBrandTextWidth = qrSize - 20;
+      const baseFontSize = Math.min(82, qrSize * .14);
+      context.font = `800 ${baseFontSize}px Arial, sans-serif`;
+      const naturalBrandTextWidth = context.measureText(brandText).width;
+      const brandFontSize = baseFontSize * Math.min(1, maxBrandTextWidth / naturalBrandTextWidth);
+      context.font = `800 ${brandFontSize}px Arial, sans-serif`;
+      const brandTextWidth = context.measureText(brandText).width;
+      const brandGradient = context.createLinearGradient((width - brandTextWidth) / 2, 0, (width + brandTextWidth) / 2, 0);
+      brandGradient.addColorStop(0, '#6ce5ff');
+      brandGradient.addColorStop(.48, '#f2fdff');
+      brandGradient.addColorStop(1, '#43e5d2');
+      context.fillStyle = brandGradient;
+      context.textAlign = 'center';
       context.textBaseline = 'middle';
-      context.fillStyle = '#c8fbff';
-      context.fillText('QRIS', badgeX + 39, y + qrisBadgeHeight / 2);
-      y += qrisBadgeHeight + gapBeforeQr;
+      let y = padding;
+      // Glowing text replaces the logo in the download and has no backing panel.
+      context.shadowColor = 'rgba(34, 211, 238, .85)';
+      context.shadowBlur = 14;
+      context.fillText(brandText, width / 2, y + brandTextHeight / 2);
+      context.shadowColor = 'rgba(14, 165, 233, .5)';
+      context.shadowBlur = 26;
+      context.fillText(brandText, width / 2, y + brandTextHeight / 2);
+      context.shadowBlur = 0;
+      y += brandTextHeight + gapBeforeQr;
 
       const qrX = (width - qrSize) / 2;
       context.fillStyle = '#ffffff';
       context.fillRect(qrX - 10, y - 10, qrSize + 20, qrSize + 20);
-      // Copy the provider QR canvas unchanged; the selected logo stays outside its matrix.
+      // Copy the provider QR canvas unchanged; the glowing text remains outside its matrix.
       context.imageSmoothingEnabled = false;
       context.drawImage(qrCanvas, qrX, y, qrSize, qrSize);
       context.imageSmoothingEnabled = true;
@@ -230,7 +204,7 @@ export default function Checkout() {
     <header className="checkout-header">
       <div className="checkout-header-brand">
         <a className="checkout-brand" href="/cgs_payment_hub.html" aria-label="Bridge CGS Pay Payment Hub">
-          <img className="checkout-brand-logo" src="/bridge-cgspay-wordmark-glow.webp" alt="" />
+          <span className="checkout-brand-wordmark" aria-hidden="true"><span>BRIDGE</span><strong>CGSPAY</strong></span>
         </a>
         <div className="checkout-header-tagline" aria-label="One bridge. Many payments.">
           <span>ONE BRIDGE.</span><strong>MANY PAYMENTS.</strong>
@@ -305,7 +279,7 @@ export default function Checkout() {
                     <span className="checkout-qr-corner checkout-qr-corner--bottom-right" />
                   </div>
                   <div className="checkout-qr-brand">
-                    <img ref={qrDownloadLogoRef} src="/bridge-cgspay-wordmark-glow.webp" alt="BRIDGE CGS PAY" />
+                    <img src="/bridge-cgspay-wordmark-glow.webp" alt="BRIDGE CGS PAY" />
                   </div>
                   <div className="checkout-qris-logo" role="img" aria-label="QRIS">
                     <span><QrCode size={16} aria-hidden="true" /></span><strong>QRIS</strong>
