@@ -38,6 +38,7 @@ function ProviderCard({ provider }: { provider: SupportProviderTeaser }) {
       </div>
       <div className="support-provider-card-bottom">
         <h3>{provider.name}</h3>
+        <p className="support-provider-description">{provider.description}</p>
       </div>
     </article>
   );
