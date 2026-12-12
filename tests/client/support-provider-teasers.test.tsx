@@ -40,6 +40,10 @@ describe('public Support provider section', () => {
     expect(markup.match(/>Dalam rencana<\/span>/g)).toHaveLength(supportProviderTeasers.length * 2);
     expect(markup).not.toContain('Belum tersedia');
     expect(markup).toContain('masih dalam rencana');
+    for (const provider of supportProviderTeasers) {
+      expect(markup).toContain(provider.description);
+      expect(provider.description.length).toBeLessThan(100);
+    }
     expect(markup).toContain('href="#support-checkout"');
 
     const lanesStart = markup.indexOf('class="support-provider-lanes"');
