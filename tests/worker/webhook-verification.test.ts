@@ -12,8 +12,11 @@ afterEach(() => {
   vi.unstubAllGlobals();
 });
 
-async function verificationEnv() {
+async function verificationEnv(options: { pendingSecret?: string } = {}) {
   const webhookSecretCiphertext = await encryptSecret(webhookSecret, encryptionKey);
+  const pendingSecretCiphertext = options.pendingSecret
+    ? await encryptSecret(options.pendingSecret, encryptionKey)
+    : null;
   const writes: Array<{ sql: string; bindings: unknown[] }> = [];
   const database = {
     prepare(sql: string) {
@@ -33,6 +36,8 @@ async function verificationEnv() {
               name: 'QuranKu',
               webhook_url: webhookUrl,
               webhook_secret_ciphertext: webhookSecretCiphertext,
+              webhook_secret_pending_ciphertext: pendingSecretCiphertext,
+              webhook_secret_pending_created_at: options.pendingSecret ? '2026-12-09T00:00:00.000Z' : null,
               webhook_verification_status: 'UNVERIFIED',
               webhook_last_tested_at: null,
               webhook_verified_at: null,
@@ -59,8 +64,8 @@ async function verificationEnv() {
   return { env, writes };
 }
 
-function adminRequest(): Request {
-  return new Request('https://pay.cgs.my.id/api/v1/admin/applications/app_quranku/webhook-verification', {
+function adminRequest(candidate = false): Request {
+  return new Request(`https://pay.cgs.my.id/api/v1/admin/applications/app_quranku/webhook-verification${candidate ? '?candidate=rotation' : ''}`, {
     method: 'POST',
     headers: { 'x-admin-key': adminKey },
   });
@@ -154,5 +159,45 @@ describe('CGS Pay outgoing webhook endpoint verification', () => {
     expect(fetchMock).toHaveBeenCalledOnce();
     expect(result.verification.status).toBe('FAILED');
     expect(result.verification.error).toContain('mengalihkan request');
+  });
+
+  it('tests a staged whSecret candidate without replacing the active secret and persists candidate verification separately', async () => {
+    const candidateSecret = 'new-candidate-webhook-secret-for-rotation-test';
+    const { env, writes } = await verificationEnv({ pendingSecret: candidateSecret });
+    let capturedRequest: { init: RequestInit } | null = null;
+    vi.stubGlobal('fetch', vi.fn(async (_input: RequestInfo | URL, init?: RequestInit) => {
+      capturedRequest = { init: init ?? {} };
+      const challenge = JSON.parse(String(init?.body)) as { event: string; data: { challenge: string } };
+      return new Response(JSON.stringify({
+        event: challenge.event,
+        challenge: challenge.data.challenge,
+        message: `receiver saw ${candidateSecret}`,
+      }), {
+        status: 200,
+        headers: { 'content-type': 'application/json' },
+      });
+    }));
+
+    const response = await verifyApplicationWebhook(adminRequest(true), env, 'app_quranku', 'req_verify_candidate');
+    const result = await response.json() as {
+      credential_type: string;
+      receiver_message: string | null;
+      verification: { status: string; tested_at: string; verified_at: string | null };
+    };
+    const sent = capturedRequest as { init: RequestInit } | null;
+    const headers = new Headers(sent?.init.headers);
+    const bodyText = String(sent?.init.body);
+
+    expect(response.status).toBe(200);
+    expect(result.credential_type).toBe('staged_webhook_secret');
+    expect(result.receiver_message).toBe('receiver saw [redacted]');
+    expect(JSON.stringify(result)).not.toContain(candidateSecret);
+    expect(result.verification).toMatchObject({ status: 'VERIFIED', verified_at: result.verification.tested_at });
+    expect(headers.get('x-cgs-signature')).toBe(`sha256=${await hmacHex(candidateSecret, `${headers.get('x-cgs-timestamp')}.${bodyText}`)}`);
+    expect(headers.get('x-cgs-signature')).not.toBe(`sha256=${await hmacHex(webhookSecret, `${headers.get('x-cgs-timestamp')}.${bodyText}`)}`);
+    const persisted = writes.find(({ sql }) => sql.includes('UPDATE applications'));
+    expect(persisted?.sql).toContain('webhook_secret_pending_verified_at');
+    expect(persisted?.bindings[1]).toBe(result.verification.verified_at);
+    expect(writes.some(({ sql, bindings }) => sql.includes('INSERT INTO audit_logs') && bindings.includes('application.webhook_secret.rotation_verified'))).toBe(true);
   });
 });

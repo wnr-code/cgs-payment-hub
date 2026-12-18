@@ -149,6 +149,15 @@ interface Application {
   website_url: string | null;
   webhook_url: string | null;
   webhook_secret_fingerprint: string | null;
+  webhook_secret_pending_fingerprint: string | null;
+  webhook_secret_rotation_pending: boolean;
+  webhook_secret_pending_created_at: string | null;
+  webhook_secret_pending_last_tested_at: string | null;
+  webhook_secret_pending_verified_at: string | null;
+  webhook_secret_pending_last_test_http_status: number | null;
+  webhook_secret_pending_last_test_latency_ms: number | null;
+  webhook_secret_pending_last_test_error: string | null;
+  api_key_rotation_pending: boolean;
   status: AppStatus;
   webhook_verification_status: 'UNVERIFIED' | 'VERIFIED' | 'FAILED';
   webhook_last_tested_at: string | null;
@@ -167,8 +176,10 @@ interface Application {
 interface ApplicationCredentials {
   applicationId: string;
   applicationName: string;
-  api_key: string;
-  webhook_secret: string;
+  title?: string;
+  api_key_environment_variable?: string;
+  api_key?: string;
+  webhook_secret?: string;
 }
 
 interface ConnectorData {
@@ -349,6 +360,10 @@ function App() {
   const [newAppWebhookUrl, setNewAppWebhookUrl] = useState('');
   const [savingApplication, setSavingApplication] = useState(false);
   const [checkingWebhook, setCheckingWebhook] = useState(false);
+  const [rotatingApiKey, setRotatingApiKey] = useState(false);
+  const [refreshingAppStatus, setRefreshingAppStatus] = useState(false);
+  const [rotatingWebhookSecret, setRotatingWebhookSecret] = useState(false);
+  const [confirmingWebhookSecretRotation, setConfirmingWebhookSecretRotation] = useState(false);
   const [deletingApplication, setDeletingApplication] = useState(false);
   const [createdCredentials, setCreatedCredentials] = useState<ApplicationCredentials | null>(null);
   const [settings, setSettings] = useState<SettingsData | null>(null);
@@ -587,6 +602,15 @@ function App() {
           website_url: string | null;
           webhook_url: string | null;
           webhook_secret_fingerprint: string | null;
+          webhook_secret_pending_fingerprint: string | null;
+          webhook_secret_rotation_pending: boolean;
+          webhook_secret_pending_created_at: string | null;
+          webhook_secret_pending_last_tested_at: string | null;
+          webhook_secret_pending_verified_at: string | null;
+          webhook_secret_pending_last_test_http_status: number | null;
+          webhook_secret_pending_last_test_latency_ms: number | null;
+          webhook_secret_pending_last_test_error: string | null;
+          api_key_rotation_pending: boolean;
           status: AppStatus;
           webhook_verification_status: 'UNVERIFIED';
           webhook_last_tested_at: null;
@@ -619,9 +643,11 @@ function App() {
       };
       setApplications((current) => [application, ...current.filter((item) => item.id !== application.id)]);
       setSelectedApplicationId(application.id);
+      setCopied('');
       setCreatedCredentials({
         applicationId: application.id,
         applicationName: application.name,
+        api_key_environment_variable: 'CGS_APP_API_KEY',
         api_key: result.credentials.api_key,
         webhook_secret: result.credentials.webhook_secret,
       });
@@ -645,6 +671,7 @@ function App() {
   const saveApplication = async (event: React.FormEvent<HTMLFormElement>) => {
     event.preventDefault();
     if (!selectedApplication) return;
+    const webhookUrlChanged = applicationDraft.webhook_url.trim() !== (selectedApplication.webhook_url ?? '');
     setSavingApplication(true);
     setError('');
     try {
@@ -664,6 +691,15 @@ function App() {
         },
       );
       const updated = { ...selectedApplication, ...result.application, updated_at: new Date().toISOString() } as Application;
+      if (webhookUrlChanged) {
+        Object.assign(updated, {
+          webhook_secret_pending_last_tested_at: null,
+          webhook_secret_pending_verified_at: null,
+          webhook_secret_pending_last_test_http_status: null,
+          webhook_secret_pending_last_test_latency_ms: null,
+          webhook_secret_pending_last_test_error: null,
+        });
+      }
       setApplications((current) => current.map((item) => item.id === updated.id ? updated : item));
       setNotice(`${updated.name} berhasil diperbarui.`);
     } catch (err) {
@@ -673,7 +709,145 @@ function App() {
     }
   };
 
-  const verifySelectedWebhook = async () => {
+  const confirmCredentialRevealReplacement = (): boolean => {
+    if (!createdCredentials) return true;
+    return window.confirm(`Masih ada kredensial sekali tampil untuk ${createdCredentials.applicationName}. Salin dan simpan nilai yang dibutuhkan sebelum menerbitkan kredensial lain; tindakan lanjut akan mengganti tampilan ini dan nilainya tidak dapat diminta ulang. Lanjutkan?`);
+  };
+
+  const refreshSelectedApplicationStatus = async () => {
+    if (!selectedApplication) return;
+    setRefreshingAppStatus(true);
+    setError('');
+    try {
+      const result = await apiRequest<{ applications: Application[] }>('/api/v1/admin/applications?limit=100', adminKey);
+      setApplications(result.applications);
+      setNotice('Status aplikasi dimuat ulang dari server.');
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Status aplikasi tidak dapat dimuat ulang.');
+    } finally {
+      setRefreshingAppStatus(false);
+    }
+  };
+
+  const rotateSelectedApiKey = async () => {
+    if (!selectedApplication) return;
+    if (!confirmCredentialRevealReplacement()) return;
+    if (selectedApplication.api_key_rotation_pending &&
+        !window.confirm('Terbitkan key pengganti lain? Key pengganti yang belum dikonfirmasi akan dicabut; semua key lama yang sedang digunakan tetap aktif.')) return;
+    setRotatingApiKey(true);
+    setError('');
+    try {
+      const result = await apiRequest<{
+        credentials: { api_key: string };
+      }>(`/api/v1/admin/applications/${encodeURIComponent(selectedApplication.id)}/api-key-rotation`, adminKey, {
+        method: 'POST',
+      });
+      setCopied('');
+      setCreatedCredentials({
+        applicationId: selectedApplication.id,
+        applicationName: selectedApplication.name,
+        title: 'API key pengganti',
+        api_key_environment_variable: 'CGS_APP_API_KEY_NEXT',
+        api_key: result.credentials.api_key,
+      });
+      setApplications((current) => current.map((application) => application.id === selectedApplication.id
+        ? {
+          ...application,
+          active_credentials: application.active_credentials + (application.api_key_rotation_pending ? 0 : 1),
+          api_key_rotation_pending: true,
+        }
+        : application));
+      setNotice('API key pengganti dibuat. Pasang dan uji di backend pelanggan, lalu panggil endpoint konfirmasi dengan key baru; key lama tetap aktif sampai saat itu.');
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Gagal menerbitkan API key pengganti.');
+    } finally {
+      setRotatingApiKey(false);
+    }
+  };
+
+  const rotateSelectedWebhookSecret = async () => {
+    if (!selectedApplication) return;
+    if (!confirmCredentialRevealReplacement()) return;
+    if (selectedApplication.webhook_secret_rotation_pending &&
+        !window.confirm('Terbitkan kandidat whSecret baru? Kandidat yang belum dikonfirmasi akan diganti; whSecret aktif lama tetap dipakai.')) return;
+    setRotatingWebhookSecret(true);
+    setError('');
+    try {
+      const result = await apiRequest<{
+        rotation: { fingerprint: string };
+        credentials: { webhook_secret: string };
+      }>(`/api/v1/admin/applications/${encodeURIComponent(selectedApplication.id)}/webhook-secret-rotation`, adminKey, {
+        method: 'POST',
+      });
+      const now = new Date().toISOString();
+      setCopied('');
+      setCreatedCredentials({
+        applicationId: selectedApplication.id,
+        applicationName: selectedApplication.name,
+        title: 'whSecret pengganti',
+        webhook_secret: result.credentials.webhook_secret,
+      });
+      setApplications((current) => current.map((application) => application.id === selectedApplication.id
+        ? {
+          ...application,
+          webhook_secret_rotation_pending: true,
+          webhook_secret_pending_fingerprint: result.rotation.fingerprint,
+          webhook_secret_pending_created_at: now,
+          webhook_secret_pending_last_tested_at: null,
+          webhook_secret_pending_verified_at: null,
+          webhook_secret_pending_last_test_http_status: null,
+          webhook_secret_pending_last_test_latency_ms: null,
+          webhook_secret_pending_last_test_error: null,
+        }
+        : application));
+      setNotice('whSecret pengganti dibuat. Pasang sebagai CGS_WH_SECRET_NEXT, aktifkan verifikasi dengan kedua secret, jalankan tes kandidat, lalu konfirmasi. Relay tetap memakai secret lama sampai konfirmasi.');
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Gagal menerbitkan whSecret pengganti.');
+    } finally {
+      setRotatingWebhookSecret(false);
+    }
+  };
+
+  const confirmSelectedWebhookSecretRotation = async () => {
+    if (!selectedApplication || !selectedApplication.webhook_secret_pending_verified_at) return;
+    if (!window.confirm('Tes kandidat berhasil. Pastikan backend pelanggan menerima secret lama dan baru, lalu konfirmasi agar relay berikutnya memakai whSecret baru.')) return;
+    setConfirmingWebhookSecretRotation(true);
+    setError('');
+    try {
+      const result = await apiRequest<{
+        webhook_secret_rotation: { status: 'CONFIRMED'; fingerprint: string };
+      }>(`/api/v1/admin/applications/${encodeURIComponent(selectedApplication.id)}/webhook-secret-rotation/confirm`, adminKey, {
+        method: 'POST',
+      });
+      setApplications((current) => current.map((application) => application.id === selectedApplication.id
+        ? {
+          ...application,
+          webhook_secret_fingerprint: result.webhook_secret_rotation.fingerprint,
+          webhook_secret_rotation_pending: false,
+          webhook_secret_pending_fingerprint: null,
+          webhook_secret_pending_created_at: null,
+          webhook_secret_pending_last_tested_at: null,
+          webhook_secret_pending_verified_at: null,
+          webhook_secret_pending_last_test_http_status: null,
+          webhook_secret_pending_last_test_latency_ms: null,
+          webhook_secret_pending_last_test_error: null,
+          webhook_verification_status: 'VERIFIED',
+          webhook_last_tested_at: application.webhook_secret_pending_last_tested_at,
+          webhook_verified_at: application.webhook_secret_pending_verified_at,
+        }
+        : application));
+      setCreatedCredentials((current) => current?.applicationId === selectedApplication.id && current.webhook_secret
+        ? null
+        : current);
+      setNotice('whSecret pengganti kini aktif. Pindahkan nilainya ke CGS_WH_SECRET, simpan yang lama sementara sebagai CGS_WH_SECRET_PREVIOUS untuk request in-flight, lalu hapus PREVIOUS setelah delivery stabil.');
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Gagal mengonfirmasi whSecret pengganti.');
+    } finally {
+      setConfirmingWebhookSecretRotation(false);
+    }
+  };
+
+  const verifySelectedWebhook = async (candidate: 'active' | 'rotation' = 'active') => {
     if (!selectedApplication) return;
     setCheckingWebhook(true);
     setError('');
@@ -681,6 +855,7 @@ function App() {
       const result = await apiRequest<{
         application_id: string;
         webhook_url: string;
+        credential_type: 'active_webhook_secret' | 'staged_webhook_secret';
         verification: {
           status: 'VERIFIED' | 'FAILED';
           tested_at: string;
@@ -690,24 +865,41 @@ function App() {
           error: string | null;
         };
         receiver_message: string | null;
-      }>(`/api/v1/admin/applications/${encodeURIComponent(selectedApplication.id)}/webhook-verification`, adminKey, {
+      }>(`/api/v1/admin/applications/${encodeURIComponent(selectedApplication.id)}/webhook-verification${candidate === 'rotation' ? '?candidate=rotation' : ''}`, adminKey, {
         method: 'POST',
       });
       const verification = result.verification;
-      setApplications((current) => current.map((application) => application.id === result.application_id
-        ? {
-          ...application,
-          webhook_url: result.webhook_url,
-          webhook_verification_status: verification.status,
-          webhook_last_tested_at: verification.tested_at,
-          webhook_verified_at: verification.verified_at,
-          webhook_last_test_http_status: verification.http_status,
-          webhook_last_test_latency_ms: verification.latency_ms,
-          webhook_last_test_error: verification.error,
-        }
-        : application));
+      if (result.credential_type === 'staged_webhook_secret') {
+        setApplications((current) => current.map((application) => application.id === result.application_id
+          ? {
+            ...application,
+            webhook_secret_pending_last_tested_at: verification.tested_at,
+            webhook_secret_pending_verified_at: verification.verified_at,
+            webhook_secret_pending_last_test_http_status: verification.http_status,
+            webhook_secret_pending_last_test_latency_ms: verification.latency_ms,
+            webhook_secret_pending_last_test_error: verification.error,
+          }
+          : application));
+      } else {
+        setApplications((current) => current.map((application) => application.id === result.application_id
+          ? {
+            ...application,
+            webhook_url: result.webhook_url,
+            webhook_verification_status: verification.status,
+            webhook_last_tested_at: verification.tested_at,
+            webhook_verified_at: verification.verified_at,
+            webhook_last_test_http_status: verification.http_status,
+            webhook_last_test_latency_ms: verification.latency_ms,
+            webhook_last_test_error: verification.error,
+          }
+          : application));
+      }
       if (verification.status === 'VERIFIED') {
-        setNotice(result.receiver_message || 'Webhook test challenge berhasil. Endpoint terverifikasi.');
+        setNotice(result.credential_type === 'staged_webhook_secret'
+          ? 'Challenge berhasil memakai whSecret kandidat. Endpoint siap dikonfirmasi setelah backend menerima secret lama dan baru.'
+          : result.receiver_message || 'Webhook test challenge berhasil. Endpoint terverifikasi.');
+      } else if (result.credential_type === 'staged_webhook_secret') {
+        setError(verification.error || 'Tes kandidat whSecret gagal. Secret lama tetap aktif; perbaiki konfigurasi lalu tes kembali.');
       }
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Tes webhook tidak dapat dijalankan.');
@@ -997,12 +1189,29 @@ function App() {
         <div className="panel-heading panel-heading--wrap"><div><span className="eyebrow">APPLICATION WORKSPACE</span><div className="application-id-copy"><code>{selectedApplication.id}</code><button className="button button--icon" type="button" onClick={() => void copy(`application-id:${selectedApplication.id}`, selectedApplication.id)} aria-label="Salin ID internal aplikasi" title="Salin ID internal aplikasi">{copied === `application-id:${selectedApplication.id}` ? <CheckCircle2 size={13} /> : <Copy size={13} />}</button></div><h3>{selectedApplication.name}</h3></div><span className={statusClass(selectedApplication.status)}>{selectedApplication.status}</span></div>
         <p className="panel-intro">Detail dan konfigurasi tujuan relay untuk <code>/{selectedApplication.slug}</code>.</p>
         {createdCredentials?.applicationId === selectedApplication.id && <div className="credential-reveal">
-          <div className="credential-reveal-heading"><div><span className="eyebrow">ONE-TIME CREDENTIALS</span><strong>Simpan kredensial untuk {createdCredentials.applicationName}</strong></div><button className="button button--icon" onClick={() => setCreatedCredentials(null)} aria-label="Tutup kredensial sekali tampil"><X size={15} /></button></div>
-          <p>Kredensial hanya disimpan sementara di memori tab ini. API key untuk backend app; <code>whSecret</code> untuk verifikasi <code>X-CGS-Signature</code>. Tidak ada token Trakteer yang ditampilkan di sini.</p>
-          <div className="credential-row"><span><small>APP API KEY</small><code>{createdCredentials.api_key}</code></span><button className="button button--secondary" onClick={() => void copy('new-app-api-key', createdCredentials.api_key)}>{copied === 'new-app-api-key' ? <CheckCircle2 size={14} /> : <Copy size={14} />}{copied === 'new-app-api-key' ? 'Tersalin' : 'Salin'}</button></div>
-          <div className="credential-row"><span><small>OUTGOING whSecret · X-CGS-Signature</small><code>{createdCredentials.webhook_secret}</code></span><button className="button button--secondary" onClick={() => void copy('new-app-whsecret', createdCredentials.webhook_secret)}>{copied === 'new-app-whsecret' ? <CheckCircle2 size={14} /> : <Copy size={14} />}{copied === 'new-app-whsecret' ? 'Tersalin' : 'Salin'}</button></div>
+          <div className="credential-reveal-heading"><div><span className="eyebrow">ONE-TIME CREDENTIALS</span><strong>{createdCredentials.title || `Simpan kredensial untuk ${createdCredentials.applicationName}`}</strong></div><button className="button button--icon" onClick={() => setCreatedCredentials(null)} aria-label="Tutup kredensial sekali tampil"><X size={15} /></button></div>
+          <p>Nilai ini hanya berada sementara di memori tab dan tidak dapat ditampilkan ulang. Simpan di secret manager backend, bukan browser, repository, URL, atau chat. API key mengautentikasi backend ke API CGS; <code>whSecret</code> memverifikasi relay <code>X-CGS-Signature</code>. Keduanya berbeda dari token ingress Trakteer <code>X-Webhook-Token</code>.</p>
+          {createdCredentials.api_key && <>
+            <div className="credential-row"><span><small>APP API KEY · {createdCredentials.api_key_environment_variable || 'CGS_APP_API_KEY'}</small><code>{createdCredentials.api_key}</code></span><button className="button button--secondary" onClick={() => void copy('new-app-api-key', createdCredentials.api_key!)}>{copied === 'new-app-api-key' ? <CheckCircle2 size={14} /> : <Copy size={14} />}{copied === 'new-app-api-key' ? 'Tersalin' : 'Salin'}</button></div>
+            <p>Pasang key baru di backend dan kirim sebagai <code>Authorization: Bearer &lt;key baru&gt;</code>. Setelah request uji sukses memakai key baru, panggil <code>POST /api/v1/credentials/confirm-rotation</code> dari backend dengan key yang sama. Baru setelah konfirmasi key lama dicabut. Jika tes gagal, jangan konfirmasi; key lama tetap dapat dipakai.</p>
+          </>}
+          {createdCredentials.webhook_secret && <>
+            <div className="credential-row"><span><small>OUTGOING whSecret · CGS_WH_SECRET_NEXT</small><code>{createdCredentials.webhook_secret}</code></span><button className="button button--secondary" onClick={() => void copy('new-app-whsecret', createdCredentials.webhook_secret!)}>{copied === 'new-app-whsecret' ? <CheckCircle2 size={14} /> : <Copy size={14} />}{copied === 'new-app-whsecret' ? 'Tersalin' : 'Salin'}</button></div>
+            <p>Tambahkan sebagai <code>CGS_WH_SECRET_NEXT</code>; receiver harus mencoba verifikasi dengan secret aktif dan kandidat. Jalankan “Tes kandidat whSecret”; setelah lolos, konfirmasi di dashboard, jadikan nilai baru sebagai <code>CGS_WH_SECRET</code>, simpan nilai lama sementara sebagai <code>CGS_WH_SECRET_PREVIOUS</code>, lalu hapus PREVIOUS setelah delivery stabil.</p>
+          </>}
         </div>}
         <div className="application-metrics"><div><small>PAYMENTS</small><strong className="mono">{selectedApplication.payment_count}</strong></div><div><small>ACTIVE CREDENTIALS</small><strong className="mono">{selectedApplication.active_credentials}</strong></div><div><small>CREATED</small><strong>{formatDate(selectedApplication.created_at)}</strong></div></div>
+        <div className="credential-management-card">
+          <div className="credential-management-heading"><div><span className="eyebrow">APP AUTHENTICATION</span><strong>API key backend</strong></div><span className={statusClass(selectedApplication.api_key_rotation_pending ? 'PENDING' : 'ACTIVE')}>{selectedApplication.api_key_rotation_pending ? 'ROTASI MENUNGGU KONFIRMASI' : 'AKTIF'}</span></div>
+          <p>API key lama tidak dapat dibaca kembali. Terbitkan pengganti kapan saja, termasuk untuk aplikasi yang sudah memiliki order, payment <code>PENDING</code>, atau riwayat relay. Key lama tetap diterima sampai backend memakai key baru dan memanggil endpoint konfirmasi.</p>
+          {selectedApplication.api_key_rotation_pending && <>
+            <p className="credential-pending-note">Key pengganti sudah diterbitkan. Setelah backend menguji key tersebut, konfirmasi dari server pelanggan dengan <code>POST /api/v1/credentials/confirm-rotation</code>. Key lama tetap aktif hingga konfirmasi tersebut sukses.{selectedApplication.status === 'SUSPENDED' && <> Aplikasi suspended tetap menolak endpoint merchant lainnya sampai statusnya diaktifkan.</>}</p>
+            <button className="button button--ghost" type="button" onClick={() => void refreshSelectedApplicationStatus()} disabled={refreshingAppStatus}><RefreshCw size={14} className={refreshingAppStatus ? 'spin' : ''} />{refreshingAppStatus ? 'Memuat status…' : 'Perbarui status rotasi'}</button>
+          </>}
+          <button className="button button--secondary" type="button" onClick={() => void rotateSelectedApiKey()} disabled={!connected || rotatingApiKey || rotatingWebhookSecret || confirmingWebhookSecretRotation || savingApplication || deletingApplication || checkingWebhook}>
+            {rotatingApiKey ? <RefreshCw size={15} className="spin" /> : <KeyRound size={15} />}{rotatingApiKey ? 'Menerbitkan key…' : selectedApplication.api_key_rotation_pending ? 'Terbitkan ulang key pengganti' : 'Terbitkan API key pengganti'}
+          </button>
+        </div>
         <form className="form-stack application-edit-form" onSubmit={saveApplication}>
           <label>Prefix korelasi · 2–5 huruf/angka<input value={applicationDraft.prefix} onChange={(event) => setApplicationDraft((draft) => ({ ...draft, prefix: event.target.value.toUpperCase().replace(/[^A-Z0-9]/g, '').slice(0, 5) }))} minLength={2} maxLength={5} pattern="[A-Z0-9]{2,5}" placeholder="QRN" required /></label>
           <label>Nama aplikasi<input value={applicationDraft.name} onChange={(event) => setApplicationDraft((draft) => ({ ...draft, name: event.target.value }))} maxLength={120} required /></label>
@@ -1040,7 +1249,25 @@ function App() {
                 {copied === `webhook-fingerprint:${selectedApplication.id}` ? 'Tersalin' : 'Salin fingerprint'}
               </button>}
             </div>
-            <p className="webhook-verification-muted">Fingerprint ini mengikuti rumus pada source QuranKu. Cocokkan dengan <code>webhook_secret.fingerprint</code> di <code>/api/cgs/diag</code>; pastikan production memakai build yang sama. Ini bukan whSecret dan tidak dapat dipakai untuk menandatangani webhook.</p>
+            <p className="webhook-verification-muted">Fingerprint 8 karakter ini non-rahasia untuk membedakan konfigurasi secret. Cocokkan dengan fingerprint kandidat pada dashboard atau catatan secret manager. Fingerprint bukan whSecret dan tidak dapat dipakai untuk menandatangani webhook.</p>
+            <div className="webhook-rotation-card">
+              <div className="webhook-verification-heading"><div><span className="eyebrow">SAFE whSecret ROTATION</span><strong>Kredensial callback pengganti</strong></div><span className={statusClass(selectedApplication.webhook_secret_rotation_pending ? (selectedApplication.webhook_secret_pending_verified_at ? 'ACTIVE' : 'PENDING') : 'ACTIVE')}>{selectedApplication.webhook_secret_rotation_pending ? (selectedApplication.webhook_secret_pending_verified_at ? 'KANDIDAT TERVERIFIKASI' : 'MENUNGGU TES') : 'TIDAK ADA ROTASI'}</span></div>
+              <p>whSecret adalah HMAC untuk callback CGS → backend Anda. Pasang kandidat di <code>CGS_WH_SECRET_NEXT</code> dan biarkan receiver menerima secret lama maupun baru. CGS tetap menandatangani relay dengan secret aktif lama sampai tes kandidat berhasil dan Anda mengonfirmasi.</p>
+              {selectedApplication.webhook_secret_rotation_pending && <>
+                <div className="webhook-fingerprint-row">
+                  <div><small>FINGERPRINT KANDIDAT · NON-RAHASIA</small><code>{selectedApplication.webhook_secret_pending_fingerprint || 'Tidak tersedia'}</code></div>
+                  {selectedApplication.webhook_secret_pending_fingerprint && <button className="button button--secondary" type="button" onClick={() => void copy(`pending-webhook-fingerprint:${selectedApplication.id}`, selectedApplication.webhook_secret_pending_fingerprint!)}>{copied === `pending-webhook-fingerprint:${selectedApplication.id}` ? <CheckCircle2 size={14} /> : <Copy size={14} />}{copied === `pending-webhook-fingerprint:${selectedApplication.id}` ? 'Tersalin' : 'Salin fingerprint'}</button>}
+                </div>
+                {selectedApplication.webhook_secret_pending_last_tested_at && <div className="webhook-verification-meta"><span>Tes kandidat · {formatDate(selectedApplication.webhook_secret_pending_last_tested_at)}</span><span>HTTP {selectedApplication.webhook_secret_pending_last_test_http_status ?? '—'} · {selectedApplication.webhook_secret_pending_last_test_latency_ms ?? '—'} ms</span><span>{selectedApplication.webhook_secret_pending_verified_at ? 'VERIFIED' : 'GAGAL'}</span></div>}
+                {selectedApplication.webhook_secret_pending_last_test_error && <p className="webhook-verification-error" role="alert">{selectedApplication.webhook_secret_pending_last_test_error}</p>}
+              </>}
+              <div className="webhook-rotation-actions">
+                <button className="button button--secondary" type="button" onClick={() => void rotateSelectedWebhookSecret()} disabled={!connected || rotatingApiKey || rotatingWebhookSecret || confirmingWebhookSecretRotation || savingApplication || deletingApplication || checkingWebhook}>{rotatingWebhookSecret ? <RefreshCw size={15} className="spin" /> : <KeyRound size={15} />}{rotatingWebhookSecret ? 'Menerbitkan…' : selectedApplication.webhook_secret_rotation_pending ? 'Terbitkan kandidat baru' : 'Terbitkan whSecret baru'}</button>
+                {selectedApplication.webhook_secret_rotation_pending && <button className="button button--secondary" type="button" onClick={() => void verifySelectedWebhook('rotation')} disabled={!connected || checkingWebhook || savingApplication || deletingApplication || !webhookUrlMatchesSaved || !applicationDraft.webhook_url.trim()}>{checkingWebhook ? <RefreshCw size={15} className="spin" /> : <Webhook size={15} />}{checkingWebhook ? 'Menguji kandidat…' : 'Tes kandidat whSecret'}</button>}
+                {selectedApplication.webhook_secret_rotation_pending && selectedApplication.webhook_secret_pending_verified_at && <button className="button button--primary" type="button" onClick={() => void confirmSelectedWebhookSecretRotation()} disabled={!connected || rotatingApiKey || rotatingWebhookSecret || confirmingWebhookSecretRotation || checkingWebhook || savingApplication || deletingApplication || !webhookUrlMatchesSaved}>{confirmingWebhookSecretRotation ? <RefreshCw size={15} className="spin" /> : <CheckCircle2 size={15} />}{confirmingWebhookSecretRotation ? 'Mengonfirmasi…' : 'Konfirmasi & aktifkan'}</button>}
+              </div>
+              <p className="webhook-verification-muted">Tes mengirim challenge <code>webhook.test</code> bertanda tangan <code>X-CGS-Signature</code> menggunakan kandidat saja; tidak membuat payment. Jangan konfirmasi sebelum backend pelanggan menyimpan kedua secret.</p>
+            </div>
             <div className="webhook-verification-actions">
               <span>Challenge bertanda tangan <code>webhook.test</code>; tidak membuat payment atau donasi.</span>
               <button className="button button--secondary" type="button" onClick={() => void verifySelectedWebhook()} disabled={!connected || checkingWebhook || savingApplication || deletingApplication || !webhookUrlMatchesSaved || !applicationDraft.webhook_url.trim()}>

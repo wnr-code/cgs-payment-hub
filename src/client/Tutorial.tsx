@@ -6,9 +6,17 @@ interface TutorialProps {
   onNavigate: (module: 'apps' | 'application' | 'webhooks' | 'connector' | 'docs') => void;
 }
 
-const environmentExample = String.raw`# Simpan di secret manager backend; jangan commit file .env
+const environmentExample = String.raw`# Nilai aktif, disimpan di secret manager backend; jangan commit file .env
 CGS_APP_API_KEY=cgs_live_GANTI_DENGAN_KREDENSIAL_APP
-CGS_WH_SECRET=cgs_whsec_GANTI_DENGAN_SECRET_WEBHOOK`;
+CGS_WH_SECRET=cgs_whsec_GANTI_DENGAN_SECRET_WEBHOOK
+
+# Hanya sementara selama rotasi, setelah kandidat diterbitkan
+CGS_APP_API_KEY_NEXT=cgs_live_KEY_PENGGANTI_UNTUK_UJI
+CGS_WH_SECRET_NEXT=cgs_whsec_KANDIDAT_UNTUK_VERIFIKASI
+# Opsional: secret lama selama masa singkat setelah konfirmasi rotasi
+CGS_WH_SECRET_PREVIOUS=cgs_whsec_SECRET_LAMA_UNTUK_GRACE_PERIOD`;
+
+const confirmApiKeyRotationExample = String.raw`curl --fail-with-body -X POST https://pay.cgs.my.id/api/v1/credentials/confirm-rotation -H "Authorization: Bearer $CGS_APP_API_KEY_NEXT"`;
 
 const paymentMethodsExample = String.raw`curl --fail-with-body https://pay.cgs.my.id/api/v1/payment-methods`;
 
@@ -43,22 +51,27 @@ const webhookReceiverExample = String.raw`import express from 'express';
 import { createHmac, timingSafeEqual } from 'node:crypto';
 
 const app = express();
-const secret = process.env.CGS_WH_SECRET; // nilai penuh cgs_whsec_... sebagai UTF-8
+const webhookSecrets = [process.env.CGS_WH_SECRET, process.env.CGS_WH_SECRET_NEXT, process.env.CGS_WH_SECRET_PREVIOUS]
+  .filter((secret) => typeof secret === 'string' && secret.length > 0); // teks UTF-8 penuh
 
 function verifyCgsSignature(rawBody, timestamp, signatureHeader) {
-  if (!secret || !/^\d{10}$/.test(timestamp || '')) return false;
+  if (webhookSecrets.length === 0 || !/^\d{10}$/.test(timestamp || '')) return false;
   if (Math.abs(Math.floor(Date.now() / 1000) - Number(timestamp)) > 300) return false;
 
   const match = /^sha256=([a-f0-9]{64})$/i.exec(signatureHeader || '');
   if (!match) return false;
 
-  const expected = createHmac('sha256', Buffer.from(secret, 'utf8'))
-    .update(timestamp, 'utf8')
-    .update('.', 'utf8')
-    .update(rawBody)
-    .digest();
   const received = Buffer.from(match[1], 'hex');
-  return received.length === expected.length && timingSafeEqual(received, expected);
+  let accepted = false;
+  for (const secret of webhookSecrets) {
+    const expected = createHmac('sha256', Buffer.from(secret, 'utf8'))
+      .update(timestamp, 'utf8')
+      .update('.', 'utf8')
+      .update(rawBody)
+      .digest();
+    accepted = timingSafeEqual(received, expected) || accepted;
+  }
+  return accepted;
 }
 
 app.post('/webhooks/cgs', express.raw({ type: 'application/json', limit: '64kb' }), async (req, res) => {
@@ -211,19 +224,36 @@ export function Tutorial({ onCopy, copied, onNavigate }: TutorialProps) {
       </details>
 
       <details className="docs-section">
-        <summary><span><strong>3. Simpan dua kredensial yang berbeda</strong><small>Kredensial baru ditampilkan satu kali saat aplikasi dibuat.</small></span><ChevronDown size={17} /></summary>
+        <summary><span><strong>3. Simpan kredensial dan rotasi dengan aman</strong><small>Kredensial pengganti tersedia dari detail setiap aplikasi, termasuk yang sudah punya transaksi.</small></span><ChevronDown size={17} /></summary>
         <div className="docs-section-body">
           <div className="tutorial-credential-grid">
-            <div><span className="eyebrow">CGS_APP_API_KEY</span><strong>Backend aplikasi → API CGS</strong><p>Untuk membuat atau memeriksa payment. Kirim sebagai <code>Authorization: Bearer …</code> dari server, bukan dari browser.</p></div>
-            <div><span className="eyebrow">CGS_WH_SECRET</span><strong>CGS → backend aplikasi</strong><p>Untuk memverifikasi <code>X-CGS-Signature</code> pada webhook keluar. Gunakan nilai penuh sebagai teks UTF-8; jangan decode bagian base64url-nya.</p></div>
+            <div><span className="eyebrow">CGS_APP_API_KEY</span><strong>Backend aplikasi → API CGS</strong><p>Untuk membuat atau memeriksa payment. Simpan pada konfigurasi backend dan kirim sebagai <code>Authorization: Bearer …</code>; bukan dari browser/APK.</p></div>
+            <div><span className="eyebrow">CGS_WH_SECRET</span><strong>CGS → backend aplikasi</strong><p>Secret HMAC per aplikasi untuk memverifikasi <code>X-CGS-Signature</code> callback keluar. Gunakan teks penuh UTF-8; jangan decode bagian base64url.</p></div>
+            <div><span className="eyebrow">X-Webhook-Token</span><strong>Trakteer → ingress CGS</strong><p>Token ingress provider pada <code>POST /api/v1/webhooks/trakteer</code>. Bukan API key aplikasi dan bukan <code>whSecret</code>.</p></div>
           </div>
           <TutorialCodeCard label="Contoh environment backend" language="ENV · PLACEHOLDER" code={environmentExample} onCopy={onCopy} copied={copied} />
           <ul className="docs-feature-list">
-            <li><LockKeyhole size={16} /><span>Salin saat form pembuatan menampilkan kredensial, lalu simpan di secret manager backend (misalnya Cloudflare Worker Secret, environment server, atau vault perusahaan).</span></li>
-            <li><AlertTriangle size={16} /><span><code>X-Webhook-Token</code> milik ingress Trakteer adalah kredensial yang berbeda. Jangan gunakan token Trakteer untuk memverifikasi relay CGS.</span></li>
-            <li><ShieldCheck size={16} /><span>Dashboard tidak dapat menampilkan ulang secret lama. Fingerprint 8 karakter hanya untuk perbandingan aman dengan QuranKu <code>/api/cgs/diag</code>; fingerprint tidak dapat menandatangani webhook.</span></li>
+            <li><LockKeyhole size={16} /><span>Simpan setiap nilai baru di secret manager backend (misalnya Worker Secret, environment server, atau vault perusahaan); jangan di browser, repository, URL, log, tiket, atau chat.</span></li>
+            <li><ShieldCheck size={16} /><span>Dashboard hanya menampilkan key/secret baru satu kali. Key API lama hanya tersimpan sebagai hash dan tidak dapat dipulihkan. Fingerprint 8 karakter adalah penanda non-rahasia, bukan secret untuk signature.</span></li>
+            <li><AlertTriangle size={16} /><span><code>TRAKTEER_WEBHOOK_TOKEN</code> pada Worker mengamankan ingress provider dengan header <code>X-Webhook-Token</code>; jangan gunakan untuk autentikasi API aplikasi atau relay keluar.</span></li>
           </ul>
-          <p className="docs-small-note">Nilai pada contoh hanyalah placeholder. Jangan tempelkan secret production ke contoh ini, laporan bug, atau percakapan.</p>
+          <h4>Rotasi API key aplikasi lama</h4>
+          <ol className="tutorial-numbered-list">
+            <li>Pada detail aplikasi yang sudah ada, tekan <strong>Terbitkan API key pengganti</strong>. Riwayat order, relay, payment PAID maupun <code>PENDING</code> tetap tersimpan; API key lama tetap aktif.</li>
+            <li>Simpan key baru sebagai <code>CGS_APP_API_KEY_NEXT</code> di backend. Jika aplikasi berstatus <code>ACTIVE</code>, arahkan server ke key itu dengan header <code>Authorization: Bearer $CGS_APP_API_KEY_NEXT</code> dan uji request baca-saja seperti <code>GET /api/v1/payments?limit=1</code>. Untuk aplikasi <code>SUSPENDED</code>, normal API tetap ditolak sampai aplikasi diaktifkan; endpoint konfirmasi rotasi tetap dapat dipanggil memakai key baru.</li>
+            <li>Hanya setelah request tersebut berhasil memakai key baru, panggil endpoint konfirmasi dari backend pelanggan. Konfirmasi menonaktifkan semua key lama aplikasi, tetapi key pengganti tetap aktif. Panggil lagi aman jika respons konfirmasi sempat hilang.</li>
+          </ol>
+          <TutorialCodeCard label="Konfirmasi API key baru dari backend" language="CURL · SERVER PELANGGAN" code={confirmApiKeyRotationExample} onCopy={onCopy} copied={copied} />
+          <p className="docs-small-note">Setelah konfirmasi berhasil, jadikan nilai baru sebagai <code>CGS_APP_API_KEY</code> permanen dan hapus <code>CGS_APP_API_KEY_NEXT</code>. Jika uji mendapat HTTP 401 atau backend gagal membaca secret, jangan panggil konfirmasi: periksa environment/deployment, key aplikasi yang dipilih, dan header Bearer. Key lama masih aktif. Jika key pengganti hilang sebelum dipasang, terbitkan pengganti lagi; kandidat hilang saja yang dicabut.</p>
+          <h4>Rotasi whSecret tanpa menghentikan relay</h4>
+          <ol className="tutorial-numbered-list">
+            <li>Pada detail aplikasi yang sama, tekan <strong>Terbitkan whSecret baru</strong>, lalu simpan satu kali tampil sebagai <code>CGS_WH_SECRET_NEXT</code>. Secret aktif lama tidak berubah saat kandidat dibuat.</li>
+            <li>Deploy receiver agar signature cocok dengan <strong>secret lama atau baru</strong>. Pertahankan raw body; CGS menandatangani <code>timestamp + "." + rawBody</code> dalam <code>X-CGS-Signature: sha256=&lt;64 hex&gt;</code>.</li>
+            <li>Tekan <strong>Tes kandidat whSecret</strong>. CGS mengirim challenge bertanda tangan memakai kandidat baru; receiver harus menerima HTTP 2xx dan echo JSON <code>event</code>/<code>challenge</code> yang sama. Ini tes webhook tanpa transaksi.</li>
+            <li>Hanya setelah kandidat terverifikasi dan receiver menerima kedua secret, tekan <strong>Konfirmasi &amp; aktifkan</strong>. Relay berikutnya memakai whSecret baru. Pindahkan nilai baru ke <code>CGS_WH_SECRET</code>, pindahkan secret lama sementara ke <code>CGS_WH_SECRET_PREVIOUS</code> untuk request in-flight, hapus <code>CGS_WH_SECRET_NEXT</code>, lalu hapus PREVIOUS setelah delivery stabil.</li>
+          </ol>
+          <p className="docs-small-note">Jika tes gagal, jangan konfirmasi: whSecret aktif lama terus menandatangani relay. Periksa <code>CGS_WH_SECRET_NEXT</code>, verifikasi raw body/header/timestamp, HTTPS dan challenge; tes ulang setelah deploy. Jika kandidat hilang atau URL callback diubah, terbitkan kandidat baru atau simpan URL lalu tes ulang. Jangan menghapus aplikasi atau riwayatnya untuk memulihkan kredensial.</p>
+          <p className="docs-small-note">Contoh environment di atas hanya placeholder. Jangan tempelkan secret production ke contoh, laporan bug, atau percakapan.</p>
         </div>
       </details>
 
@@ -283,7 +313,7 @@ export function Tutorial({ onCopy, copied, onNavigate }: TutorialProps) {
             <div><strong>Delivery masih PENDING</strong><span>Lihat HTTP terakhir, error, percobaan, dan jadwal retry di Relay. Non-2xx atau masalah jaringan memicu retry.</span></div>
             <div><strong>Payment PAID, tidak ada Relay</strong><span>Pastikan payment dibuat atas aplikasi merchant dengan webhook URL aktif. Status ledger PAID bukan bukti delivery endpoint sukses.</span></div>
           </div>
-          <p className="docs-small-note">Jika fingerprint di detail aplikasi dan QuranKu <code>webhook_secret.fingerprint</code> berbeda, kedua sisi memakai secret berbeda setelah normalisasi. Jika fingerprint sama tetapi signature tetap ditolak, cek raw body, header, timestamp, dan versi receiver; fingerprint saja bukan uji seluruh handler. Jangan bagikan token diag atau secret mentah.</p>
+          <p className="docs-small-note">Jika fingerprint di detail aplikasi dan catatan fingerprint secret manager tidak cocok, backend kemungkinan memakai secret yang berbeda. Jika fingerprint cocok tetapi signature tetap ditolak, cek raw body, header, timestamp, serta versi receiver; fingerprint bukan tes seluruh handler. Jangan pernah membagikan secret mentah.</p>
           <button className="button button--secondary tutorial-inline-action" type="button" onClick={() => onNavigate('webhooks')}><Webhook size={15} /> Buka monitor Relay</button>
         </div>
       </details>

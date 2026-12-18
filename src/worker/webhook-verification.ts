@@ -80,6 +80,10 @@ function errorText(error: unknown): string {
   return error instanceof Error ? error.message : 'Webhook test failed.';
 }
 
+function redactSecret(value: string | null, secret: string): string | null {
+  return value?.split(secret).join('[redacted]') ?? null;
+}
+
 export async function verifyApplicationWebhook(
   request: Request,
   env: Env,
@@ -89,6 +93,7 @@ export async function verifyApplicationWebhook(
   const actor = await authenticateAdmin(request, env);
   const app = await env['bin-pay'].prepare(
     `SELECT a.id, a.name, a.webhook_url, a.webhook_secret_ciphertext,
+            a.webhook_secret_pending_ciphertext, a.webhook_secret_pending_created_at,
             a.webhook_verification_status, a.webhook_last_tested_at, a.webhook_verified_at,
             a.webhook_last_test_http_status, a.webhook_last_test_latency_ms, a.webhook_last_test_error
      FROM applications a WHERE a.id = ? LIMIT 1`,
@@ -97,6 +102,8 @@ export async function verifyApplicationWebhook(
     name: string;
     webhook_url: string | null;
     webhook_secret_ciphertext: string;
+    webhook_secret_pending_ciphertext: string | null;
+    webhook_secret_pending_created_at: string | null;
     webhook_verification_status: string;
     webhook_last_tested_at: string | null;
     webhook_verified_at: string | null;
@@ -105,14 +112,19 @@ export async function verifyApplicationWebhook(
     webhook_last_test_error: string | null;
   }>();
   if (!app) throw new HttpError(404, 'application_not_found', 'Aplikasi tidak ditemukan.');
+  const rotationCandidate = new URL(request.url).searchParams.get('candidate') === 'rotation';
+  if (rotationCandidate && !app.webhook_secret_pending_ciphertext) {
+    throw new HttpError(409, 'webhook_secret_rotation_not_pending', 'Belum ada whSecret pengganti yang menunggu tes.');
+  }
   if (!app.webhook_url) throw new HttpError(400, 'webhook_url_required', 'Tambahkan URL webhook sebelum menjalankan tes.');
   const webhookUrl = validateWebhookUrl(app.webhook_url);
   if (!webhookUrl) throw new HttpError(400, 'webhook_url_required', 'Tambahkan URL webhook sebelum menjalankan tes.');
   if (!env.CREDENTIALS_ENCRYPTION_KEY) throw new HttpError(503, 'verification_unavailable', 'Secret webhook tidak tersedia untuk verifikasi.');
 
+  const testedCiphertext = rotationCandidate ? app.webhook_secret_pending_ciphertext! : app.webhook_secret_ciphertext;
   let webhookSecret: string;
   try {
-    webhookSecret = await decryptSecret(app.webhook_secret_ciphertext, env.CREDENTIALS_ENCRYPTION_KEY);
+    webhookSecret = await decryptSecret(testedCiphertext, env.CREDENTIALS_ENCRYPTION_KEY);
   } catch {
     throw new HttpError(503, 'verification_unavailable', 'Secret webhook tidak dapat dibaca.');
   }
@@ -184,6 +196,8 @@ export async function verifyApplicationWebhook(
     clearTimeout(timeout);
   }
 
+  diagnostic = redactSecret(diagnostic, webhookSecret);
+  responseMessage = redactSecret(responseMessage, webhookSecret);
   const latencyMs = Date.now() - started;
   const endpointError = resultMessage(httpStatus, failure);
   const result: VerificationResult = {
@@ -194,23 +208,38 @@ export async function verifyApplicationWebhook(
     latency_ms: latencyMs,
     error: endpointError ? [endpointError, diagnostic].filter(Boolean).join(' ') : null,
   };
-  const persisted = await env['bin-pay'].prepare(
-    `UPDATE applications
-     SET webhook_verification_status = ?, webhook_last_tested_at = ?, webhook_verified_at = ?,
-         webhook_last_test_http_status = ?, webhook_last_test_latency_ms = ?, webhook_last_test_error = ?,
-         updated_at = ?
-     WHERE id = ? AND webhook_url = ?`,
-  ).bind(result.status, result.tested_at, result.verified_at, result.http_status, result.latency_ms,
-    result.error, testedAt, appId, webhookUrl).run();
+  const persisted = rotationCandidate
+    ? await env['bin-pay'].prepare(
+      `UPDATE applications
+       SET webhook_secret_pending_last_tested_at = ?, webhook_secret_pending_verified_at = ?,
+           webhook_secret_pending_last_test_http_status = ?, webhook_secret_pending_last_test_latency_ms = ?,
+           webhook_secret_pending_last_test_error = ?, updated_at = ?
+       WHERE id = ? AND webhook_url = ? AND webhook_secret_pending_ciphertext = ?`,
+    ).bind(result.tested_at, result.verified_at, result.http_status, result.latency_ms,
+      result.error, testedAt, appId, webhookUrl, testedCiphertext).run()
+    : await env['bin-pay'].prepare(
+      `UPDATE applications
+       SET webhook_verification_status = ?, webhook_last_tested_at = ?, webhook_verified_at = ?,
+           webhook_last_test_http_status = ?, webhook_last_test_latency_ms = ?, webhook_last_test_error = ?,
+           updated_at = ?
+       WHERE id = ? AND webhook_url = ? AND webhook_secret_ciphertext = ?`,
+    ).bind(result.status, result.tested_at, result.verified_at, result.http_status, result.latency_ms,
+      result.error, testedAt, appId, webhookUrl, testedCiphertext).run();
   if (persisted.meta.changes === 0) {
-    throw new HttpError(409, 'webhook_url_changed', 'URL webhook berubah saat tes berlangsung. Simpan URL terbaru lalu jalankan tes kembali.');
+    throw new HttpError(409, rotationCandidate ? 'webhook_rotation_changed' : 'webhook_url_changed', rotationCandidate
+      ? 'URL atau kandidat whSecret berubah saat tes berlangsung. Muat detail aplikasi lalu jalankan tes kandidat kembali.'
+      : 'URL webhook atau secret berubah saat tes berlangsung. Simpan konfigurasi terbaru lalu jalankan tes kembali.');
   }
+  const verifiedSuffix = result.status === 'VERIFIED' ? 'verified' : 'verification_failed';
   await writeAudit(env, {
     actor,
-    action: `application.webhook.${result.status === 'VERIFIED' ? 'verified' : 'verification_failed'}`,
+    action: rotationCandidate
+      ? `application.webhook_secret.rotation_${verifiedSuffix}`
+      : `application.webhook.${verifiedSuffix}`,
     targetType: 'application',
     targetId: appId,
     metadata: {
+      credential_type: rotationCandidate ? 'staged_webhook_secret' : 'active_webhook_secret',
       status: result.status,
       http_status: result.http_status,
       latency_ms: result.latency_ms,
@@ -218,5 +247,11 @@ export async function verifyApplicationWebhook(
     },
     requestId,
   });
-  return jsonResponse({ application_id: appId, webhook_url: webhookUrl, verification: result, receiver_message: responseMessage });
+  return jsonResponse({
+    application_id: appId,
+    webhook_url: webhookUrl,
+    credential_type: rotationCandidate ? 'staged_webhook_secret' : 'active_webhook_secret',
+    verification: result,
+    receiver_message: responseMessage,
+  });
 }

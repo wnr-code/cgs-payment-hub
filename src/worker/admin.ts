@@ -113,10 +113,14 @@ export async function listApplications(request: Request, env: Env): Promise<Resp
   await admin(request, env);
   const rows = await env['bin-pay'].prepare(
     `SELECT a.id, a.slug, a.prefix, a.name, a.description, a.website_url, a.webhook_url, a.status, a.created_at, a.updated_at,
-            a.webhook_secret_ciphertext,
+            a.webhook_secret_ciphertext, a.webhook_secret_pending_ciphertext,
+            a.webhook_secret_pending_created_at, a.webhook_secret_pending_last_tested_at,
+            a.webhook_secret_pending_verified_at, a.webhook_secret_pending_last_test_http_status,
+            a.webhook_secret_pending_last_test_latency_ms, a.webhook_secret_pending_last_test_error,
             a.webhook_verification_status, a.webhook_last_tested_at, a.webhook_verified_at,
             a.webhook_last_test_http_status, a.webhook_last_test_latency_ms, a.webhook_last_test_error,
             (SELECT COUNT(*) FROM application_credentials c WHERE c.app_id = a.id AND c.revoked_at IS NULL) AS active_credentials,
+            (SELECT COUNT(*) FROM application_credentials c WHERE c.app_id = a.id AND c.revoked_at IS NULL AND c.rotation_pending = 1) AS api_key_rotation_pending,
             (SELECT COUNT(*) FROM orders o WHERE o.app_id = a.id) AS order_count,
             (SELECT COUNT(*) FROM payments p WHERE p.app_id = a.id) AS payment_count,
             (SELECT COUNT(*) FROM webhook_deliveries d WHERE d.app_id = a.id) AS delivery_count
@@ -125,8 +129,17 @@ export async function listApplications(request: Request, env: Env): Promise<Resp
   const applications = await Promise.all((rows.results ?? []).map(async (row) => {
     const application = { ...row };
     const fingerprint = await webhookSecretFingerprint(application.webhook_secret_ciphertext, env);
+    const pendingFingerprint = await webhookSecretFingerprint(application.webhook_secret_pending_ciphertext, env);
+    const pending = Boolean(application.webhook_secret_pending_ciphertext);
     delete application.webhook_secret_ciphertext;
-    return { ...application, webhook_secret_fingerprint: fingerprint };
+    delete application.webhook_secret_pending_ciphertext;
+    return {
+      ...application,
+      webhook_secret_fingerprint: fingerprint,
+      webhook_secret_pending_fingerprint: pendingFingerprint,
+      webhook_secret_rotation_pending: pending,
+      api_key_rotation_pending: Number(application.api_key_rotation_pending ?? 0) > 0,
+    };
   }));
   return jsonResponse({ applications });
 }
@@ -213,6 +226,15 @@ export async function createApplication(request: Request, env: Env, requestId: s
     application: {
       id: appId, slug, prefix, name, description, website_url: websiteUrl, webhook_url: webhookUrl, status: 'ACTIVE',
       webhook_secret_fingerprint: webhookSecretFingerprint,
+      webhook_secret_pending_fingerprint: null,
+      webhook_secret_rotation_pending: false,
+      webhook_secret_pending_created_at: null,
+      webhook_secret_pending_last_tested_at: null,
+      webhook_secret_pending_verified_at: null,
+      webhook_secret_pending_last_test_http_status: null,
+      webhook_secret_pending_last_test_latency_ms: null,
+      webhook_secret_pending_last_test_error: null,
+      api_key_rotation_pending: false,
       webhook_verification_status: 'UNVERIFIED', webhook_last_tested_at: null, webhook_verified_at: null,
       webhook_last_test_http_status: null, webhook_last_test_latency_ms: null, webhook_last_test_error: null,
     },

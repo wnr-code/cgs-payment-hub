@@ -12,6 +12,12 @@ import { cleanupExpiredIdempotencyRecords, cleanupExpiredPublicSupportRateLimits
 import { handleTrakteerWebhook, replayWebhookDelivery } from './webhooks';
 import { listTrakteerPaymentMethods } from './trakteer';
 import { verifyApplicationWebhook } from './webhook-verification';
+import {
+  confirmApplicationApiKeyRotation,
+  confirmApplicationWebhookSecretRotation,
+  rotateApplicationApiKey,
+  rotateApplicationWebhookSecret,
+} from './credential-rotation';
 import type { Env } from './types';
 
 async function serveAsset(request: Request, env: Env, pathname?: string): Promise<Response> {
@@ -109,6 +115,11 @@ async function route(request: Request, env: Env, executionContext: ExecutionCont
     return submitPublicReport(request, env, reqId);
   }
 
+  if (path === '/api/v1/credentials/confirm-rotation') {
+    if (method !== 'POST') throw new HttpError(405, 'method_not_allowed', 'Gunakan POST.');
+    return confirmApplicationApiKeyRotation(request, env, reqId);
+  }
+
   if (path === '/api/v1/payments/create' || path === '/api/v1/intents') {
     if (method !== 'POST') throw new HttpError(405, 'method_not_allowed', 'Gunakan POST.');
     return createPayment(request, env, reqId);
@@ -171,6 +182,21 @@ async function route(request: Request, env: Env, executionContext: ExecutionCont
     throw new HttpError(405, 'method_not_allowed', 'Gunakan GET atau POST.');
   }
   if (path === '/api/v1/admin/payments' && method === 'GET') return listAdminPayments(request, env);
+  const applicationApiKeyRotationMatch = path.match(/^\/api\/v1\/admin\/applications\/([^/]+)\/api-key-rotation$/);
+  if (applicationApiKeyRotationMatch) {
+    if (method !== 'POST') throw new HttpError(405, 'method_not_allowed', 'Gunakan POST.');
+    return rotateApplicationApiKey(request, env, decodePathSegment(applicationApiKeyRotationMatch[1]), reqId);
+  }
+  const applicationWebhookSecretRotationConfirmMatch = path.match(/^\/api\/v1\/admin\/applications\/([^/]+)\/webhook-secret-rotation\/confirm$/);
+  if (applicationWebhookSecretRotationConfirmMatch) {
+    if (method !== 'POST') throw new HttpError(405, 'method_not_allowed', 'Gunakan POST.');
+    return confirmApplicationWebhookSecretRotation(request, env, decodePathSegment(applicationWebhookSecretRotationConfirmMatch[1]), reqId);
+  }
+  const applicationWebhookSecretRotationMatch = path.match(/^\/api\/v1\/admin\/applications\/([^/]+)\/webhook-secret-rotation$/);
+  if (applicationWebhookSecretRotationMatch) {
+    if (method !== 'POST') throw new HttpError(405, 'method_not_allowed', 'Gunakan POST.');
+    return rotateApplicationWebhookSecret(request, env, decodePathSegment(applicationWebhookSecretRotationMatch[1]), reqId);
+  }
   const applicationVerificationMatch = path.match(/^\/api\/v1\/admin\/applications\/([^/]+)\/webhook-verification$/);
   if (applicationVerificationMatch) {
     if (method !== 'POST') throw new HttpError(405, 'method_not_allowed', 'Gunakan POST.');
