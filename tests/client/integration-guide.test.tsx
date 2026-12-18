@@ -41,6 +41,19 @@ describe('public developer integration guide', () => {
     expect(markup).not.toContain('https://pay.cgs.my.id/manifest.webmanifest');
   });
 
+  it('documents application credential separation and safe key rotation for existing apps', () => {
+    expect(markup).toContain('CGS_APP_API_KEY');
+    expect(markup).toContain('CGS_WH_SECRET');
+    expect(markup).toContain('X-Webhook-Token');
+    expect(markup).toContain('payment');
+    expect(markup).toContain('PENDING');
+    expect(markup).toContain('/api/v1/credentials/confirm-rotation');
+    expect(markup).toContain('CGS_WH_SECRET_NEXT');
+    expect(markup).toContain('CGS_WH_SECRET_PREVIOUS');
+    expect(markup).toContain('Tes kandidat whSecret');
+    expect(markup).toContain('X-CGS-Signature');
+  });
+
   it('does not expose implementation or provider details in the public API guide', () => {
     expect(markup).not.toMatch(/\bD1\b|Cloudflare|Trakteer|audit source code|source code klien/i);
   });

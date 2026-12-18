@@ -1,4 +1,4 @@
-import { CheckCircle2, ChevronDown, Copy, ShieldCheck } from 'lucide-react';
+import { AlertTriangle, CheckCircle2, ChevronDown, Copy, ShieldCheck } from 'lucide-react';
 
 interface IntegrationGuideProps {
   onCopy: (label: string, value: string) => void;
@@ -360,6 +360,28 @@ bubblewrap build`;
             <li>Siapkan endpoint HTTPS publik untuk menerima notifikasi pembayaran dan verifikasi tanda tangannya sebelum memperbarui status pesanan.</li>
           </ol>
           <div className="docs-callout"><ShieldCheck size={15} /><span>API key dan secret callback tidak pernah dikirim ke React, Flutter, APK, atau browser. Semua platform klien memanggil backend aplikasi Anda.</span></div>
+        </div>
+      </details>
+
+      <details className="docs-section">
+        <summary><span><strong>Kredensial dan rotasi aman</strong><small>Bedakan arah API key, whSecret, dan token ingress; rotasi tidak menghapus data</small></span><ChevronDown size={17} /></summary>
+        <div className="docs-section-body">
+          <div className="tutorial-credential-grid">
+            <div><span className="eyebrow">CGS_APP_API_KEY</span><strong>Backend Anda → API CGS</strong><p>Autentikasi merchant melalui <code>Authorization: Bearer …</code>. Simpan hanya di secret manager backend.</p></div>
+            <div><span className="eyebrow">CGS_WH_SECRET</span><strong>CGS → backend Anda</strong><p>Secret HMAC per aplikasi untuk callback <code>X-CGS-Signature</code>; verifikasi dengan raw body dan <code>X-CGS-Timestamp</code>.</p></div>
+            <div><span className="eyebrow">X-Webhook-Token</span><strong>Webhook ingress provider → CGS</strong><p>Token ingress provider pada header <code>X-Webhook-Token</code>. Tidak menggantikan dua kredensial aplikasi di atas.</p></div>
+          </div>
+          <h4>API key</h4>
+          <p>Di detail aplikasi—termasuk aplikasi lama yang punya payment <code>PENDING</code>—terbitkan key pengganti. Pasang sebagai <code>CGS_APP_API_KEY_NEXT</code>. Jika status aplikasi <code>ACTIVE</code>, uji API read-only melalui <code>GET /api/v1/payments?limit=1</code>, kemudian konfirmasi dari backend dengan key baru. Jika aplikasi <code>SUSPENDED</code>, endpoint konfirmasi tetap dapat mengautentikasi key baru; API merchant lain tetap ditolak hingga aplikasi diaktifkan. Konfirmasi baru mencabut key lama setelah bukti autentikasi key pengganti berhasil; transaksi serta riwayat tidak diubah.</p>
+          <DocCodeBlock label="Konfirmasi rotasi API key" language="CURL · SERVER PELANGGAN" code={String.raw`curl --fail-with-body -X POST https://pay.cgs.my.id/api/v1/credentials/confirm-rotation -H "Authorization: Bearer $CGS_APP_API_KEY_NEXT"`} onCopy={onCopy} copied={copied} />
+          <h4>whSecret callback</h4>
+          <ol className="docs-install-guide">
+            <li>Terbitkan kandidat sekali tampil di detail aplikasi; simpan sebagai <code>CGS_WH_SECRET_NEXT</code>. Nilai aktif lama tetap digunakan selama staging.</li>
+            <li>Deploy receiver dengan key ring yang memverifikasi signature menggunakan secret lama maupun baru, atas <code>timestamp + "." + rawBody</code>.</li>
+            <li>Jalankan <strong>Tes kandidat whSecret</strong>. Receiver harus echo JSON challenge pada event <code>webhook.test</code> dengan HTTP 2xx. Tes ini tidak membuat transaksi.</li>
+            <li>Setelah verified, konfirmasi di dashboard; relay berikutnya memakai secret baru. Pindahkan secret baru ke <code>CGS_WH_SECRET</code>, secret lama sementara ke <code>CGS_WH_SECRET_PREVIOUS</code> untuk request in-flight, lalu hapus NEXT dan PREVIOUS setelah delivery stabil.</li>
+          </ol>
+          <div className="docs-callout docs-callout--warning"><AlertTriangle size={16} /><span>Jika API key baru belum teruji, jangan konfirmasi; key lama tetap aktif. Jika tes kandidat whSecret gagal, jangan aktifkan rotasi; relay terus memakai secret lama. Perbaiki secret/environment, raw body, nama header, URL HTTPS, atau challenge lalu uji lagi. Jangan mengirim nilai rahasia ke chat/log.</span></div>
         </div>
       </details>
 

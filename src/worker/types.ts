@@ -20,6 +20,8 @@ export interface AppAuth {
   appId: string;
   appName: string;
   credentialId: string;
+  rotationPending?: boolean;
+  rotationConfirmedAt?: string | null;
 }
 
 export interface AdminAuth {

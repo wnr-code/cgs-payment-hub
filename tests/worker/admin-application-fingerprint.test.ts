@@ -6,10 +6,12 @@ import type { Env } from '../../src/worker/types';
 const adminKey = 'admin-test-key-that-is-longer-than-32-characters';
 const encryptionKey = btoa(String.fromCharCode(...new Uint8Array(32).fill(17)));
 const webhookSecret = `cgs_whsec_${'a'.repeat(43)}`;
+const pendingWebhookSecret = `cgs_whsec_${'b'.repeat(43)}`;
 const storedWebhookSecret = ` "${webhookSecret}" `;
 
 async function applicationListEnv() {
   const encryptedSecret = await encryptSecret(storedWebhookSecret, encryptionKey);
+  const encryptedPendingSecret = await encryptSecret(pendingWebhookSecret, encryptionKey);
   const queries: string[] = [];
   const env = {
     ADMIN_API_KEY: adminKey,
@@ -32,10 +34,14 @@ async function applicationListEnv() {
             queries.push(sql);
             return {
               results: [{
-                id: 'app_quran',
-                slug: 'quran-cgs',
-                name: 'QuranKu',
+                id: 'app_existing',
+                slug: 'existing-customer-app',
+                name: 'Existing Customer App',
                 webhook_secret_ciphertext: encryptedSecret,
+                webhook_secret_pending_ciphertext: encryptedPendingSecret,
+                webhook_secret_pending_created_at: '2026-12-09T00:00:00.000Z',
+                webhook_secret_pending_verified_at: null,
+                api_key_rotation_pending: 1,
                 status: 'ACTIVE',
                 payment_count: 2,
               }] as T[],
@@ -49,8 +55,8 @@ async function applicationListEnv() {
   return { env, queries };
 }
 
-describe('admin application webhook-secret fingerprint', () => {
-  it('returns a copyable QuranKu comparison fingerprint without exposing the secret or ciphertext', async () => {
+describe('admin application webhook-secret fingerprints', () => {
+  it('returns non-secret active and staged fingerprints without exposing either encrypted secret', async () => {
     const { env, queries } = await applicationListEnv();
     const response = await listApplications(
       new Request('https://pay.cgs.my.id/api/v1/admin/applications', {
@@ -63,14 +69,19 @@ describe('admin application webhook-secret fingerprint', () => {
     expect(response.status).toBe(200);
     expect(body.applications).toHaveLength(1);
     expect(body.applications[0]).toMatchObject({
-      id: 'app_quran',
-      slug: 'quran-cgs',
+      id: 'app_existing',
+      slug: 'existing-customer-app',
       webhook_secret_fingerprint: (await hmacHex(webhookSecret, 'quranku-cgs-webhook')).slice(0, 8),
+      webhook_secret_pending_fingerprint: (await hmacHex(pendingWebhookSecret, 'quranku-cgs-webhook')).slice(0, 8),
+      webhook_secret_rotation_pending: true,
+      api_key_rotation_pending: true,
     });
     expect(body.applications[0]).not.toHaveProperty('webhook_secret_ciphertext');
+    expect(body.applications[0]).not.toHaveProperty('webhook_secret_pending_ciphertext');
     expect(JSON.stringify(body)).not.toContain(webhookSecret);
+    expect(JSON.stringify(body)).not.toContain(pendingWebhookSecret);
     expect(JSON.stringify(body)).not.toContain('v1:');
-    expect(queries.some((sql) => sql.includes('webhook_secret_ciphertext'))).toBe(true);
+    expect(queries.some((sql) => sql.includes('webhook_secret_pending_ciphertext'))).toBe(true);
   });
 
   it('returns null when the encrypted secret cannot be read', async () => {

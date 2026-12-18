@@ -60,25 +60,48 @@ function suppliedKey(request: Request): string | null {
   return request.headers.get('x-api-key')?.trim() || null;
 }
 
-export async function authenticateApp(request: Request, env: Env): Promise<AppAuth> {
+async function authenticateApplicationCredential(request: Request, env: Env, activeOnly: boolean): Promise<AppAuth> {
   const apiKey = suppliedKey(request);
   if (!apiKey || apiKey.length < 24 || apiKey.length > 256) {
     throw new HttpError(401, 'unauthorized', 'API key aplikasi tidak valid.');
   }
   const keyHash = await sha256Hex(apiKey);
+  const statusFilter = activeOnly ? " AND a.status = 'ACTIVE'" : '';
   const row = await env['bin-pay'].prepare(
-    `SELECT c.id AS credential_id, a.id AS app_id, a.name AS app_name
+    `SELECT c.id AS credential_id, c.rotation_pending, c.rotation_confirmed_at,
+            a.id AS app_id, a.name AS app_name
      FROM application_credentials c
      JOIN applications a ON a.id = c.app_id
-     WHERE c.secret_hash = ? AND c.revoked_at IS NULL AND a.status = 'ACTIVE'
+     WHERE c.secret_hash = ? AND c.revoked_at IS NULL${statusFilter}
      LIMIT 1`,
-  ).bind(keyHash).first<{ credential_id: string; app_id: string; app_name: string }>();
+  ).bind(keyHash).first<{
+    credential_id: string;
+    app_id: string;
+    app_name: string;
+    rotation_pending: number;
+    rotation_confirmed_at: string | null;
+  }>();
   if (!row) throw new HttpError(401, 'unauthorized', 'API key aplikasi tidak valid atau telah dicabut.');
 
   const now = new Date().toISOString();
   await env['bin-pay'].prepare('UPDATE application_credentials SET last_used_at = ? WHERE id = ?')
     .bind(now, row.credential_id).run();
-  return { appId: row.app_id, appName: row.app_name, credentialId: row.credential_id };
+  return {
+    appId: row.app_id,
+    appName: row.app_name,
+    credentialId: row.credential_id,
+    rotationPending: row.rotation_pending === 1,
+    rotationConfirmedAt: row.rotation_confirmed_at,
+  };
+}
+
+export async function authenticateApp(request: Request, env: Env): Promise<AppAuth> {
+  return authenticateApplicationCredential(request, env, true);
+}
+
+export async function authenticateAppForRotationConfirmation(request: Request, env: Env): Promise<AppAuth> {
+  // Even a suspended app may finish replacing its key; ordinary app APIs remain suspended.
+  return authenticateApplicationCredential(request, env, false);
 }
 
 export async function authenticateAdmin(request: Request, env: Env): Promise<AdminAuth> {
