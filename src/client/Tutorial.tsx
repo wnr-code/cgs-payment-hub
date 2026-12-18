@@ -1,0 +1,315 @@
+import { AlertTriangle, ArrowRight, BookOpen, CheckCircle2, ChevronDown, Copy, GraduationCap, KeyRound, Link2, LockKeyhole, ShieldCheck, Webhook } from 'lucide-react';
+
+interface TutorialProps {
+  onCopy: (label: string, value: string) => void;
+  copied: string;
+  onNavigate: (module: 'apps' | 'application' | 'webhooks' | 'connector' | 'docs') => void;
+}
+
+const environmentExample = String.raw`# Simpan di secret manager backend; jangan commit file .env
+CGS_APP_API_KEY=cgs_live_GANTI_DENGAN_KREDENSIAL_APP
+CGS_WH_SECRET=cgs_whsec_GANTI_DENGAN_SECRET_WEBHOOK`;
+
+const paymentMethodsExample = String.raw`curl --fail-with-body https://pay.cgs.my.id/api/v1/payment-methods`;
+
+const paymentMethodsResponseExample = String.raw`{
+  "data": [
+    { "id": "<ID_METODE>", "status": "available" }
+  ]
+}`;
+
+const createPaymentExample = String.raw`curl --fail-with-body -X POST https://pay.cgs.my.id/api/v1/payments/create \
+  -H 'Authorization: Bearer <CGS_APP_API_KEY>' \
+  -H 'Idempotency-Key: attempt-INV-2026-0042' \
+  -H 'Content-Type: application/json' \
+  -d '{
+    "amount": 15000,
+    "currency": "IDR",
+    "payment_method": "<ID_METODE_DARI_DAFTAR>",
+    "external_reference": "INV-2026-0042",
+    "description": "Pesanan INV-2026-0042",
+    "return_url": "https://app.example.com/payment/return"
+  }'`;
+
+const createdPaymentResponseExample = String.raw`{
+  "payment_id": "pay_CONTOH",
+  "order_id": "ord_CONTOH",
+  "reference_code": "QRA-AB12CD34EF",
+  "status": "PENDING",
+  "checkout_url": "https://pay.cgs.my.id/checkout/<CHECKOUT_TOKEN>"
+}`;
+
+const webhookReceiverExample = String.raw`import express from 'express';
+import { createHmac, timingSafeEqual } from 'node:crypto';
+
+const app = express();
+const secret = process.env.CGS_WH_SECRET; // nilai penuh cgs_whsec_... sebagai UTF-8
+
+function verifyCgsSignature(rawBody, timestamp, signatureHeader) {
+  if (!secret || !/^\d{10}$/.test(timestamp || '')) return false;
+  if (Math.abs(Math.floor(Date.now() / 1000) - Number(timestamp)) > 300) return false;
+
+  const match = /^sha256=([a-f0-9]{64})$/i.exec(signatureHeader || '');
+  if (!match) return false;
+
+  const expected = createHmac('sha256', Buffer.from(secret, 'utf8'))
+    .update(timestamp, 'utf8')
+    .update('.', 'utf8')
+    .update(rawBody)
+    .digest();
+  const received = Buffer.from(match[1], 'hex');
+  return received.length === expected.length && timingSafeEqual(received, expected);
+}
+
+app.post('/webhooks/cgs', express.raw({ type: 'application/json', limit: '64kb' }), async (req, res) => {
+  if (!Buffer.isBuffer(req.body)) return res.sendStatus(400);
+
+  const rawBody = req.body; // verifikasi byte asli sebelum JSON.parse
+  const timestamp = req.get('x-cgs-timestamp') || '';
+  const signature = req.get('x-cgs-signature') || '';
+  const eventId = req.get('x-cgs-event-id') || '';
+  const deliveryId = req.get('x-cgs-delivery-id') || '';
+  if (!eventId || !deliveryId || !verifyCgsSignature(rawBody, timestamp, signature)) {
+    return res.sendStatus(401);
+  }
+
+  let event;
+  try { event = JSON.parse(rawBody.toString('utf8')); } catch { return res.sendStatus(400); }
+  if (!event || typeof event !== 'object' || Array.isArray(event) || event.id !== eventId) {
+    return res.sendStatus(400);
+  }
+
+  if (event.event === 'webhook.test') {
+    const challenge = event.data?.challenge;
+    if (typeof challenge !== 'string' || !challenge) return res.sendStatus(400);
+    return res.status(200).json({ event: 'webhook.test', challenge });
+  }
+
+  if (event.event !== 'payment.paid' || event.data?.status !== 'PAID') {
+    return res.sendStatus(204); // hanya untuk event bertanda tangan yang memang diabaikan
+  }
+
+  const data = event.data;
+  if (typeof data.payment_id !== 'string' ||
+      typeof data.order_id !== 'string' ||
+      typeof data.reference_code !== 'string' ||
+      !Number.isSafeInteger(data.amount) || data.amount <= 0 || data.currency !== 'IDR') {
+    return res.sendStatus(400);
+  }
+
+  try {
+    // Implementasikan secara atomik di database aplikasi Anda:
+    // deduplikasi eventId, cocokkan payment/order, reference, amount, currency,
+    // lalu tandai lunas satu kali. Jangan percaya return_url/browser.
+    await processPaymentEventOnce({ eventId, deliveryId, data });
+    return res.sendStatus(204); // 2xx = delivery diakui CGS
+  } catch {
+    return res.sendStatus(500); // kegagalan sementara: CGS dapat mencoba lagi
+  }
+});
+
+app.use(express.json()); // route raw webhook harus didaftarkan lebih dahulu`;
+
+const paymentEventExample = String.raw`{
+  "id": "<ID_EVENT_DARI_X-CGS-EVENT-ID>",
+  "event": "payment.paid",
+  "data": {
+    "payment_id": "pay_example",
+    "order_id": "ord_example",
+    "external_reference": "INV-2026-0042",
+    "amount": 15000,
+    "currency": "IDR",
+    "status": "PAID"
+  }
+}`;
+
+function TutorialCodeCard({
+  label,
+  language,
+  code,
+  onCopy,
+  copied,
+}: {
+  label: string;
+  language: string;
+  code: string;
+  onCopy: (label: string, value: string) => void;
+  copied: string;
+}) {
+  const isCopied = copied === label;
+  return <article className="doc-code-card">
+    <div className="doc-code-toolbar">
+      <span>{language}</span>
+      <button className="doc-copy-button" type="button" onClick={() => void onCopy(label, code)} aria-label={isCopied ? `${label} tersalin` : `Salin ${label}`} title={isCopied ? 'Tersalin' : `Salin ${label}`}>
+        <span aria-live="polite">{isCopied ? 'Tersalin' : 'Salin contoh'}</span>
+        {isCopied ? <CheckCircle2 size={16} /> : <Copy size={16} />}
+      </button>
+    </div>
+    <pre><code>{code}</code></pre>
+  </article>;
+}
+
+export function Tutorial({ onCopy, copied, onNavigate }: TutorialProps) {
+  return <div className="docs-layout docs-layout--reference tutorial-layout">
+    <section className="panel docs-main tutorial-main">
+      <div className="panel-heading panel-heading--wrap">
+        <div><span className="eyebrow">NEW APPLICATION / STEP-BY-STEP</span><h3>Tutorial pendaftaran app & webhook</h3></div>
+        <GraduationCap size={20} className="tutorial-heading-icon" />
+      </div>
+      <p className="panel-intro">Ikuti urutan endpoint → pendaftaran → penyimpanan kredensial → Tes webhook → pembayaran uji. Dengan urutan ini, kesalahan umum seperti URL salah, secret tertukar, atau event tidak dideduplikasi bisa dicegah sebelum dipakai pelanggan.</p>
+
+      <div className="docs-callout tutorial-callout"><ShieldCheck size={16} /><span><strong>Penting:</strong> API key, <code>whSecret</code>, dan token ingress <code>X-Webhook-Token</code> adalah rahasia. Jangan kirim nilainya lewat chat, taruh di browser/Git/APK, atau tempel di URL.</span></div>
+
+      <div className="tutorial-actions">
+        <button className="button button--primary" type="button" onClick={() => onNavigate('apps')}><KeyRound size={15} /> Buka Daftar App</button>
+        <button className="button button--secondary" type="button" onClick={() => onNavigate('webhooks')}><Webhook size={15} /> Buka Relay</button>
+        <button className="button button--ghost" type="button" onClick={() => onNavigate('connector')}><Link2 size={15} /> Trakteer Connector</button>
+        <button className="button button--ghost" type="button" onClick={() => onNavigate('docs')}><BookOpen size={15} /> API Docs</button>
+      </div>
+
+      <ol className="docs-quick-steps tutorial-roadmap">
+        <li>Siapkan URL HTTPS final dan handler webhook.</li>
+        <li>Daftarkan nama, prefix unik, slug, dan URL webhook.</li>
+        <li>Simpan API key serta <code>whSecret</code> di backend.</li>
+        <li>Verifikasi challenge, lalu buat payment dari backend.</li>
+        <li>Pastikan event diproses idempoten dan delivery 2xx.</li>
+      </ol>
+
+      <details className="docs-section" open>
+        <summary><span><strong>1. Siapkan endpoint sebelum mendaftarkan app</strong><small>URL yang salah atau redirect adalah penyebab paling umum Tes webhook gagal.</small></span><ChevronDown size={17} /></summary>
+        <div className="docs-section-body">
+          <ul className="docs-feature-list">
+            <li><CheckCircle2 size={16} /><span>Deploy endpoint backend yang dapat dijangkau publik melalui <strong>HTTPS</strong>, misalnya <code>https://api.example.com/webhooks/cgs</code>.</span></li>
+            <li><CheckCircle2 size={16} /><span>Endpoint harus menerima <code>POST application/json</code> di path yang sama persis dengan URL yang nanti dimasukkan pada CGS.</span></li>
+            <li><CheckCircle2 size={16} /><span>Gunakan URL final tanpa pengalihan. CGS tidak mengikuti redirect. URL harus memakai hostname publik—bukan localhost, IP privat, atau alamat staging yang tidak dapat diakses CGS.</span></li>
+            <li><CheckCircle2 size={16} /><span>Pasang handler raw-body sebelum JSON middleware, siapkan penyimpanan deduplikasi event, dan izinkan request dari Worker CGS mencapai endpoint.</span></li>
+          </ul>
+          <div className="docs-callout docs-callout--warning"><AlertTriangle size={16} /><span>Jangan pasang API key atau secret di query URL. URL webhook bukan tempat menyimpan kredensial; autentikasi callback memakai header signature HMAC.</span></div>
+        </div>
+      </details>
+
+      <details className="docs-section" open>
+        <summary><span><strong>2. Daftarkan aplikasi baru</strong><small>Dashboard → Daftar App → Tambah app.</small></span><ChevronDown size={17} /></summary>
+        <div className="docs-section-body">
+          <ol className="tutorial-numbered-list">
+            <li>Buka <strong>Daftar App</strong>, pilih <strong>Tambah app</strong>, lalu lengkapi form. Jangan membuat duplikat jika aplikasi Anda sudah terdaftar; buka aplikasi yang ada dan perbarui konfigurasi yang diperlukan.</li>
+            <li>Pilih <strong>prefix 2–5 huruf/angka yang unik</strong>, misalnya <code>QRA</code> untuk Quran App. Prefix dipakai pada referensi transaksi—pilih yang stabil dan jangan meniru prefix aplikasi lain.</li>
+            <li><strong>Slug</strong> boleh dikosongkan agar dibuat dari nama. Slug dan prefix harus unik; jika muncul konflik, periksa directory dan pilih nilai yang memang milik aplikasi Anda.</li>
+            <li><strong>Situs publik</strong> opsional dan hanya untuk pencarian ikon checkout. Ini bukan URL webhook.</li>
+            <li><strong>Webhook URL</strong> wajib: masukkan endpoint HTTPS final dari langkah pertama, termasuk path yang tepat.</li>
+          </ol>
+          <div className="tutorial-field-grid" role="list" aria-label="Kolom pendaftaran aplikasi">
+            <div role="listitem"><strong>Nama aplikasi</strong><span>Wajib · maksimal 120 karakter</span></div>
+            <div role="listitem"><strong>Prefix korelasi</strong><span>Wajib · 2–5 huruf/angka · unik</span></div>
+            <div role="listitem"><strong>Slug</strong><span>Opsional · otomatis dari nama · unik</span></div>
+            <div role="listitem"><strong>Situs publik</strong><span>Opsional · HTTPS · hanya untuk ikon</span></div>
+            <div role="listitem"><strong>Webhook URL</strong><span>Wajib · HTTPS publik · tanpa redirect</span></div>
+            <div role="listitem"><strong>Deskripsi</strong><span>Opsional · maksimal 255 karakter</span></div>
+          </div>
+          <div className="tutorial-example-row"><span>Contoh data form (ilustrasi)</span><code>Nama: Quran App<br />Prefix: QRA<br />Slug: quran-app<br />Situs: https://shop.example.com<br />Webhook: https://api.example.com/webhooks/cgs</code></div>
+        </div>
+      </details>
+
+      <details className="docs-section">
+        <summary><span><strong>3. Simpan dua kredensial yang berbeda</strong><small>Kredensial baru ditampilkan satu kali saat aplikasi dibuat.</small></span><ChevronDown size={17} /></summary>
+        <div className="docs-section-body">
+          <div className="tutorial-credential-grid">
+            <div><span className="eyebrow">CGS_APP_API_KEY</span><strong>Backend aplikasi → API CGS</strong><p>Untuk membuat atau memeriksa payment. Kirim sebagai <code>Authorization: Bearer …</code> dari server, bukan dari browser.</p></div>
+            <div><span className="eyebrow">CGS_WH_SECRET</span><strong>CGS → backend aplikasi</strong><p>Untuk memverifikasi <code>X-CGS-Signature</code> pada webhook keluar. Gunakan nilai penuh sebagai teks UTF-8; jangan decode bagian base64url-nya.</p></div>
+          </div>
+          <TutorialCodeCard label="Contoh environment backend" language="ENV · PLACEHOLDER" code={environmentExample} onCopy={onCopy} copied={copied} />
+          <ul className="docs-feature-list">
+            <li><LockKeyhole size={16} /><span>Salin saat form pembuatan menampilkan kredensial, lalu simpan di secret manager backend (misalnya Cloudflare Worker Secret, environment server, atau vault perusahaan).</span></li>
+            <li><AlertTriangle size={16} /><span><code>X-Webhook-Token</code> milik ingress Trakteer adalah kredensial yang berbeda. Jangan gunakan token Trakteer untuk memverifikasi relay CGS.</span></li>
+            <li><ShieldCheck size={16} /><span>Dashboard tidak dapat menampilkan ulang secret lama. Fingerprint 8 karakter hanya untuk perbandingan aman dengan QuranKu <code>/api/cgs/diag</code>; fingerprint tidak dapat menandatangani webhook.</span></li>
+          </ul>
+          <p className="docs-small-note">Nilai pada contoh hanyalah placeholder. Jangan tempelkan secret production ke contoh ini, laporan bug, atau percakapan.</p>
+        </div>
+      </details>
+
+      <details className="docs-section">
+        <summary><span><strong>4. Implementasikan receiver HMAC dengan raw body</strong><small>Verifikasi signature dulu, parse JSON setelahnya, lalu proses payment satu kali.</small></span><ChevronDown size={17} /></summary>
+        <div className="docs-section-body">
+          <p>CGS mengirim header <code>X-CGS-Event-Id</code>, <code>X-CGS-Delivery-Id</code>, <code>X-CGS-Timestamp</code>, dan <code>X-CGS-Signature: sha256=&lt;64 hex&gt;</code>. Signature adalah HMAC-SHA256 dari <code>timestamp + "." + rawBody</code>; key-nya adalah seluruh <code>whSecret</code> persis seperti diterbitkan CGS.</p>
+          <TutorialCodeCard label="Receiver webhook Node.js Express" language="NODE.JS · EXPRESS" code={webhookReceiverExample} onCopy={onCopy} copied={copied} />
+          <div className="docs-callout"><ShieldCheck size={16} /><span>Contoh receiver memanggil <code>processPaymentEventOnce</code> sebagai placeholder. Implementasikan fungsi tersebut secara atomik di database aplikasi: cocokkan <code>payment_id</code>, <code>order_id</code>, reference, nominal, dan currency; deduplikasi berdasarkan <code>event.id</code>; baru ubah order ke lunas. Pastikan perubahan sudah tersimpan sebelum membalas 2xx; balas 5xx untuk kegagalan sementara agar relay dapat mencoba lagi.</span></div>
+          <h4>Contoh payload payment</h4>
+          <TutorialCodeCard label="Contoh event payment.paid" language="JSON · CONTOH" code={paymentEventExample} onCopy={onCopy} copied={copied} />
+          <p className="docs-small-note">Deduplikasi dengan Event ID, bukan Delivery ID: delivery yang sama dapat dicoba ulang. Jangan tandai lunas hanya karena pengguna kembali ke <code>return_url</code>.</p>
+        </div>
+      </details>
+
+      <details className="docs-section">
+        <summary><span><strong>5. Buat payment dari backend aplikasi</strong><small>Ambil metode terbaru, gunakan key idempotensi unik, simpan ID sebelum membuka checkout.</small></span><ChevronDown size={17} /></summary>
+        <div className="docs-section-body">
+          <p>Ambil daftar metode dan pakai <code>id</code> yang berstatus <code>available</code>. Jangan hardcode ID metode lama atau memanggil API dengan API key dari browser. API hanya menerima currency <code>IDR</code>, <code>amount</code> bilangan bulat 1–10.000.000, dan nominal harus mengikuti <code>min_price</code>/<code>max_price</code> metode.</p>
+          <div className="docs-callout docs-callout--warning"><AlertTriangle size={16} /><span>Sebelum membuat payment, buka <strong>Advanced modules → Trakteer Connector</strong>. Isi Creator user ID (ID saja, bukan URL/slug), pastikan checkout siap, lalu atur webhook native Trakteer ke <code>POST https://pay.cgs.my.id/api/v1/webhooks/trakteer</code> dengan header <code>X-Webhook-Token</code> yang cocok. Worker secret <code>TRAKTEER_WEBHOOK_TOKEN</code> diprioritaskan; bila tidak ada, token fallback disimpan terenkripsi di Connector. HMAC adapter bersifat opsional. Ini jalur ingress Trakteer—berbeda dari relay keluar yang memakai <code>whSecret</code> per aplikasi.</span></div>
+          <TutorialCodeCard label="Ambil daftar metode" language="CURL · TANPA API KEY" code={paymentMethodsExample} onCopy={onCopy} copied={copied} />
+          <TutorialCodeCard label="Contoh respons daftar metode" language="JSON · POTONGAN" code={paymentMethodsResponseExample} onCopy={onCopy} copied={copied} />
+          <TutorialCodeCard label="Buat payment backend" language="CURL · BACKEND SAJA" code={createPaymentExample} onCopy={onCopy} copied={copied} />
+          <TutorialCodeCard label="Contoh respons buat payment" language="JSON · RINGKASAN" code={createdPaymentResponseExample} onCopy={onCopy} copied={copied} />
+          <p>Berikan <code>checkout_url</code> dari respons ke pelanggan untuk menyelesaikan pembayaran; jangan membuat URL checkout sendiri. Respons awal berstatus <code>PENDING</code>, bukan bukti lunas.</p>
+          <ul className="docs-feature-list">
+            <li><CheckCircle2 size={16} /><span><code>Idempotency-Key</code> wajib 8–128 karakter ASCII tanpa spasi. Gunakan key baru untuk payment attempt baru; saat retry dengan body yang sama dalam jendela 48 jam, pakai key yang sama. Jangan pakai key lama untuk nominal atau metode yang sudah berubah.</span></li>
+            <li><CheckCircle2 size={16} /><span>Jika mengirim <code>external_reference</code>, buat nilainya unik per aplikasi (maksimal 128 karakter). Retry attempt yang sama memakai key dan body yang sama; payment attempt baru perlu key baru dan reference baru (misalnya <code>INV-2026-0042-A2</code>) agar tidak mendapat <code>409 external_reference_conflict</code>. Simpan <code>payment_id</code>, <code>order_id</code>, dan reference di backend sebelum mengembalikan <code>checkout_url</code> ke klien.</span></li>
+            <li><AlertTriangle size={16} /><span>HTTP sukses membuat checkout bukan status lunas. Payment hanya dianggap <code>PAID</code> setelah event terautentikasi cocok dengan record aplikasi.</span></li>
+          </ul>
+        </div>
+      </details>
+
+      <details className="docs-section">
+        <summary><span><strong>6. Jalankan Tes webhook, lalu uji end-to-end</strong><small>Challenge tidak membuat payment; delivery sungguhan harus berasal dari aplikasi yang benar.</small></span><ChevronDown size={17} /></summary>
+        <div className="docs-section-body">
+          <ol className="tutorial-numbered-list">
+            <li>Buka detail aplikasi dan pastikan URL yang tersimpan sama persis dengan route backend. Tekan <strong>Tes webhook</strong>.</li>
+            <li>CGS mengirim event bertanda tangan <code>webhook.test</code>. Receiver harus membalas HTTP 2xx dengan JSON yang berisi <code>{'{ "event": "webhook.test", "challenge": "nilai-sama-persis" }'}</code>.</li>
+            <li>Balas cepat: tes berhenti setelah 8 detik dan respons dibatasi maksimal 2 KB. JSON harus memuat challenge yang sama persis dengan <code>event.data.challenge</code>.</li>
+            <li>Status <strong>VERIFIED</strong> hanya membuktikan signed challenge pada jalur <strong>CGS → aplikasi Anda</strong> berhasil. Tes ini tidak membuat payment, tidak menguji jalur ingress <strong>Trakteer → CGS</strong> atau settlement Trakteer, dan tidak menjamin event <code>payment.paid</code> akan diproses database aplikasi.</li>
+            <li>Untuk end-to-end, buat payment menggunakan API key aplikasi merchant yang sama, selesaikan pembayaran melalui metode resmi, lalu periksa <strong>Relay</strong> hingga delivery berstatus <code>DELIVERED</code>.</li>
+            <li>Di Relay, gunakan tombol salin pada URL atau ID; tombol diagnostik menyalin status, retry, HTTP, latensi, dan error. Body respons endpoint tidak disimpan oleh Relay.</li>
+          </ol>
+          <div className="docs-callout docs-callout--warning"><AlertTriangle size={16} /><span>Payment pada halaman Support Developers menggunakan aplikasi sistem yang tidak mengirim webhook relay keluar. Jangan gunakan transaksi Support sebagai uji callback aplikasi merchant.</span></div>
+        </div>
+      </details>
+
+      <details className="docs-section">
+        <summary><span><strong>7. Diagnosis cepat jika ada masalah</strong><small>Bedakan kegagalan Tes webhook, signature, dan delivery payment.</small></span><ChevronDown size={17} /></summary>
+        <div className="docs-section-body">
+          <div className="tutorial-troubleshoot-grid">
+            <div><strong>Tes mendapat 404</strong><span>Path atau method tidak cocok, atau deployment receiver belum aktif. Pastikan route menerima POST.</span></div>
+            <div><strong>Tes mendapat 3xx / redirect</strong><span>Masukkan URL HTTPS final langsung; CGS tidak mengikuti pengalihan.</span></div>
+            <div><strong><code>invalid_signature</code> / HTTP 401</strong><span>Pastikan memakai <code>whSecret</code> CGS yang tepat, raw body asli, timestamp 10 digit, dan header signature. Jangan gunakan token ingress Trakteer.</span></div>
+            <div><strong>HTTP 2xx tapi Tes FAILED</strong><span>Balas JSON berisi event <code>webhook.test</code> dan challenge yang sama persis. Body kosong atau challenge berbeda tidak lolos verifikasi.</span></div>
+            <div><strong>Delivery masih PENDING</strong><span>Lihat HTTP terakhir, error, percobaan, dan jadwal retry di Relay. Non-2xx atau masalah jaringan memicu retry.</span></div>
+            <div><strong>Payment PAID, tidak ada Relay</strong><span>Pastikan payment dibuat atas aplikasi merchant dengan webhook URL aktif. Status ledger PAID bukan bukti delivery endpoint sukses.</span></div>
+          </div>
+          <p className="docs-small-note">Jika fingerprint di detail aplikasi dan QuranKu <code>webhook_secret.fingerprint</code> berbeda, kedua sisi memakai secret berbeda setelah normalisasi. Jika fingerprint sama tetapi signature tetap ditolak, cek raw body, header, timestamp, dan versi receiver; fingerprint saja bukan uji seluruh handler. Jangan bagikan token diag atau secret mentah.</p>
+          <button className="button button--secondary tutorial-inline-action" type="button" onClick={() => onNavigate('webhooks')}><Webhook size={15} /> Buka monitor Relay</button>
+        </div>
+      </details>
+    </section>
+
+    <aside className="panel panel--dark docs-aside tutorial-aside">
+      <span className="eyebrow">GO-LIVE CHECKLIST</span>
+      <h3>Sebelum menerima pelanggan</h3>
+      <ul className="docs-check-list">
+        <li>App memakai nama jelas serta prefix 2–5 karakter yang unik.</li>
+        <li>Webhook URL adalah endpoint HTTPS final, publik, dan tidak redirect.</li>
+        <li>API key dan <code>whSecret</code> tersimpan aman di backend, bukan browser.</li>
+        <li>Trakteer Connector aktif dengan Creator user ID yang benar.</li>
+        <li>Tes webhook menghasilkan <code>VERIFIED</code> dengan challenge yang benar.</li>
+        <li>Backend memverifikasi raw body, timestamp, signature, dan Event ID.</li>
+        <li>Event <code>payment.paid</code> dideduplikasi dan dicocokkan ke order/nominal.</li>
+        <li>Uji sungguhan pada app merchant menghasilkan <code>DELIVERED</code>.</li>
+      </ul>
+      <div className="tutorial-key-separation">
+        <strong>Jangan tertukar</strong>
+        <span><code>CGS_APP_API_KEY</code> → backend Anda membuat payment di CGS.</span>
+        <span><code>whSecret</code> → backend Anda memverifikasi callback CGS.</span>
+        <span><code>X-Webhook-Token</code> → CGS memverifikasi ingress Trakteer.</span>
+      </div>
+      <div className="docs-callout docs-callout--warning"><AlertTriangle size={16} /><span>Relay menyimpan status dan metadata, bukan body respons HTTP endpoint.</span></div>
+      <button className="button button--primary button--full" type="button" onClick={() => onNavigate('apps')}><ArrowRight size={15} /> Mulai pendaftaran</button>
+    </aside>
+  </div>;
+}

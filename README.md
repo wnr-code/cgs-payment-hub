@@ -6,6 +6,10 @@ CGS Pay menyediakan API pembayaran untuk aplikasi yang telah terdaftar. Integras
 
 Baca [Panduan Integrasi API](docs/third-party-integration.md) untuk contoh request, pembuatan pembayaran, verifikasi callback, dan pemasangan aplikasi klien.
 
+## Deploy Worker produksi
+
+Prosedur rilis resmi, prasyarat GitHub Actions, batas migrasi D1, dan langkah verifikasi ada di [Panduan deploy produksi](docs/production-deploy.md). Deploy produksi dijalankan manual melalui workflow **Deploy Cloudflare Worker** dari `main`; perubahan branch fitur belum live sampai dirilis melalui alur review tersebut.
+
 ## Pilihan aplikasi klien
 
 - **Website / React:** pengguna membuka checkout dari browser.

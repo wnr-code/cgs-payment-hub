@@ -1,6 +1,6 @@
 import { authenticateAdmin } from './auth';
 import { writeAudit } from './audit';
-import { encryptSecret, randomId, randomToken, sha256Hex } from './crypto';
+import { decryptSecret, encryptSecret, hmacHex, randomId, randomToken, sha256Hex } from './crypto';
 import { decryptTrakteerConnectorSecrets, encryptTrakteerConnectorSecrets, type TrakteerConnectorSecrets } from './trakteer-secrets';
 import { HttpError } from './errors';
 import { jsonResponse, readJson } from './http';
@@ -37,6 +37,25 @@ function optionalCredential(value: unknown, field: string, maxLength: number): s
 
 async function admin(request: Request, env: Env): Promise<AdminAuth> {
   return authenticateAdmin(request, env);
+}
+
+async function computeWebhookSecretFingerprint(secret: string): Promise<string | null> {
+  const normalizedSecret = secret.trim().replace(/^["']|["']$/g, '').trim();
+  if (!normalizedSecret) return null;
+  try {
+    return (await hmacHex(normalizedSecret, 'quranku-cgs-webhook')).slice(0, 8);
+  } catch {
+    return null;
+  }
+}
+
+async function webhookSecretFingerprint(ciphertext: unknown, env: Env): Promise<string | null> {
+  if (typeof ciphertext !== 'string' || !ciphertext || !env.CREDENTIALS_ENCRYPTION_KEY) return null;
+  try {
+    return await computeWebhookSecretFingerprint(await decryptSecret(ciphertext, env.CREDENTIALS_ENCRYPTION_KEY));
+  } catch {
+    return null;
+  }
 }
 
 export async function getAdminOverview(request: Request, env: Env): Promise<Response> {
@@ -94,6 +113,7 @@ export async function listApplications(request: Request, env: Env): Promise<Resp
   await admin(request, env);
   const rows = await env['bin-pay'].prepare(
     `SELECT a.id, a.slug, a.prefix, a.name, a.description, a.website_url, a.webhook_url, a.status, a.created_at, a.updated_at,
+            a.webhook_secret_ciphertext,
             a.webhook_verification_status, a.webhook_last_tested_at, a.webhook_verified_at,
             a.webhook_last_test_http_status, a.webhook_last_test_latency_ms, a.webhook_last_test_error,
             (SELECT COUNT(*) FROM application_credentials c WHERE c.app_id = a.id AND c.revoked_at IS NULL) AS active_credentials,
@@ -102,7 +122,13 @@ export async function listApplications(request: Request, env: Env): Promise<Resp
             (SELECT COUNT(*) FROM webhook_deliveries d WHERE d.app_id = a.id) AS delivery_count
      FROM applications a ORDER BY a.created_at DESC LIMIT ?`,
   ).bind(queryLimit(request)).all<Record<string, unknown>>();
-  return jsonResponse({ applications: rows.results ?? [] });
+  const applications = await Promise.all((rows.results ?? []).map(async (row) => {
+    const application = { ...row };
+    const fingerprint = await webhookSecretFingerprint(application.webhook_secret_ciphertext, env);
+    delete application.webhook_secret_ciphertext;
+    return { ...application, webhook_secret_fingerprint: fingerprint };
+  }));
+  return jsonResponse({ applications });
 }
 
 export async function listAdminPayments(request: Request, env: Env): Promise<Response> {
@@ -162,6 +188,7 @@ export async function createApplication(request: Request, env: Env, requestId: s
   const credentialId = randomId('cred');
   const apiKey = `cgs_live_${randomToken(32)}`;
   const webhookSecret = `cgs_whsec_${randomToken(32)}`;
+  const webhookSecretFingerprint = await computeWebhookSecretFingerprint(webhookSecret);
   const now = new Date().toISOString();
   const webhookSecretCiphertext = await encryptSecret(webhookSecret, env.CREDENTIALS_ENCRYPTION_KEY);
   await env['bin-pay'].batch([
@@ -185,6 +212,7 @@ export async function createApplication(request: Request, env: Env, requestId: s
   return jsonResponse({
     application: {
       id: appId, slug, prefix, name, description, website_url: websiteUrl, webhook_url: webhookUrl, status: 'ACTIVE',
+      webhook_secret_fingerprint: webhookSecretFingerprint,
       webhook_verification_status: 'UNVERIFIED', webhook_last_tested_at: null, webhook_verified_at: null,
       webhook_last_test_http_status: null, webhook_last_test_latency_ms: null, webhook_last_test_error: null,
     },
@@ -477,7 +505,8 @@ export async function listWebhookDeliveries(request: Request, env: Env): Promise
   const where = filters.length ? `WHERE ${filters.join(' AND ')}` : '';
   const [rows, summary] = await Promise.all([
     env['bin-pay'].prepare(
-      `SELECT d.id, d.app_id, a.name AS app_name, d.payment_id, d.target_url, d.status,
+      `SELECT d.id, d.app_id, a.name AS app_name, d.payment_id, d.target_url,
+              json_extract(d.payload_json, '$.id') AS event_id, d.status,
               d.attempt_count, d.max_attempts, d.next_attempt_at, d.last_http_status, d.latency_ms, d.last_error,
               d.created_at, d.updated_at, d.delivered_at
        FROM webhook_deliveries d JOIN applications a ON a.id = d.app_id

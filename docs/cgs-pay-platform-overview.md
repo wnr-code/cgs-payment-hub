@@ -25,6 +25,14 @@ Checkout tetap memakai brand dan domain bersama CGS (`CGS PAY` pada `pay.cgs.my.
 
 Ada jalur opsional untuk settlement adapter tepercaya yang mengirim event ternormalisasi dan `X-Trakteer-Signature`. Jalur ini berbeda dari webhook native Trakteer dan tidak diperlukan untuk integrasi native.
 
+## Pemantauan relay webhook di admin
+
+Webhook Monitor mencatat callback **keluar** dari CGS ke URL aplikasi, bukan webhook masuk dari Trakteer. Baris delivery menyediakan salin URL target serta ID delivery, event, dan payment. Bundel diagnostik salin mencakup aplikasi, status, jumlah/jadwal retry, HTTP terakhir, latensi, error, dan waktu update. ID event diambil dari `payload_json.id`.
+
+Detail aplikasi juga menampilkan fingerprint 8 karakter untuk membandingkan `whSecret` CGS dengan `webhook_secret.fingerprint` di QuranKu `/api/cgs/diag`. Fingerprint dibuat dari secret yang didekripsi di Worker; endpoint daftar aplikasi mengembalikan fingerprint, bukan secret mentah atau ciphertext. Endpoint registrasi tetap menampilkan kredensial baru satu kali. Rumus yang diselaraskan dengan source QuranKu adalah HMAC-SHA256 atas `whSecret` yang dinormalisasi (trim spasi dan tanda kutip di tepi), dengan pesan `quranku-cgs-webhook`, lalu 8 karakter heksadesimal pertama. Kecocokan hanya berlaku bila build production QuranKu menggunakan rumus diagnostik yang sama.
+
+Relay membuang body respons HTTP setelah membaca status. Karena body itu tidak disimpan di D1, Monitor hanya dapat menunjukkan status HTTP, latensi, dan error yang dicatat—bukan body respons endpoint. Status payment `PAID` juga tidak berarti delivery sudah sukses; periksa status delivery secara terpisah. Payment dari Support Developers memang tidak membuat relay webhook keluar.
+
 ## Halaman Support Developers
 
 Route publik `/developers` (alias `/support` dan `/support-developers`) membuat payment lewat endpoint server-side CGS untuk aplikasi sistem `Support Developers`; tidak ada API key di browser. Profil kreator dibatasi ke ID `@lanteraku` yang tercatat di source. Untuk sementara, form hanya menampilkan dan menerima QRIS Trakteer bila sesi mengembalikan payload QR inline yang tervalidasi. QRIS ditampilkan oleh Custom Native UI CGS; tidak ada iframe, Snap.js, Snap redirect, maupun handoff ke tab baru. Bank, virtual account, dan e-wallet disembunyikan serta ditolak sampai kontrak API resmi Trakteer menyediakan instruksi native yang dibutuhkan, termasuk bank/nomor VA, total bayar final, dan masa berlaku. Nominal dukungan tidak diperlakukan sebagai total gateway final. Rentang unit mengikuti batas nominal QRIS yang dilaporkan upstream; bila batas maksimum upstream tidak tersedia, batas transaksi sistem CGS sebesar Rp10.000.000 berlaku. Endpoint memeriksa same-origin, idempotensi, dan batas lima pembuatan per alamat IP Cloudflare per jendela 15 menit. Hanya webhook terautentikasi yang dapat mengubah status menjadi `PAID`; aplikasi sistem ini tidak mengirim relay webhook keluar.

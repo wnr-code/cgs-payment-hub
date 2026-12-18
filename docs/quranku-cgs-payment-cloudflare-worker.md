@@ -5,7 +5,7 @@ Panduan ini berada di repository **CGS Payment Hub** dan menjelaskan integrasi d
 - **CGS Payment Hub (`wnr-code/cgs-payment-hub`)** memiliki API pembayaran, admin, D1 `paycgs-hub`, relay callback bertanda tangan, dan tes endpoint `webhook.test`.
 - **QuranKu (`wnr-code/quran-cgs`)** memiliki halaman INFAQ, Worker, D1 `quran`, penyimpanan secret, dan penerima callback. Perubahan kode, migrasi D1, pengujian, dan deployment QuranKu dilakukan di repo serta workflow QuranKu sendiri.
 
-Panduan ini khusus untuk source QuranKu yang memakai Cloudflare Worker dan D1—bukan contoh Node.js/Express. Catatan source yang ditinjau mengacu ke snapshot branch `main` repo QuranKu pada commit [`17c46f8de8e2065e0c43584ea43325ae36b4d8f0`](https://github.com/wnr-code/quran-cgs/commit/17c46f8de8e2065e0c43584ea43325ae36b4d8f0); periksa source QuranKu terbaru sebelum menerapkan contoh.
+Panduan ini khusus untuk source QuranKu yang memakai Cloudflare Worker dan D1—bukan contoh Node.js/Express. Contoh implementasi di bawah mengacu ke snapshot branch `main` repo QuranKu pada commit [`17c46f8de8e2065e0c43584ea43325ae36b4d8f0`](https://github.com/wnr-code/quran-cgs/commit/17c46f8de8e2065e0c43584ea43325ae36b4d8f0); periksa source QuranKu terbaru sebelum menerapkan contoh. Rumus fingerprint `/api/cgs/diag` diverifikasi terpisah pada source commit [`054c26074c3cf62a60341f5e2ebd25326ba3e051`](https://github.com/wnr-code/quran-cgs/commit/054c26074c3cf62a60341f5e2ebd25326ba3e051); ini tidak membuktikan Worker production menjalankan commit tersebut.
 
 > **Cakupan dan urutan:** panduan ini untuk migrasi dari checkout Trakteer langsung di QuranKu ke checkout CGS Pay. Gunakan aplikasi QuranKu yang **sudah terdaftar** di CGS Pay; jangan membuat app duplikat. Terapkan kode, secrets, dan skema D1 QuranKu di repo `quran-cgs`, uji lokal, lalu deploy Worker QuranKu melalui proses rilis QuranKu. Setelah callback route tersedia, simpan URL-nya pada aplikasi di admin CGS Pay dan jalankan Tes webhook. Sesudah challenge lulus, uji API/checkout dan lakukan transaksi terkontrol sebelum cutover. CGS Pay dan QuranKu adalah dua deployment terpisah.
 >
@@ -68,7 +68,7 @@ Aplikasi QuranKu sudah terdaftar di CGS Pay; **jangan membuat aplikasi kedua**. 
    Gunakan hostname kanonis QuranKu yang tercantum di source (`https://quran.cgs.my.id`); `quranku.cgs.my.id` tidak ada di allowlist CORS saat ini dan belum diverifikasi sebagai alias. Perubahan URL membatalkan hasil tes endpoint sebelumnya dan berlaku untuk semua callback aplikasi tersebut. Setelah menyimpan URL, tekan **Tes webhook** di workspace aplikasi CGS. Bila gagal, perbaiki receiver di repo QuranKu dan deploy ulang sebelum mengetes kembali; jangan menganggap sekadar menyimpan URL sebagai verifikasi. Callback payment yang mendapat non-2xx akan masuk antrean retry CGS.
 5. Catat prefix 2–5 karakter yang sudah ada dan jangan ganti jika tidak perlu. Gunakan base URL produksi `https://pay.cgs.my.id`; `app_id` tidak perlu dikirim karena API key menentukan aplikasi.
 
-Jika API key atau `whSecret` lama hilang, jangan membuat app duplikat atau mengirim secret lewat chat. Gunakan prosedur penggantian/rotasi kredensial CGS yang aman. URL webhook disimpan di konfigurasi aplikasi **CGS Pay**, bukan sebagai secret QuranKu; jika domain QuranKu berubah, perbarui URL webhook di admin CGS serta `return_url`/origin yang relevan di konfigurasi QuranKu.
+Jika API key atau `whSecret` lama hilang, jangan membuat app duplikat atau mengirim secret lewat chat. Source CGS saat ini tidak menyediakan aksi admin self-service untuk melihat ulang atau merotasi `whSecret`; koordinasikan penggantian dengan operator melalui kanal operasional yang disetujui. Rotasi harus memperbarui secret di kedua sisi (CGS dan QuranKu), lalu Tes webhook dijalankan ulang. URL webhook disimpan di konfigurasi aplikasi **CGS Pay**, bukan sebagai secret QuranKu; jika domain QuranKu berubah, perbarui URL webhook di admin CGS serta `return_url`/origin yang relevan di konfigurasi QuranKu.
 
 ## 4. Simpan secret di Cloudflare Worker QuranKu
 
@@ -88,7 +88,7 @@ npx wrangler secret put CGS_WH_SECRET
 npx wrangler secret put CGS_REQUEST_HASH_SECRET  # hanya bila memakai phone/cashtag
 ```
 
-`CGS_APP_API_KEY` dan `CGS_WH_SECRET` wajib; secret hash terpisah diperlukan hanya jika field kontak metode diproses. Jangan memakai ulang API key atau `whSecret` sebagai kunci HMAC fingerprint. Untuk local development, simpan nilai uji hanya di `.dev.vars` yang diabaikan Git. Jangan menaruh secret di `[vars]` pada `wrangler.toml`. URL CGS dapat ditetapkan sebagai konstanta `https://pay.cgs.my.id`; jangan menerima base URL dari request browser.
+`CGS_APP_API_KEY` dan `CGS_WH_SECRET` wajib. `CGS_REQUEST_HASH_SECRET` hanya diperlukan bila Worker memproses `phone`/`cashtag`; secret khusus ini dipakai untuk HMAC fingerprint data kontak yang disimpan pada `request_hash`. Jangan gunakan ulang API key atau `whSecret` sebagai `CGS_REQUEST_HASH_SECRET`—ini berbeda dari fingerprint verifikasi `whSecret` di `/api/cgs/diag`. Untuk local development, simpan nilai uji hanya di `.dev.vars` yang diabaikan Git. Jangan menaruh secret di `[vars]` pada `wrangler.toml`. URL CGS dapat ditetapkan sebagai konstanta `https://pay.cgs.my.id`; jangan menerima base URL dari request browser.
 
 D1 QuranKu sudah diikat sebagai `DB` (`database_name = "quran"`). Contoh berikut memakai `env.DB`, sesuai `worker/index.js` QuranKu.
 
@@ -710,6 +710,12 @@ Balas `200 application/json` seperti berikut. Jangan membuat/memperbarui attempt
 }
 ```
 
+### Cocokkan `whSecret` tanpa membagikan secret
+
+Pada versi source CGS ini, detail aplikasi menampilkan fingerprint 8 karakter; `/api/cgs/diag` pada source QuranKu yang diperiksa di commit `054c26074c3cf62a60341f5e2ebd25326ba3e051` juga mengembalikan `webhook_secret.fingerprint`. Perubahan dashboard CGS baru tersedia di production setelah deploy. Keduanya memakai HMAC-SHA256 dengan pesan `quranku-cgs-webhook`, mengambil 8 karakter heksadesimal pertama, dan menormalisasi `whSecret` dengan menghapus spasi serta tanda kutip di tepi. Nilai yang sama membantu memastikan kedua sisi memakai secret yang sama setelah normalisasi—fingerprint bukan `whSecret` dan tidak bisa dipakai untuk menandatangani webhook.
+
+Bandingkan hanya kedua nilai fingerprint. Endpoint diag memerlukan token konfigurasi; jangan membagikan token, URL diag ber-token, atau secret mentah. Jika fingerprint berbeda, periksa secret Worker QuranKu dan secret yang tersimpan di CGS melalui kanal operasional aman. Jika sama tetapi webhook tetap mendapat `401`, lanjutkan periksa raw body, timestamp, dan header signature; kecocokan fingerprint saja tidak menguji seluruh proses verifikasi. Pastikan juga deployment production menjalankan versi receiver yang rumus diagnostiknya sama.
+
 Contoh berikut adalah file `functions/api/cgs-webhook.js` yang harus dibuat/diubah dan di-deploy dari **repo QuranKu**. Ia memakai Web Crypto di Cloudflare Workers. Penyimpanan event, perubahan status, dan pencatatan donasi untuk `payment.paid` dilakukan dalam satu `D1.batch()` agar tidak ada status lunas tanpa event yang tersimpan; cabang `webhook.test` harus keluar lebih awal tanpa menyentuh D1.
 
 ```js
@@ -1047,5 +1053,6 @@ CGS mengirim callback `payment.paid` at-least-once. Jika endpoint QuranKu mengem
 - [QuranKu halaman INFAQ](https://github.com/wnr-code/quran-cgs/blob/17c46f8de8e2065e0c43584ea43325ae36b4d8f0/src/pages/infaq.js)
 - [QuranKu Trakteer webhook](https://github.com/wnr-code/quran-cgs/blob/17c46f8de8e2065e0c43584ea43325ae36b4d8f0/functions/api/trakteer-webhook.js)
 - [QuranKu D1 helper](https://github.com/wnr-code/quran-cgs/blob/17c46f8de8e2065e0c43584ea43325ae36b4d8f0/functions/lib/db.js)
+- [QuranKu `/api/cgs/diag` fingerprint (commit yang diperiksa)](https://github.com/wnr-code/quran-cgs/blob/054c26074c3cf62a60341f5e2ebd25326ba3e051/functions/api/cgs-diag.js)
 - [Kontrak API & callback CGS](./third-party-integration.md)
 - [Quickstart API CGS QuranKu](./quranku-cgs-payment-api.md) (contoh Express generik; untuk Worker gunakan panduan ini)
