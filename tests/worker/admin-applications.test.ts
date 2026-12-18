@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { createApplication, deleteApplication, updateApplication } from '../../src/worker/admin';
+import { hmacHex } from '../../src/worker/crypto';
 import type { Env } from '../../src/worker/types';
 
 const adminKey = 'admin-test-key-that-is-longer-than-32-characters';
@@ -110,7 +111,7 @@ describe('application registration', () => {
       env,
       'req_create_app',
     );
-    const payload = await response.json() as { application: { prefix: string; website_url: string | null; webhook_url: string }; credentials: { api_key: string; webhook_secret: string } };
+    const payload = await response.json() as { application: { prefix: string; website_url: string | null; webhook_url: string; webhook_secret_fingerprint: string }; credentials: { api_key: string; webhook_secret: string } };
 
     expect(response.status).toBe(201);
     expect(payload.application).toMatchObject({
@@ -120,6 +121,7 @@ describe('application registration', () => {
     });
     expect(payload.credentials.api_key).toMatch(/^cgs_live_/);
     expect(payload.credentials.webhook_secret).toMatch(/^cgs_whsec_/);
+    expect(payload.application.webhook_secret_fingerprint).toBe((await hmacHex(payload.credentials.webhook_secret, 'quranku-cgs-webhook')).slice(0, 8));
     const applicationInsert = queries.find(({ sql }) => sql.includes('INSERT INTO applications'));
     expect(applicationInsert?.sql).toContain('website_url');
     expect(applicationInsert?.bindings).toContain('https://quran.cgs.my.id');

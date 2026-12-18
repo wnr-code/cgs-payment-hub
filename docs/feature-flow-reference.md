@@ -23,6 +23,7 @@ Acuan proyek: Cloudflare Workers + D1 (`bin-pay` → `paycgs-hub`), satu akun Tr
 2. Setiap aplikasi menggunakan `whSecret` miliknya sendiri. Worker menandatangani `timestamp + "." + rawBody` dengan HMAC-SHA256 dan mengirim `X-CGS-Signature`.
 3. Redirect tidak diikuti; request memiliki timeout. Respons `2xx` menandai `DELIVERED`; non-`2xx` atau kegagalan jaringan dijadwalkan ulang dengan backoff terbatas.
 4. Retry berjalan melalui Cron `* * * * *` dan juga dapat dipicu oleh request eligible. Outbox mencatat status, HTTP code, latency, attempt, dan waktu retry. Relay bersifat at-least-once sehingga penerima perlu mendeduplikasi event ID.
+5. Admin Webhook Monitor menyediakan salin URL target serta diagnostik delivery (ID aplikasi/delivery/event/payment, status, attempt dan jadwal retry, HTTP, latensi, error, waktu update). ID event diambil dari `payload_json.id`. Body respons endpoint dibuang Relay dan tidak disimpan, jadi tidak dapat dibaca atau disalin dari dashboard.
 
 ## 3. Checkout CGS dan nominal bebas/ganjil
 
@@ -50,4 +51,5 @@ Acuan proyek: Cloudflare Workers + D1 (`bin-pay` → `paycgs-hub`), satu akun Tr
 ## 6. Status operasional
 
 - Branch kerja mengikuti branch Arena aktif. Jangan merge, deploy produksi, atau menjalankan migrasi D1 remote tanpa persetujuan eksplisit.
+- Deploy Worker produksi dilakukan manual melalui [Panduan deploy produksi](production-deploy.md) dan workflow **Deploy Cloudflare Worker** dari `main` dengan konfirmasi `yes`; workflow tidak menerima deploy branch fitur dan tidak menerapkan migrasi D1.
 - Migration D1 remote `0004_webhook_endpoint_verification.sql` telah diterapkan dan diverifikasi pada production. Perubahan dokumentasi/UI di branch kerja ini tidak menjalankan migrasi remote baru atau memberi izin untuk migrasi berikutnya.

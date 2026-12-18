@@ -2,6 +2,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { isQrisPaymentMethod, paymentMethodCategoryLabel } from './payment-method-labels';
 import { PaymentMethodName } from './payment-method-brand';
 import { IntegrationGuide } from './IntegrationGuide';
+import { Tutorial } from './Tutorial';
 import {
   Activity,
   AlertTriangle,
@@ -15,6 +16,7 @@ import {
   Copy,
   FileClock,
   GitFork,
+  GraduationCap,
   HeartHandshake,
   KeyRound,
   LayoutDashboard,
@@ -37,7 +39,7 @@ import {
   X,
 } from 'lucide-react';
 
-type ModuleId = 'overview' | 'mutations' | 'apps' | 'application' | 'webhooks' | 'connector' | 'audit' | 'docs' | 'settings';
+type ModuleId = 'overview' | 'mutations' | 'apps' | 'application' | 'webhooks' | 'connector' | 'audit' | 'tutorial' | 'docs' | 'settings';
 type DeliveryStatus = 'PENDING' | 'IN_FLIGHT' | 'DELIVERED' | 'DEAD';
 type AppStatus = 'ACTIVE' | 'SUSPENDED';
 
@@ -78,6 +80,7 @@ interface Delivery {
   app_id: string;
   app_name: string;
   payment_id: string;
+  event_id: string | null;
   target_url: string;
   status: DeliveryStatus;
   attempt_count: number;
@@ -145,6 +148,7 @@ interface Application {
   description: string | null;
   website_url: string | null;
   webhook_url: string | null;
+  webhook_secret_fingerprint: string | null;
   status: AppStatus;
   webhook_verification_status: 'UNVERIFIED' | 'VERIFIED' | 'FAILED';
   webhook_last_tested_at: string | null;
@@ -215,6 +219,7 @@ const PRIMARY_MODULES = [
 ];
 
 const ADVANCED_MODULES = [
+  { id: 'tutorial' as const, label: 'Tutorial', description: 'Pendaftaran app dan uji webhook', icon: GraduationCap },
   { id: 'connector' as const, label: 'Trakteer Connector', description: 'Ingress dan kredensial provider', icon: Link2 },
   { id: 'audit' as const, label: 'Audit Logs', description: 'Jejak perubahan dan event', icon: FileClock },
   { id: 'docs' as const, label: 'API Docs', description: 'Endpoint dan kontrak signature', icon: BookOpen },
@@ -373,7 +378,7 @@ function App() {
     : payments, [payments, paymentStatusFilter]);
 
   const loadModule = useCallback(async () => {
-    if (!connected) return;
+    if (!connected || activeModule === 'tutorial' || activeModule === 'docs') return;
     setLoading(true);
     setError('');
     try {
@@ -581,6 +586,7 @@ function App() {
           description: string | null;
           website_url: string | null;
           webhook_url: string | null;
+          webhook_secret_fingerprint: string | null;
           status: AppStatus;
           webhook_verification_status: 'UNVERIFIED';
           webhook_last_tested_at: null;
@@ -865,6 +871,7 @@ function App() {
           <p>Dashboard memantau feed ketersediaan upstream untuk integrasi umum. Checkout publik Support Developers memakai daftar terpisah dan sementara hanya menerima QRIS inline; status PAID tetap menunggu webhook terverifikasi.</p>
           <div className="hero-actions">
             <button className="button button--primary" onClick={() => openModule('webhooks')}><Webhook size={16} /> Pantau webhook</button>
+            <button className="button button--ghost" onClick={() => openModule('tutorial')}><GraduationCap size={16} /> Tutorial aplikasi</button>
             <button className="button button--ghost" onClick={() => openModule('docs')}><BookOpen size={16} /> Buka API Docs</button>
             <a className="button button--ghost" href="/developers" target="_blank" rel="noopener noreferrer"><HeartHandshake size={16} /> Support Developers</a>
             <a className="button button--ghost" href="/report" target="_blank" rel="noopener noreferrer"><Bug size={16} /> Laporkan bug</a>
@@ -882,7 +889,7 @@ function App() {
       <div className="content-grid content-grid--overview">
         <section className="panel panel--wide">
           <div className="panel-heading"><div><span className="eyebrow">RECENT DELIVERY</span><h3>Webhook Monitor</h3></div><button className="text-button" onClick={() => openModule('webhooks')}>Lihat semua <ArrowUpRight size={14} /></button></div>
-          {!connected ? <ConnectPrompt /> : deliveries.length === 0 ? <EmptyState title="Belum ada webhook" detail="Delivery akan tampil setelah pembayaran cocok dan terautentikasi." /> : <DeliveryTable rows={deliveries.slice(0, 6)} onReplay={replayDelivery} replayingId={replayingId} />}
+          {!connected ? <ConnectPrompt /> : deliveries.length === 0 ? <EmptyState title="Belum ada webhook" detail="Delivery akan tampil setelah pembayaran cocok dan terautentikasi." /> : <DeliveryTable rows={deliveries.slice(0, 6)} onReplay={replayDelivery} replayingId={replayingId} onCopy={copy} copied={copied} />}
         </section>
         <section className="panel panel--side">
           <div className="panel-heading"><div><span className="eyebrow">PROVIDER STATUS</span><h3>Trakteer Connector</h3></div><Link2 size={18} className="icon-dim" /></div>
@@ -933,9 +940,9 @@ function App() {
         : 'Delivery keluar dibuat hanya setelah payment menjadi PAID dari event terverifikasi dan aplikasi memiliki URL webhook. Pembayaran Support Developers memang tidak membuat relay eksternal.';
     return <section className="panel">
       <div className="panel-heading panel-heading--wrap"><div><span className="eyebrow">OUTBOUND EVENT DELIVERY</span><h3>Webhook Monitor</h3></div><div className="table-actions"><label className="select-wrap"><span>Aplikasi</span><select value={deliveryApplicationFilter} onChange={(event) => setDeliveryApplicationFilter(event.target.value)}><option value="">Semua aplikasi</option>{applications.map((application) => <option key={application.id} value={application.id}>{application.name}</option>)}</select><ChevronDown size={14} /></label><label className="select-wrap"><span>Status</span><select value={deliveryFilter} onChange={(event) => setDeliveryFilter(event.target.value)}><option value="">Semua status</option><option value="PENDING">Pending</option><option value="IN_FLIGHT">In flight</option><option value="DELIVERED">Delivered</option><option value="DEAD">Dead letter</option></select><ChevronDown size={14} /></label><button className="button button--icon" disabled={loading || !connected} onClick={() => void loadModule()} aria-label="Refresh webhook"><RefreshCw size={15} className={loading ? 'spin' : ''} /></button></div></div>
-      <p className="panel-intro">Monitor ini menampilkan webhook keluar CGS ke aplikasi (bukan webhook ingress provider). Relay ditandatangani dengan HMAC-SHA256 dan dikirim dengan retry exponential backoff; redirect HTTP tidak diikuti.</p>
+      <p className="panel-intro">Monitor ini menampilkan webhook keluar CGS ke aplikasi (bukan webhook ingress provider). Relay ditandatangani dengan HMAC-SHA256 dan dikirim dengan retry exponential backoff; redirect HTTP tidak diikuti. Gunakan ikon salin untuk menyalin URL atau detail (ID, percobaan, jadwal retry, HTTP, dan error). Body respons endpoint tidak disimpan.</p>
       {connected && <div className="delivery-summary-grid" aria-label="Ringkasan status webhook"><div><span>Total</span><strong>{summary.total}</strong></div><div><span>Pending</span><strong>{summary.pending}</strong></div><div><span>In flight</span><strong>{summary.in_flight}</strong></div><div><span>Delivered</span><strong>{summary.delivered}</strong></div><div><span>Dead letter</span><strong>{summary.dead}</strong></div></div>}
-      {!connected ? <ConnectPrompt /> : loading ? <EmptyState title="Memuat delivery" detail="Mengambil antrean dan jumlah delivery dari database." /> : deliveries.length === 0 ? <EmptyState title={summary.total ? 'Tidak ada delivery pada status ini' : 'Belum ada delivery keluar'} detail={emptyDetail} /> : <DeliveryTable rows={deliveries} onReplay={replayDelivery} replayingId={replayingId} />}
+      {!connected ? <ConnectPrompt /> : loading ? <EmptyState title="Memuat delivery" detail="Mengambil antrean dan jumlah delivery dari database." /> : deliveries.length === 0 ? <EmptyState title={summary.total ? 'Tidak ada delivery pada status ini' : 'Belum ada delivery keluar'} detail={emptyDetail} /> : <DeliveryTable rows={deliveries} onReplay={replayDelivery} replayingId={replayingId} onCopy={copy} copied={copied} />}
     </section>;
   };
 
@@ -953,7 +960,7 @@ function App() {
   </section>;
 
   const renderAppDirectory = () => <section className="panel app-directory-page">
-    <div className="panel-heading panel-heading--wrap"><div><span className="eyebrow">REGISTERED CLIENTS</span><h3>Daftar aplikasi</h3></div><button className="button button--primary" onClick={() => setCreateAppOpen((open) => !open)} disabled={!connected}><Plus size={16} />{createAppOpen ? 'Tutup form' : 'Tambah app'}</button></div>
+    <div className="panel-heading panel-heading--wrap"><div><span className="eyebrow">REGISTERED CLIENTS</span><h3>Daftar aplikasi</h3></div><div className="tutorial-header-actions"><button className="button button--ghost" type="button" onClick={() => openModule('tutorial')}><GraduationCap size={15} /> Tutorial</button><button className="button button--primary" onClick={() => setCreateAppOpen((open) => !open)} disabled={!connected}><Plus size={16} />{createAppOpen ? 'Tutup form' : 'Tambah app'}</button></div></div>
     <p className="panel-intro">Directory aplikasi yang terhubung ke hub. Kredensial baru ditampilkan satu kali dan hanya boleh disimpan di backend aplikasi.</p>
     {createAppOpen && <form className="app-create-form" onSubmit={createApplication}>
       <div className="app-create-heading"><div><span className="eyebrow">NEW APPLICATION</span><h4>Daftarkan aplikasi</h4></div><button type="button" className="button button--icon" aria-label="Tutup form aplikasi" onClick={() => setCreateAppOpen(false)}><X size={16} /></button></div>
@@ -987,7 +994,7 @@ function App() {
     </section>
     <section className="panel application-viewport">
       {!connected ? <ConnectPrompt /> : !selectedApplication ? <EmptyState title="Pilih aplikasi" detail="Pilih aplikasi dari directory atau buat aplikasi baru untuk membuka detail." /> : <>
-        <div className="panel-heading panel-heading--wrap"><div><span className="eyebrow">APPLICATION WORKSPACE / <code>{selectedApplication.id}</code></span><h3>{selectedApplication.name}</h3></div><span className={statusClass(selectedApplication.status)}>{selectedApplication.status}</span></div>
+        <div className="panel-heading panel-heading--wrap"><div><span className="eyebrow">APPLICATION WORKSPACE</span><div className="application-id-copy"><code>{selectedApplication.id}</code><button className="button button--icon" type="button" onClick={() => void copy(`application-id:${selectedApplication.id}`, selectedApplication.id)} aria-label="Salin ID internal aplikasi" title="Salin ID internal aplikasi">{copied === `application-id:${selectedApplication.id}` ? <CheckCircle2 size={13} /> : <Copy size={13} />}</button></div><h3>{selectedApplication.name}</h3></div><span className={statusClass(selectedApplication.status)}>{selectedApplication.status}</span></div>
         <p className="panel-intro">Detail dan konfigurasi tujuan relay untuk <code>/{selectedApplication.slug}</code>.</p>
         {createdCredentials?.applicationId === selectedApplication.id && <div className="credential-reveal">
           <div className="credential-reveal-heading"><div><span className="eyebrow">ONE-TIME CREDENTIALS</span><strong>Simpan kredensial untuk {createdCredentials.applicationName}</strong></div><button className="button button--icon" onClick={() => setCreatedCredentials(null)} aria-label="Tutup kredensial sekali tampil"><X size={15} /></button></div>
@@ -1023,6 +1030,17 @@ function App() {
               <span>HTTP {selectedApplication.webhook_last_test_http_status ?? '—'} · {selectedApplication.webhook_last_test_latency_ms ?? '—'} ms</span>
             </div>}
             {webhookUrlMatchesSaved && selectedApplication.webhook_last_test_error && <p className="webhook-verification-error" role="alert">{selectedApplication.webhook_last_test_error}</p>}
+            <div className="webhook-fingerprint-row">
+              <div>
+                <small>FINGERPRINT whSecret · UNTUK VERIFIKASI</small>
+                <code>{selectedApplication.webhook_secret_fingerprint || 'Tidak tersedia'}</code>
+              </div>
+              {selectedApplication.webhook_secret_fingerprint && <button className="button button--secondary" type="button" onClick={() => void copy(`webhook-fingerprint:${selectedApplication.id}`, selectedApplication.webhook_secret_fingerprint!)}>
+                {copied === `webhook-fingerprint:${selectedApplication.id}` ? <CheckCircle2 size={14} /> : <Copy size={14} />}
+                {copied === `webhook-fingerprint:${selectedApplication.id}` ? 'Tersalin' : 'Salin fingerprint'}
+              </button>}
+            </div>
+            <p className="webhook-verification-muted">Fingerprint ini mengikuti rumus pada source QuranKu. Cocokkan dengan <code>webhook_secret.fingerprint</code> di <code>/api/cgs/diag</code>; pastikan production memakai build yang sama. Ini bukan whSecret dan tidak dapat dipakai untuk menandatangani webhook.</p>
             <div className="webhook-verification-actions">
               <span>Challenge bertanda tangan <code>webhook.test</code>; tidak membuat payment atau donasi.</span>
               <button className="button button--secondary" type="button" onClick={() => void verifySelectedWebhook()} disabled={!connected || checkingWebhook || savingApplication || deletingApplication || !webhookUrlMatchesSaved || !applicationDraft.webhook_url.trim()}>
@@ -1068,6 +1086,7 @@ function App() {
   </section>;
 
   const renderDocs = () => <IntegrationGuide onCopy={copy} copied={copied} />;
+  const renderTutorial = () => <Tutorial onCopy={copy} copied={copied} onNavigate={openModule} />;
 
   const renderSettings = () => <div className="content-grid content-grid--settings">
     <section className="panel">
@@ -1100,8 +1119,9 @@ function App() {
           : activeModule === 'webhooks' ? renderWebhooks()
             : activeModule === 'connector' ? renderConnector()
               : activeModule === 'audit' ? renderAudit()
-                : activeModule === 'docs' ? renderDocs()
-                  : renderSettings();
+                : activeModule === 'tutorial' ? renderTutorial()
+                  : activeModule === 'docs' ? renderDocs()
+                    : renderSettings();
 
   return <div className="app-shell" data-theme={theme}>
     <aside className="sidebar">
@@ -1112,7 +1132,7 @@ function App() {
         {PRIMARY_MODULES.map(({ id, label, description, icon: Icon }) => <button key={id} className={`nav-item ${activeModule === id ? 'nav-item--active' : ''}`} onClick={() => openModule(id)} aria-current={activeModule === id ? 'page' : undefined}><span className="nav-icon"><Icon size={17} /></span><span className="nav-copy"><strong>{label}</strong><small>{description}</small></span>{activeModule === id && <span className="nav-active-dot" />}</button>)}
       </nav>
       <div className="sidebar-bottom">
-        <button className="advanced-open-button" onClick={() => setDrawerOpen(true)} aria-expanded={drawerOpen}><Settings size={16} /><span><strong>Advanced modules</strong><small>Connector · Audit · Docs · Settings</small></span><ArrowUpRight size={15} /></button>
+        <button className="advanced-open-button" onClick={() => setDrawerOpen(true)} aria-expanded={drawerOpen}><Settings size={16} /><span><strong>Advanced modules</strong><small>Tutorial · Connector · Audit · Docs · Settings</small></span><ArrowUpRight size={15} /></button>
         <div className="binding-card"><div className="binding-head"><Server size={15} /><span>Worker Runtime</span><i /></div><strong>Cloudflare Workers</strong><small>Database · D1 <code>bin-pay</code></small><div className="binding-foot"><span className="live-indicator" /> {overview?.environment?.toUpperCase() ?? 'STATUS CHECK'}</div></div>
         <div className="sidebar-help"><span>Trust the authenticated event.</span><ShieldCheck size={14} /></div>
       </div>
@@ -1258,8 +1278,60 @@ function ConnectPrompt() {
   return <div className="connect-prompt"><div className="prompt-icon"><LockKeyhole size={18} /></div><div><strong>Data admin terkunci</strong><span>Masukkan admin key di header untuk memuat data dari D1.</span></div></div>;
 }
 
-function DeliveryTable({ rows, onReplay, replayingId }: { rows: Delivery[]; onReplay: (id: string) => void; replayingId: string }) {
-  return <div className="table-scroll"><table><thead><tr><th>Aplikasi / Delivery</th><th>Status</th><th>Percobaan</th><th>HTTP</th><th>Latensi</th><th>Update</th><th /></tr></thead><tbody>{rows.map((row) => <tr key={row.id}><td><strong>{row.app_name}</strong><small className="table-subline">{row.id} · payment {row.payment_id}</small><small className="table-subline table-url">{row.target_url}</small></td><td><span className={statusClass(row.status)}>{row.status.replace('_', ' ')}</span>{row.last_error && <small className="table-subline table-error">{row.last_error}</small>}</td><td>{row.attempt_count} / {row.max_attempts}</td><td>{row.last_http_status ?? '—'}</td><td>{row.latency_ms == null ? '—' : `${row.latency_ms} ms`}</td><td className="nowrap">{formatDate(row.updated_at)}</td><td>{row.status !== 'IN_FLIGHT' && <button className="button button--icon table-replay" onClick={() => onReplay(row.id)} disabled={replayingId === row.id} title="Masukkan kembali ke antrean"><RotateCw size={14} className={replayingId === row.id ? 'spin' : ''} /></button>}</td></tr>)}</tbody></table></div>;
+function deliveryDiagnosticText(row: Delivery): string {
+  return [
+    `Aplikasi: ${row.app_name} (${row.app_id})`,
+    `Delivery ID: ${row.id}`,
+    `Event ID: ${row.event_id || '—'}`,
+    `Payment ID: ${row.payment_id}`,
+    `Webhook URL: ${row.target_url}`,
+    `Status: ${row.status}`,
+    `Percobaan: ${row.attempt_count}/${row.max_attempts}`,
+    `Jadwal retry berikutnya: ${row.next_attempt_at || '—'}`,
+    `HTTP terakhir: ${row.last_http_status ?? '—'}`,
+    `Latensi: ${row.latency_ms == null ? '—' : `${row.latency_ms} ms`}`,
+    `Error: ${row.last_error || '—'}`,
+    `Diperbarui: ${row.updated_at}`,
+    'Body respons endpoint tidak disimpan oleh Relay.',
+  ].join('\n');
+}
+
+function DeliveryTable({ rows, onReplay, replayingId, onCopy, copied }: {
+  rows: Delivery[];
+  onReplay: (id: string) => void;
+  replayingId: string;
+  onCopy: (label: string, value: string) => void;
+  copied: string;
+}) {
+  return <div className="table-scroll"><table><thead><tr><th>Aplikasi / Delivery</th><th>Status</th><th>Percobaan</th><th>HTTP</th><th>Latensi</th><th>Update</th><th /></tr></thead><tbody>{rows.map((row) => {
+    const urlCopyLabel = `delivery-url:${row.id}`;
+    const diagnosticCopyLabel = `delivery-diagnostic:${row.id}`;
+    const copyValue = (label: string, value: string, title: string) => <button className="button button--icon table-copy" type="button" onClick={() => void onCopy(label, value)} aria-label={title} title={title}>
+      {copied === label ? <CheckCircle2 size={13} /> : <Copy size={13} />}
+    </button>;
+    return <tr key={row.id}>
+      <td>
+        <strong>{row.app_name}</strong>
+        <div className="delivery-copy-line"><small className="table-subline">Delivery ID · {row.id}</small><span className="delivery-copy-actions">{copyValue(`delivery-id:${row.id}`, row.id, 'Salin ID delivery')}{copyValue(diagnosticCopyLabel, deliveryDiagnosticText(row), 'Salin detail delivery')}</span></div>
+        {row.event_id && <div className="delivery-copy-line"><small className="table-subline">Event ID · {row.event_id}</small>{copyValue(`event-id:${row.id}`, row.event_id, 'Salin ID event')}</div>}
+        <div className="delivery-copy-line"><small className="table-subline">Payment ID · {row.payment_id}</small>{copyValue(`payment-id:${row.id}`, row.payment_id, 'Salin ID pembayaran')}</div>
+        <div className="delivery-url-copy">
+          <small className="table-subline table-url">{row.target_url}</small>
+          {copyValue(urlCopyLabel, row.target_url, 'Salin URL webhook')}
+        </div>
+      </td>
+      <td><span className={statusClass(row.status)}>{row.status.replace('_', ' ')}</span>{row.last_error && <small className="table-subline table-error">{row.last_error}</small>}</td>
+      <td>{row.attempt_count} / {row.max_attempts}</td>
+      <td>{row.last_http_status ?? '—'}</td>
+      <td>{row.latency_ms == null ? '—' : `${row.latency_ms} ms`}</td>
+      <td className="nowrap">{formatDate(row.updated_at)}</td>
+      <td><div className="table-row-actions">
+        {row.status !== 'IN_FLIGHT' && <button className="button button--icon table-replay" type="button" onClick={() => onReplay(row.id)} disabled={replayingId === row.id} title="Masukkan kembali ke antrean" aria-label="Replay webhook">
+          <RotateCw size={14} className={replayingId === row.id ? 'spin' : ''} />
+        </button>}
+      </div></td>
+    </tr>;
+  })}</tbody></table></div>;
 }
 
 function SettingRow({ title, value, ok }: { title: string; value: string; ok: boolean }) {
