@@ -7,6 +7,7 @@ describe('public developer integration guide', () => {
 
   it('explains that registered client applications connect through their backend', () => {
     expect(markup).toContain('aplikasi yang terdaftar');
+    expect(markup).toContain('Integrasi API Zevo Pay');
     expect(markup).toContain('https://pay.cgs.my.id');
     expect(markup).toContain('https://pay.zevo.biz.id');
     expect(markup).toContain('Kunci API hanya dipakai oleh backend');
@@ -38,7 +39,7 @@ describe('public developer integration guide', () => {
   it('clarifies installation for the client website, PWA, APK, and TWA', () => {
     expect(markup).toContain('Instalasi website PWA, Android APK, dan TWA');
     expect(markup).toContain('PWA dipasang langsung dari website dan tidak memerlukan APK.');
-    expect(markup).toContain('TWA memakai wrapper Android untuk website/PWA milik Anda—bukan untuk memasang CGS Pay.');
+    expect(markup).toContain('TWA memakai wrapper Android untuk website/PWA milik Anda—bukan untuk memasang Zevo Pay.');
     expect(markup).toContain('https://app.example.com/manifest.webmanifest');
     expect(markup).not.toContain('https://pay.cgs.my.id/manifest.webmanifest');
   });

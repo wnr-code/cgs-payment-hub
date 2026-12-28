@@ -21,7 +21,7 @@ type VerificationResult = {
 function resultMessage(status: number | null, failure: string | null): string | null {
   if (status !== null && status >= 200 && status < 300 && !failure) return null;
   if (failure === 'timeout') return 'Endpoint tidak merespons dalam 8 detik.';
-  if (failure === 'network') return 'CGS Pay tidak dapat terhubung ke endpoint webhook.';
+  if (failure === 'network') return 'Zevo Pay tidak dapat terhubung ke endpoint webhook.';
   if (failure === 'redirect') return 'Endpoint mengalihkan request. Gunakan URL HTTPS final tanpa redirect.';
   if (failure === 'response_too_large') return 'Respons endpoint melebihi batas 2 KB.';
   if (failure === 'invalid_response') return 'Respons sukses endpoint bukan JSON challenge yang valid.';

@@ -317,7 +317,7 @@ export async function createPaymentForApp(
     throw new HttpError(
       400,
       'support_payment_method_unavailable',
-      'Untuk sementara, Support Developers hanya menerima QRIS yang dapat ditampilkan inline di checkout CGS. Metode bank, virtual account, dan dompet digital dinonaktifkan sampai Trakteer menyediakan instruksi pembayaran native resmi.',
+      'Untuk sementara, Support Developers hanya menerima QRIS yang dapat ditampilkan inline di checkout Zevo Pay. Metode bank, virtual account, dan dompet digital dinonaktifkan sampai Trakteer menyediakan instruksi pembayaran native resmi.',
     );
   }
   validateTrakteerMethodFields(input.paymentMethod, input.phone, input.cashtag, method.gateway);
@@ -523,7 +523,7 @@ export async function getCheckoutInfo(env: Env, token: string): Promise<Record<s
     description: row.description,
     application_name: row.application_name,
     application_icon_url: row.application_id === PUBLIC_SUPPORT_APPLICATION_ID
-      ? '/bridge-cgspay-profile.webp'
+      ? '/zevo-mark.svg'
       : typeof row.application_website_url === 'string' && row.application_website_url &&
         typeof row.application_updated_at === 'string'
         ? `/api/v1/public/applications/${encodeURIComponent(String(row.application_id))}/icon?v=${encodeURIComponent(row.application_updated_at)}`

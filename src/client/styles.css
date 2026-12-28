@@ -34,7 +34,7 @@ code, pre, .mono { font-family: var(--mono); }
 .app-shell { min-height: 100vh; display: flex; background: radial-gradient(ellipse at 70% -12%, rgba(43, 126, 138, .12), transparent 38%), var(--bg); }
 .sidebar { width: 276px; flex: 0 0 276px; min-height: 100vh; display: flex; flex-direction: column; padding: 25px 17px 18px; border-right: 1px solid var(--line); background: rgba(7, 17, 30, .92); position: relative; z-index: 10; }
 .brand-lockup { display: flex; align-items: center; gap: 11px; padding: 0 10px 25px; }
-.brand-mark { width: 39px; height: 39px; display: grid; place-items: center; border: 1px solid rgba(84, 224, 191, .34); border-radius: 12px; background: linear-gradient(145deg, rgba(84, 224, 191, .16), rgba(105, 191, 255, .1)); color: var(--teal); box-shadow: 0 0 24px rgba(84, 224, 191, .08); }
+.brand-mark { width: 39px; height: 39px; display: grid; place-items: center; border: 1px solid rgba(84, 224, 191, .34); border-radius: 12px; background: linear-gradient(145deg, rgba(84, 224, 191, .16), rgba(105, 191, 255, .1)); color: var(--teal); box-shadow: 0 0 24px rgba(84, 224, 191, .08); }.brand-mark img { display: block; width: 25px; height: 25px; }
 .brand-lockup strong, .checkout-brand strong { display: block; color: #f1f7ff; font: 700 18px/1 var(--display); letter-spacing: -.8px; }
 .brand-lockup strong span, .checkout-brand strong span { color: var(--teal); }
 .brand-lockup small { display: block; margin-top: 5px; color: #8295a9; font: 500 8px/1 var(--mono); letter-spacing: 1.8px; }
@@ -235,13 +235,13 @@ td code { color: #a9c6dc; font-size: 8px; white-space: nowrap; }
 .spin { animation: spin 1s linear infinite; }@keyframes spin { to { transform: rotate(360deg); } }
 .sidebar-backdrop { display: none; }
 
-/* Checkout surface — intentionally stays on the CGS domain. */
+/* Checkout surface — all supported domains use the shared Zevo Pay experience. */
 .checkout-page { min-height: 100vh; padding: 0 20px 26px; background: radial-gradient(ellipse at 50% 10%, rgba(30, 87, 89, .18), transparent 42%), #07111e; color: var(--text); }
 .checkout-header { max-width: 990px; height: 76px; display: flex; align-items: center; justify-content: space-between; margin: 0 auto; border-bottom: 1px solid var(--line); }
-.checkout-brand { display: inline-flex; align-items: center; gap: 10px; min-width: 0; color: inherit; text-decoration: none; }.checkout-brand-wordmark { width: 90px; height: 38px; flex: 0 0 90px; display: flex; flex-direction: column; justify-content: center; gap: 2px; color: #f4fbff; font: 800 10px/1 var(--display); letter-spacing: 1px; text-shadow: 0 0 8px rgba(34, 211, 238, .48), 0 0 18px rgba(14, 165, 233, .24); }.checkout-brand-wordmark strong { color: #48dfeb; font: 800 12px/1 var(--display); letter-spacing: .75px; text-shadow: 0 0 10px rgba(34, 211, 238, .72), 0 0 21px rgba(14, 165, 233, .34); }.checkout-secure { display: inline-flex; align-items: center; gap: 7px; color: #85a69f; font: 9px var(--mono); letter-spacing: .8px; }.checkout-secure svg { color: var(--teal); }
+.checkout-brand { display: inline-flex; align-items: center; gap: 9px; min-width: 0; color: inherit; text-decoration: none; }.checkout-brand-mark { display: block; width: 32px; height: 32px; flex: 0 0 32px; }.checkout-brand-wordmark { min-width: 0; display: block; color: #f4fbff; font: 700 17px/1 var(--display); letter-spacing: -.6px; }.checkout-brand-wordmark strong { color: #f4fbff; font: 700 18px/1 var(--display); letter-spacing: -.7px; text-shadow: 0 0 12px rgba(34, 211, 238, .2); }.checkout-brand-wordmark strong span { color: #67e8f9; }.checkout-secure { display: inline-flex; align-items: center; gap: 7px; color: #85a69f; font: 9px var(--mono); letter-spacing: .8px; }.checkout-secure svg { color: var(--teal); }
 .checkout-card { max-width: 505px; margin: 37px auto 24px; padding: 24px; border: 1px solid rgba(133,166,189,.18); border-radius: 17px; background: linear-gradient(145deg, rgba(13,29,45,.98), rgba(8,21,35,.99)); box-shadow: 0 25px 80px rgba(0,0,0,.25); }
 .checkout-topline { display: flex; align-items: center; justify-content: space-between; padding-bottom: 15px; border-bottom: 1px solid var(--line); color: #748da2; font: 9px var(--mono); letter-spacing: .85px; }.checkout-topline-badge { display: inline-flex; align-items: center; gap: 5px; color: #77d7bd; }
-.checkout-merchant { display: flex; align-items: center; gap: 11px; margin: 21px 0; }.merchant-logo { width: 43px; height: 43px; display: grid; place-items: center; flex: 0 0 43px; overflow: hidden; border: 1px solid rgba(105,191,255,.26); border-radius: 13px; background: linear-gradient(145deg, rgba(105,191,255,.16), rgba(84,224,191,.09)); color: #b5e8fc; font: 700 12px var(--mono); }.merchant-logo--image { background: #f8fafc; }.merchant-logo--bridge { border-color: rgba(56,189,248,.42); background: #071329; }.merchant-logo > img { display: block; width: 100%; height: 100%; padding: 4px; object-fit: contain; }.merchant-logo--bridge > img { padding: 0; object-fit: cover; }.checkout-merchant .merchant-logo > span { display: grid; width: 100%; height: 100%; place-items: center; color: #b5e8fc; font: 700 12px var(--mono); letter-spacing: 0; }.checkout-merchant span { display: block; color: #6f8296; font: 8px var(--mono); letter-spacing: .7px; }.checkout-merchant strong { display: block; margin-top: 4px; color: #e3eef7; font: 600 13px var(--display); }.checkout-amount { padding: 16px 0 18px; border-top: 1px solid rgba(156,180,207,.08); border-bottom: 1px solid rgba(156,180,207,.08); }.checkout-amount > span { display: block; color: #8598ab; font-size: 10px; }.checkout-amount > strong { display: block; margin-top: 7px; color: #f1f7ff; font: 600 30px/1.1 var(--display); letter-spacing: -1px; }.checkout-amount > small { display: block; margin-top: 7px; color: #76899e; font-size: 9px; }
+.checkout-merchant { display: flex; align-items: center; gap: 11px; margin: 21px 0; }.merchant-logo { width: 43px; height: 43px; display: grid; place-items: center; flex: 0 0 43px; overflow: hidden; border: 1px solid rgba(105,191,255,.26); border-radius: 13px; background: linear-gradient(145deg, rgba(105,191,255,.16), rgba(84,224,191,.09)); color: #b5e8fc; font: 700 12px var(--mono); }.merchant-logo--image { background: #f8fafc; }.merchant-logo--zevo { border-color: rgba(56,189,248,.42); background: #071329; }.merchant-logo > img { display: block; width: 100%; height: 100%; padding: 4px; object-fit: contain; }.merchant-logo--zevo > img { padding: 4px; object-fit: contain; }.checkout-merchant .merchant-logo > span { display: grid; width: 100%; height: 100%; place-items: center; color: #b5e8fc; font: 700 12px var(--mono); letter-spacing: 0; }.checkout-merchant span { display: block; color: #6f8296; font: 8px var(--mono); letter-spacing: .7px; }.checkout-merchant strong { display: block; margin-top: 4px; color: #e3eef7; font: 600 13px var(--display); }.checkout-amount { padding: 16px 0 18px; border-top: 1px solid rgba(156,180,207,.08); border-bottom: 1px solid rgba(156,180,207,.08); }.checkout-amount > span { display: block; color: #8598ab; font-size: 10px; }.checkout-amount > strong { display: block; margin-top: 7px; color: #f1f7ff; font: 600 30px/1.1 var(--display); letter-spacing: -1px; }.checkout-amount > small { display: block; margin-top: 7px; color: #76899e; font-size: 9px; }
 .checkout-status { display: flex; align-items: flex-start; gap: 10px; margin: 17px 0; padding: 12px; border: 1px solid transparent; border-radius: 10px; }.checkout-status > svg { flex: 0 0 auto; }.checkout-status strong { display: block; font-size: 10px; }.checkout-status span { display: block; margin-top: 4px; font-size: 9px; line-height: 1.55; }.checkout-status--paid { border-color: rgba(84,224,191,.21); background: rgba(84,224,191,.075); color: #80e6cb; }.checkout-status--paid span { color: #a4c6bb; }.checkout-status--pending { border-color: rgba(243,188,105,.2); background: rgba(243,188,105,.065); color: #efc27c; }.checkout-status--pending span { color: #bba783; }.checkout-status--closed { border-color: rgba(242,120,138,.19); background: rgba(242,120,138,.06); color: #e6919e; }.checkout-status--closed span { color: #bb9299; }
 .provider-notice { display: flex; gap: 10px; padding: 13px; border: 1px solid rgba(105,191,255,.14); border-radius: 10px; background: rgba(105,191,255,.045); }.notice-icon { width: 29px; height: 29px; display: grid; place-items: center; flex: 0 0 29px; border-radius: 8px; background: rgba(105,191,255,.1); color: var(--sky); }.provider-notice strong { color: #c5d9e9; font-size: 10px; }.provider-notice p { margin: 4px 0 0; color: #8195a9; font-size: 9px; line-height: 1.55; }
 .provider-instructions { display: flex; flex-direction: column; align-items: center; gap: 11px; margin-top: 12px; padding: 14px; border: 1px solid var(--line); border-radius: 9px; background: rgba(255,255,255,.015); }.provider-instructions > span { align-self: flex-start; color: #90a5b8; font-size: 9px; }.checkout-qr { max-width: 100%; display: flex; flex-direction: column; align-items: center; gap: 8px; padding: 12px; border-radius: 10px; background: #fff; }.checkout-qr svg, .checkout-qr canvas { display: block; max-width: 100%; height: auto; }.checkout-qr canvas { width: 240px; image-rendering: pixelated; }.checkout-qr small { color: #334557; font-size: 9px; text-align: center; }.checkout-qr-download { min-height: 40px; margin-top: 2px; padding: 8px 13px; border-color: rgba(2,132,199,.25); background: #e0f2fe; color: #075985; font-size: 9px; }.checkout-qr-download:hover:not(:disabled) { background: #bae6fd; }.checkout-qr .checkout-qr-error { color: #b42336; font-weight: 600; }.provider-pay-link { width: 100%; justify-content: center; }.provider-total-note { color: #8195a9; font-size: 9px; line-height: 1.5; text-align: center; }.checkout-return { display: flex; justify-content: flex-end; margin: 13px 0; }
@@ -861,10 +861,10 @@ html, body { overflow-x: hidden; }
 .app-shell[data-theme="light"] .brand-lockup small { color: #65788c; }
 .checkout-amount > strong { font-family: var(--mono); }
 
-/* CGS uses the cyan/sky M3 accent; semantic payment success remains emerald. */
+/* Zevo uses a cyan/sky identity; semantic payment success remains emerald. */
 :root { --cgs-cyan: #22d3ee; --cgs-sky: #38bdf8; }
 .app-shell[data-theme="light"] { --cgs-cyan: #0891b2; --cgs-sky: #0369a1; }
-.brand-mark { border-color: rgba(56, 189, 248, .34); background: linear-gradient(145deg, rgba(56, 189, 248, .16), rgba(34, 211, 238, .1)); color: var(--cgs-sky); box-shadow: 0 0 24px rgba(56, 189, 248, .08); }
+.brand-mark { border-color: rgba(56, 189, 248, .34); background: linear-gradient(145deg, rgba(56, 189, 248, .16), rgba(34, 211, 238, .1)); color: var(--cgs-sky); box-shadow: 0 0 24px rgba(56, 189, 248, .08); }.brand-mark img { width: 25px; height: 25px; }
 .brand-lockup strong span, .checkout-brand strong span { color: var(--cgs-sky); }
 .workspace-avatar { background: #0c4a6e; color: #bae6fd; }
 .nav-item--active { color: #e0f2fe; border-color: rgba(56, 189, 248, .16); background: linear-gradient(90deg, rgba(56, 189, 248, .12), rgba(34, 211, 238, .025)); }
@@ -987,7 +987,7 @@ html, body { overflow-x: hidden; }
 .doc-code-card pre { padding: 10px; color: #9fc8d8; font: 9px/1.65 var(--mono); white-space: pre; }
 
 
-/* BRIDGE CGS PAY checkout refresh: blue glass surfaces, with the QR payload kept intact. */
+/* Zevo Pay checkout refresh: blue glass surfaces, with the QR payload kept intact. */
 .checkout-page {
   --checkout-cyan: #22d3ee;
   --checkout-sky: #38bdf8;
@@ -1137,7 +1137,7 @@ html, body { overflow-x: hidden; }
 .checkout-qr-corner--bottom-left { bottom: 2px; left: 2px; border-width: 0 0 4px 4px; border-bottom-left-radius: 17px; }
 .checkout-qr-corner--bottom-right { right: 2px; bottom: 2px; border-width: 0 4px 4px 0; border-bottom-right-radius: 17px; }
 .checkout-qr-brand { position: relative; z-index: 1; width: 100%; display: flex; align-items: center; justify-content: center; gap: 9px; padding: 0; border: 0; border-radius: 0; background: transparent; box-shadow: none; }
-.checkout-qr-brand img { display: block; width: min(100%, 214px); height: auto; aspect-ratio: 3 / 1; flex: 0 1 214px; object-fit: contain; filter: drop-shadow(0 2px 4px rgba(8, 47, 73, .12)); }
+.checkout-qr-brand-mark { display: block; width: 36px; height: 36px; flex: 0 0 36px; }.checkout-qr-brand strong { color: #10253d; font: 750 20px/1 var(--display); letter-spacing: -.7px; }
 .checkout-qris-logo { max-width: 100%; display: inline-flex; align-items: center; gap: 6px; padding: 4px 10px 4px 5px; border: 1px solid rgba(14, 165, 233, .24); border-radius: 999px; background: linear-gradient(110deg, #effaff, #f2fffb); color: #08788b; box-shadow: 0 3px 12px rgba(14, 165, 233, .1), inset 0 1px rgba(255, 255, 255, .9); }
 .checkout-qris-logo > span { width: 21px; height: 21px; flex: 0 0 21px; display: grid; place-items: center; border-radius: 50%; color: #0b91a9; background: rgba(34, 196, 235, .12); }
 .checkout-qris-logo > strong { overflow: hidden; color: #08788b; font: 800 9px/1.2 var(--mono); letter-spacing: 1.25px; text-overflow: ellipsis; white-space: nowrap; }
@@ -1217,8 +1217,8 @@ html, body { overflow-x: hidden; }
   .checkout-header { min-height: 74px; padding: 9px 0; }
   .checkout-header-brand { width: 100%; gap: 8px; }
   .checkout-brand { gap: 7px; }
-.checkout-brand-wordmark { width: 72px; flex-basis: 72px; height: 34px; font-size: 8px; letter-spacing: .75px; }
-  .checkout-brand-wordmark strong { font-size: 10px; letter-spacing: .55px; }
+.checkout-brand-mark { width: 28px; height: 28px; flex-basis: 28px; }
+  .checkout-brand-wordmark strong { font-size: 16px; letter-spacing: -.55px; }
   .checkout-header-tagline { gap: 2px; padding-left: 9px; font-size: 7px; letter-spacing: .4px; }
   .checkout-header-tagline strong { font-size: 8px; letter-spacing: .25px; }
   .checkout-secure { display: none; }
@@ -1238,7 +1238,7 @@ html, body { overflow-x: hidden; }
   .checkout-method-copy small { font-size: 7px; }
   .checkout-method-copy strong { font-size: 11px; }
   .checkout-qr { width: min(100%, 360px); padding: 12px; }
-  .checkout-qr-brand img { width: min(100%, 190px); flex-basis: 190px; }
+  .checkout-qr-brand-mark { width: 32px; height: 32px; flex-basis: 32px; }
   .checkout-qr-code { width: 100%; }
   .checkout-qr-code canvas { width: 300px; max-width: 100%; }
   .checkout-qr-caption { font-size: 10px !important; }

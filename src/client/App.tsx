@@ -223,7 +223,7 @@ interface SettingsData {
 }
 
 const PRIMARY_MODULES = [
-  { id: 'overview' as const, label: 'Bridge', description: 'Ringkasan payment hub', icon: LayoutDashboard },
+  { id: 'overview' as const, label: 'Ikhtisar', description: 'Operasional pembayaran', icon: LayoutDashboard },
   { id: 'mutations' as const, label: 'Mutasi', description: 'Pembayaran terverifikasi', icon: Activity },
   { id: 'apps' as const, label: 'Daftar App', description: 'Directory aplikasi', icon: Server },
   { id: 'application' as const, label: 'Aplikasi', description: 'Detail dan konfigurasi app', icon: Settings },
@@ -1104,7 +1104,7 @@ function App() {
         <label>Nama koneksi<input value={connectorName} onChange={(event) => setConnectorName(event.target.value)} maxLength={100} placeholder="Trakteer Primary" /></label>
         <label>Creator user ID<input value={creatorUserId} onChange={(event) => setCreatorUserId(event.target.value)} maxLength={100} placeholder="ID kreator Trakteer — bukan slug/URL" autoComplete="off" /></label>
         <label>HMAC secret adapter settlement (opsional)<small>Rekomendasi: gunakan HMAC Secret (HEX) 64 karakter, tempel apa adanya sebagai teks UTF-8—jangan decode HEX/Base64. Adapter harus memakai nilai yang sama persis. Bukan token Trakteer atau whSecret aplikasi.</small><input type="password" value={providerSecret} onChange={(event) => setProviderSecret(event.target.value)} minLength={31} maxLength={256} placeholder={connector?.hmac_secret_configured ? 'Kosongkan untuk mempertahankan secret saat ini' : 'Opsional · HMAC Secret (HEX) dari adapter'} autoComplete="new-password" /></label>
-        <label>Token webhook native Trakteer · <code>X-Webhook-Token</code> (fallback)<small>Ya, ini token bersama yang dipakai Trakteer pada header <code>X-Webhook-Token</code> saat mengirim webhook ke CGS. Nilainya harus sama dengan token di konfigurasi webhook Trakteer. Disimpan terenkripsi; Worker secret <code>TRAKTEER_WEBHOOK_TOKEN</code> diprioritaskan.</small><input type="password" value={providerNativeToken} onChange={(event) => setProviderNativeToken(event.target.value)} maxLength={256} placeholder={connector?.native_webhook_token_configured ? 'Kosongkan untuk mempertahankan token saat ini' : connector?.native_token_source === 'worker_secret' ? 'Opsional selama Worker secret tersedia' : 'Masukkan token yang sama dengan konfigurasi Trakteer'} autoComplete="new-password" /></label>
+        <label>Token webhook native Trakteer · <code>X-Webhook-Token</code> (fallback)<small>Ya, ini token bersama yang dipakai Trakteer pada header <code>X-Webhook-Token</code> saat mengirim webhook ke Zevo Pay. Nilainya harus sama dengan token di konfigurasi webhook Trakteer. Disimpan terenkripsi; Worker secret <code>TRAKTEER_WEBHOOK_TOKEN</code> diprioritaskan.</small><input type="password" value={providerNativeToken} onChange={(event) => setProviderNativeToken(event.target.value)} maxLength={256} placeholder={connector?.native_webhook_token_configured ? 'Kosongkan untuk mempertahankan token saat ini' : connector?.native_token_source === 'worker_secret' ? 'Opsional selama Worker secret tersedia' : 'Masukkan token yang sama dengan konfigurasi Trakteer'} autoComplete="new-password" /></label>
         <div className="form-hint"><LockKeyhole size={15} /><span>Token ingress memvalidasi pembayaran. HMAC adapter opsional; relay keluar memakai <code>X-CGS-Signature</code> dan <code>whSecret</code> per aplikasi.</span></div>
         <button className="button button--primary" type="submit" disabled={!connected || savingConnector}>{savingConnector ? <RefreshCw className="spin" size={15} /> : <Save size={15} />}{savingConnector ? 'Menyimpan…' : connector?.configured ? 'Simpan konfigurasi' : 'Simpan connector'}</button>
       </form>
@@ -1114,9 +1114,9 @@ function App() {
       <p className="connector-auth-intro">Token ingress dan secret relay berbeda. Jangan saling ditukar.</p>
       <div className="endpoint-card"><span>POST</span><code>{currentCgsOrigin()}/api/v1/webhooks/trakteer</code><button aria-label="Salin endpoint" onClick={() => void copy('endpoint', `${currentCgsOrigin()}/api/v1/webhooks/trakteer`)}>{copied === 'endpoint' ? <CheckCircle2 size={15} /> : <Copy size={15} />}</button></div>
       <ul className="check-list">
-        <li><CheckCircle2 size={15} /><span><strong>Trakteer → CGS:</strong> token <code>X-Webhook-Token</code>; Worker secret utama, D1 fallback.</span></li>
+        <li><CheckCircle2 size={15} /><span><strong>Trakteer → Zevo Pay:</strong> token <code>X-Webhook-Token</code>; Worker secret utama, D1 fallback.</span></li>
         <li><CheckCircle2 size={15} /><span><strong>Validasi:</strong> payment menjadi <code>PAID</code> hanya setelah event terverifikasi dan cocok.</span></li>
-        <li><CheckCircle2 size={15} /><span><strong>CGS → aplikasi:</strong> HMAC <code>X-CGS-Signature</code> memakai <code>whSecret</code> per aplikasi.</span></li>
+        <li><CheckCircle2 size={15} /><span><strong>Zevo Pay → aplikasi:</strong> HMAC <code>X-CGS-Signature</code> memakai <code>whSecret</code> per aplikasi.</span></li>
         <li><AlertTriangle size={15} /><span><strong>Adapter HMAC Trakteer:</strong> opsional; bukan pengganti token ingress atau <code>whSecret</code>.</span></li>
       </ul>
     </section>
@@ -1133,7 +1133,7 @@ function App() {
         : 'Delivery keluar dibuat hanya setelah payment menjadi PAID dari event terverifikasi dan aplikasi memiliki URL webhook. Pembayaran Support Developers memang tidak membuat relay eksternal.';
     return <section className="panel">
       <div className="panel-heading panel-heading--wrap"><div><span className="eyebrow">OUTBOUND EVENT DELIVERY</span><h3>Webhook Monitor</h3></div><div className="table-actions"><label className="select-wrap"><span>Aplikasi</span><select value={deliveryApplicationFilter} onChange={(event) => setDeliveryApplicationFilter(event.target.value)}><option value="">Semua aplikasi</option>{applications.map((application) => <option key={application.id} value={application.id}>{application.name}</option>)}</select><ChevronDown size={14} /></label><label className="select-wrap"><span>Status</span><select value={deliveryFilter} onChange={(event) => setDeliveryFilter(event.target.value)}><option value="">Semua status</option><option value="PENDING">Pending</option><option value="IN_FLIGHT">In flight</option><option value="DELIVERED">Delivered</option><option value="DEAD">Dead letter</option></select><ChevronDown size={14} /></label><button className="button button--icon" disabled={loading || !connected} onClick={() => void loadModule()} aria-label="Refresh webhook"><RefreshCw size={15} className={loading ? 'spin' : ''} /></button></div></div>
-      <p className="panel-intro">Monitor ini menampilkan webhook keluar CGS ke aplikasi (bukan webhook ingress provider). Relay ditandatangani dengan HMAC-SHA256 dan dikirim dengan retry exponential backoff; redirect HTTP tidak diikuti. Gunakan ikon salin untuk menyalin URL atau detail (ID, percobaan, jadwal retry, HTTP, dan error). Body respons endpoint tidak disimpan.</p>
+      <p className="panel-intro">Monitor ini menampilkan webhook keluar Zevo Pay ke aplikasi (bukan webhook ingress provider). Relay ditandatangani dengan HMAC-SHA256 dan dikirim dengan retry exponential backoff; redirect HTTP tidak diikuti. Gunakan ikon salin untuk menyalin URL atau detail (ID, percobaan, jadwal retry, HTTP, dan error). Body respons endpoint tidak disimpan.</p>
       {connected && <div className="delivery-summary-grid" aria-label="Ringkasan status webhook"><div><span>Total</span><strong>{summary.total}</strong></div><div><span>Pending</span><strong>{summary.pending}</strong></div><div><span>In flight</span><strong>{summary.in_flight}</strong></div><div><span>Delivered</span><strong>{summary.delivered}</strong></div><div><span>Dead letter</span><strong>{summary.dead}</strong></div></div>}
       {!connected ? <ConnectPrompt /> : loading ? <EmptyState title="Memuat delivery" detail="Mengambil antrean dan jumlah delivery dari database." /> : deliveries.length === 0 ? <EmptyState title={summary.total ? 'Tidak ada delivery pada status ini' : 'Belum ada delivery keluar'} detail={emptyDetail} /> : <DeliveryTable rows={deliveries} onReplay={replayDelivery} replayingId={replayingId} onCopy={copy} copied={copied} />}
     </section>;
@@ -1191,7 +1191,7 @@ function App() {
         <p className="panel-intro">Detail dan konfigurasi tujuan relay untuk <code>/{selectedApplication.slug}</code>.</p>
         {createdCredentials?.applicationId === selectedApplication.id && <div className="credential-reveal">
           <div className="credential-reveal-heading"><div><span className="eyebrow">ONE-TIME CREDENTIALS</span><strong>{createdCredentials.title || `Simpan kredensial untuk ${createdCredentials.applicationName}`}</strong></div><button className="button button--icon" onClick={() => setCreatedCredentials(null)} aria-label="Tutup kredensial sekali tampil"><X size={15} /></button></div>
-          <p>Nilai ini hanya berada sementara di memori tab dan tidak dapat ditampilkan ulang. Simpan di secret manager backend, bukan browser, repository, URL, atau chat. API key mengautentikasi backend ke API CGS; <code>whSecret</code> memverifikasi relay <code>X-CGS-Signature</code>. Keduanya berbeda dari token ingress Trakteer <code>X-Webhook-Token</code>.</p>
+          <p>Nilai ini hanya berada sementara di memori tab dan tidak dapat ditampilkan ulang. Simpan di secret manager backend, bukan browser, repository, URL, atau chat. API key mengautentikasi backend ke API Zevo Pay; <code>whSecret</code> memverifikasi relay <code>X-CGS-Signature</code>. Keduanya berbeda dari token ingress Trakteer <code>X-Webhook-Token</code>.</p>
           {createdCredentials.api_key && <>
             <div className="credential-row"><span><small>APP API KEY · {createdCredentials.api_key_environment_variable || 'CGS_APP_API_KEY'}</small><code>{createdCredentials.api_key}</code></span><button className="button button--secondary" onClick={() => void copy('new-app-api-key', createdCredentials.api_key!)}>{copied === 'new-app-api-key' ? <CheckCircle2 size={14} /> : <Copy size={14} />}{copied === 'new-app-api-key' ? 'Tersalin' : 'Salin'}</button></div>
             <p>Pasang key baru di backend dan kirim sebagai <code>Authorization: Bearer &lt;key baru&gt;</code>. Setelah request uji sukses memakai key baru, panggil <code>POST /api/v1/credentials/confirm-rotation</code> dari backend dengan key yang sama. Baru setelah konfirmasi key lama dicabut. Jika tes gagal, jangan konfirmasi; key lama tetap dapat dipakai.</p>
@@ -1229,7 +1229,7 @@ function App() {
                 {visibleWebhookVerificationStatus === 'VERIFIED' ? 'TERVERIFIKASI' : visibleWebhookVerificationStatus === 'FAILED' ? 'GAGAL' : 'BELUM DITES'}
               </span>
             </div>
-            <p>Status ini terpisah dari <code>ACTIVE</code>/<code>SUSPENDED</code>. URL HTTPS yang valid belum berarti endpoint menerima callback CGS Pay.</p>
+            <p>Status ini terpisah dari <code>ACTIVE</code>/<code>SUSPENDED</code>. URL HTTPS yang valid belum berarti endpoint menerima callback Zevo Pay.</p>
             {!webhookUrlMatchesSaved
               ? <p className="webhook-verification-warning">URL yang diedit belum disimpan. Simpan perubahan untuk menghapus hasil verifikasi lama dan mengetes URL baru.</p>
               : visibleWebhookVerificationStatus === 'UNVERIFIED'
@@ -1253,7 +1253,7 @@ function App() {
             <p className="webhook-verification-muted">Fingerprint 8 karakter ini non-rahasia untuk membedakan konfigurasi secret. Cocokkan dengan fingerprint kandidat pada dashboard atau catatan secret manager. Fingerprint bukan whSecret dan tidak dapat dipakai untuk menandatangani webhook.</p>
             <div className="webhook-rotation-card">
               <div className="webhook-verification-heading"><div><span className="eyebrow">SAFE whSecret ROTATION</span><strong>Kredensial callback pengganti</strong></div><span className={statusClass(selectedApplication.webhook_secret_rotation_pending ? (selectedApplication.webhook_secret_pending_verified_at ? 'ACTIVE' : 'PENDING') : 'ACTIVE')}>{selectedApplication.webhook_secret_rotation_pending ? (selectedApplication.webhook_secret_pending_verified_at ? 'KANDIDAT TERVERIFIKASI' : 'MENUNGGU TES') : 'TIDAK ADA ROTASI'}</span></div>
-              <p>whSecret adalah HMAC untuk callback CGS → backend Anda. Pasang kandidat di <code>CGS_WH_SECRET_NEXT</code> dan biarkan receiver menerima secret lama maupun baru. CGS tetap menandatangani relay dengan secret aktif lama sampai tes kandidat berhasil dan Anda mengonfirmasi.</p>
+              <p>whSecret adalah HMAC untuk callback Zevo Pay → backend Anda. Pasang kandidat di <code>CGS_WH_SECRET_NEXT</code> dan biarkan receiver menerima secret lama maupun baru. Zevo Pay tetap menandatangani relay dengan secret aktif lama sampai tes kandidat berhasil dan Anda mengonfirmasi.</p>
               {selectedApplication.webhook_secret_rotation_pending && <>
                 <div className="webhook-fingerprint-row">
                   <div><small>FINGERPRINT KANDIDAT · NON-RAHASIA</small><code>{selectedApplication.webhook_secret_pending_fingerprint || 'Tidak tersedia'}</code></div>
@@ -1326,7 +1326,7 @@ function App() {
         <SettingRow title="Credential encryption" value={settings.encryption_key_configured ? 'Configured · AES-GCM' : 'Missing'} ok={settings.encryption_key_configured} />
         <SettingRow title="Checkout token secret" value={settings.checkout_token_secret_configured ? 'Configured' : 'Missing'} ok={settings.checkout_token_secret_configured} />
         <SettingRow title="Trakteer ingress token · X-Webhook-Token" value={settings.trakteer_webhook_token_source} ok={settings.trakteer_webhook_token_configured} />
-        <SettingRow title="Trakteer checkout" value={settings.trakteer_checkout_ready ? 'Ready · CGS Trakteer client' : 'Creator user ID missing'} ok={settings.trakteer_checkout_ready} />
+        <SettingRow title="Trakteer checkout" value={settings.trakteer_checkout_ready ? 'Ready · Zevo Pay Trakteer client' : 'Creator user ID missing'} ok={settings.trakteer_checkout_ready} />
         <SettingRow title="Admin access" value={settings.admin_key_configured ? 'Configured · HttpOnly session (8 hours)' : 'Missing'} ok={settings.admin_key_configured} />
       </div>}
     </section>
@@ -1353,8 +1353,8 @@ function App() {
 
   return <div className="app-shell" data-theme={theme}>
     <aside className="sidebar">
-      <div className="brand-lockup"><div className="brand-mark"><GitFork size={21} /></div><div><strong>CGS<span>PAY</span></strong><small>PAYMENT HUB</small></div></div>
-      <div className="workspace-switch"><span className="workspace-avatar">C</span><span><strong>CGS Workspace</strong><small>{new URL(currentCgsOrigin()).host}</small></span><ChevronDown size={15} /></div>
+      <div className="brand-lockup"><div className="brand-mark"><img src="/zevo-mark.svg" alt="" /></div><div><strong>Zevo<span> Pay</span></strong><small>PAYMENT HUB</small></div></div>
+      <div className="workspace-switch"><span className="workspace-avatar">Z</span><span><strong>Zevo Workspace</strong><small>{new URL(currentCgsOrigin()).host}</small></span><ChevronDown size={15} /></div>
       <div className="nav-label">PRIMARY NAVIGATION</div>
       <nav className="main-nav" aria-label="Modul utama">
         {PRIMARY_MODULES.map(({ id, label, description, icon: Icon }) => <button key={id} className={`nav-item ${activeModule === id ? 'nav-item--active' : ''}`} onClick={() => openModule(id)} aria-current={activeModule === id ? 'page' : undefined}><span className="nav-icon"><Icon size={17} /></span><span className="nav-copy"><strong>{label}</strong><small>{description}</small></span>{activeModule === id && <span className="nav-active-dot" />}</button>)}
@@ -1367,8 +1367,8 @@ function App() {
     </aside>
     {drawerOpen && <button className="sidebar-backdrop" aria-label="Tutup advanced modules" onClick={() => setDrawerOpen(false)} />}
     <aside className={`advanced-drawer ${drawerOpen ? 'advanced-drawer--open' : ''}`} role="dialog" aria-modal={drawerOpen} aria-hidden={!drawerOpen} aria-label="Advanced modules">
-      <div className="advanced-drawer-head"><div className="brand-mark"><Settings size={19} /></div><div><span className="eyebrow">CGS PAYMENT HUB</span><strong>Advanced modules</strong></div><button className="button button--icon" onClick={() => setDrawerOpen(false)} aria-label="Tutup drawer"><X size={17} /></button></div>
-      <p>Tools operasional lanjutan. Navigasi utama tetap tersedia di tab Bridge, Mutasi, Daftar App, Aplikasi, dan Relay.</p>
+      <div className="advanced-drawer-head"><div className="brand-mark"><Settings size={19} /></div><div><span className="eyebrow">ZEVO PAY</span><strong>Advanced modules</strong></div><button className="button button--icon" onClick={() => setDrawerOpen(false)} aria-label="Tutup drawer"><X size={17} /></button></div>
+      <p>Tools operasional lanjutan. Navigasi utama tetap tersedia di tab Ikhtisar, Mutasi, Daftar App, Aplikasi, dan Relay.</p>
       <div className="nav-label">OPERATIONS</div>
       <nav className="main-nav" aria-label="Advanced modules">
         {ADVANCED_MODULES.map(({ id, label, description, icon: Icon }) => <button key={id} className={`nav-item ${activeModule === id ? 'nav-item--active' : ''}`} onClick={() => openModule(id)}><span className="nav-icon"><Icon size={17} /></span><span className="nav-copy"><strong>{label}</strong><small>{description}</small></span>{activeModule === id && <span className="nav-active-dot" />}</button>)}
@@ -1377,15 +1377,15 @@ function App() {
     </aside>
     <main className="main-area">
       <header className="topbar">
-        <div className="topbar-left"><button className="mobile-menu" onClick={() => setDrawerOpen(true)} aria-label="Buka advanced modules"><Menu size={20} /></button><div className="breadcrumbs"><span>CGS Workspace</span><b>/</b><strong>{selectedModule.label}</strong></div></div>
+        <div className="topbar-left"><button className="mobile-menu" onClick={() => setDrawerOpen(true)} aria-label="Buka advanced modules"><Menu size={20} /></button><div className="breadcrumbs"><span>Zevo Workspace</span><b>/</b><strong>{selectedModule.label}</strong></div></div>
         <div className="topbar-right"><div className="region-chip"><span className="live-indicator" /> CLOUDFLARE EDGE</div><button className="theme-toggle" type="button" onClick={() => setTheme((current) => current === 'dark' ? 'light' : 'dark')} aria-label={`Aktifkan mode ${theme === 'dark' ? 'terang' : 'gelap'}`} aria-pressed={theme === 'light'} title={`Mode ${theme === 'dark' ? 'terang' : 'gelap'}`}>{theme === 'dark' ? <Sun size={17} /> : <Moon size={17} />}<span className="sr-only">{theme === 'dark' ? 'Crisp light mode' : 'Dark slate mode'}</span></button><form className="auth-form" onSubmit={connect}><label htmlFor="admin-key"><KeyRound size={14} /><span className="sr-only">Kunci admin</span></label><input id="admin-key" aria-label="Kunci admin" type="password" value={adminKey} onChange={(event) => setAdminKey(event.target.value)} placeholder="Admin key" autoComplete="off" /><button type="submit" disabled={connecting || !adminKey.trim()}>{connecting ? <RefreshCw size={14} className="spin" /> : connected ? 'Connected' : 'Connect'}</button></form></div>
       </header>
       <div className="page-content">
         {!isOnline && <div className="offline-banner" role="status"><WifiOff size={17} /><span><strong>Mode offline</strong> Shell dashboard tersimpan; membuat pembayaran, memeriksa status, dan operasi admin memerlukan koneksi internet.</span></div>}
-        <div className="page-heading"><div><div className="eyebrow">CGS PAYMENT ORCHESTRATION <span className="heading-divider">/</span> <span className="heading-current">{selectedModule.label.toUpperCase()}</span></div><h1>{activeModule === 'overview' ? 'Payment operations' : selectedModule.label}</h1><p>{activeModule === 'overview' ? 'Ringkasan transaksi, verifikasi provider, dan pengiriman event ke aplikasi.' : selectedModule.description}</p></div><div className="page-heading-meta"><span className="env-pill"><span className="live-indicator" /> {overview?.environment?.toUpperCase() ?? 'WORKER'}</span><button className="button button--icon" aria-label="Refresh data" onClick={() => void loadModule()} disabled={!connected || loading}><RefreshCw size={15} className={loading ? 'spin' : ''} /></button></div></div>
+        <div className="page-heading"><div><div className="eyebrow">ZEVO PAYMENT ORCHESTRATION <span className="heading-divider">/</span> <span className="heading-current">{selectedModule.label.toUpperCase()}</span></div><h1>{activeModule === 'overview' ? 'Payment operations' : selectedModule.label}</h1><p>{activeModule === 'overview' ? 'Ringkasan transaksi, verifikasi provider, dan pengiriman event ke aplikasi.' : selectedModule.description}</p></div><div className="page-heading-meta"><span className="env-pill"><span className="live-indicator" /> {overview?.environment?.toUpperCase() ?? 'WORKER'}</span><button className="button button--icon" aria-label="Refresh data" onClick={() => void loadModule()} disabled={!connected || loading}><RefreshCw size={15} className={loading ? 'spin' : ''} /></button></div></div>
         {!connected && <div className="connect-strip"><LockKeyhole size={16} /><span>Hubungkan dengan admin key untuk membaca atau mengubah konfigurasi. Setelahnya, sesi HttpOnly berumur 8 jam dapat dipulihkan saat refresh tanpa menyimpan raw key di localStorage.</span><button onClick={() => document.getElementById('admin-key')?.focus()}>Masukkan key <ArrowUpRight size={13} /></button></div>}
         {content}
-        <footer className="app-footer"><span>CGS PAYMENT HUB <i>·</i> WORKER + D1</span><span><ShieldCheck size={13} /> Trust the authenticated provider event, not the client.</span></footer>
+        <footer className="app-footer"><span>ZEVO PAY <i>·</i> WORKER + D1</span><span><ShieldCheck size={13} /> Trust the authenticated provider event, not the client.</span></footer>
       </div>
     </main>
     <nav className="bottom-navigation" aria-label="Main navigation">

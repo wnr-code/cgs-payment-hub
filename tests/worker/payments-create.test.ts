@@ -218,7 +218,7 @@ describe('payment creation and explicit rounding', () => {
     expect(trakteerMocks.createTrakteerSession).toHaveBeenCalledTimes(1);
   });
 
-  it('rounds Rp500 only to Rp1,000, records both amounts, and returns CGS checkout only', async () => {
+  it('rounds Rp500 only to Rp1,000, records both amounts, and returns Zevo Pay checkout only', async () => {
     const { env, queries, state } = paymentCreationEnv();
     const response = await createPayment(
       new Request('https://pay.cgs.my.id/api/v1/payments/create', {
@@ -457,7 +457,7 @@ describe('payment creation and explicit rounding', () => {
     expect(state.order).toBeNull();
   });
 
-  it('creates a public support payment only for an exact QRIS unit and returns a CGS checkout URL', async () => {
+  it('creates a public support payment only for an exact QRIS unit and returns a Zevo Pay checkout URL', async () => {
     const { env, state, queries } = paymentCreationEnv();
     trakteerMocks.getTrakteerUnitPrice.mockResolvedValueOnce(5000);
     trakteerMocks.createTrakteerSession.mockResolvedValueOnce({

@@ -203,8 +203,9 @@ export default function SupportDevelopers() {
 
       <div className="support-shell">
         <header className="support-header">
-          <a className="support-brand" href="/cgs_payment_hub.html" aria-label="Kembali ke beranda CGS Pay">
-            <img className="support-brand-logo" src="/bridge-cgspay-logo-primary.webp" alt="" />
+          <a className="support-brand" href="/cgs_payment_hub.html" aria-label="Kembali ke beranda Zevo Pay">
+            <img className="support-brand-logo" src="/zevo-mark.svg" alt="" />
+            <span className="support-brand-wordmark">Zevo<span> Pay</span></span>
           </a>
           <div className="support-header-actions">
             <span className="support-live"><i /> DUKUNGAN DIGITAL</span>
@@ -227,7 +228,7 @@ export default function SupportDevelopers() {
                 <span>AKUN PENERIMA DUKUNGAN</span>
                 <strong>{supportInfo?.creator_handle ?? '@lanteraku'}</strong>
               </div>
-              <span className="support-creator-tag">CGS PAY <ShieldCheck className="support-icon-float" size={13} /></span>
+              <span className="support-creator-tag">ZEVO PAY <ShieldCheck className="support-icon-float" size={13} /></span>
             </div>
 
             <form id="support-checkout" className="support-donation-form" tabIndex={-1} onSubmit={(event) => void createCheckout(event)}>
@@ -339,7 +340,7 @@ export default function SupportDevelopers() {
                 <span>{creating ? 'Menyiapkan pembayaran…' : 'Lanjutkan ke pembayaran'}</span>
                 {!creating && <ArrowRight className="support-icon-arrow" size={18} />}
               </button>
-              <div className="support-cta-note"><LockKeyhole className="support-icon-float" size={13} /><span>Pembayaran QRIS ditampilkan di halaman CGS Pay. Status dukungan diperbarui setelah pembayaran dikonfirmasi.</span></div>
+              <div className="support-cta-note"><LockKeyhole className="support-icon-float" size={13} /><span>Pembayaran QRIS ditampilkan di halaman Zevo Pay. Status dukungan diperbarui setelah pembayaran dikonfirmasi.</span></div>
             </form>
           </div>
 
@@ -348,7 +349,7 @@ export default function SupportDevelopers() {
             <div
               className="support-flow-visual"
               role="img"
-              aria-label="Ilustrasi simulasi: permintaan dukungan diteruskan melalui Bridge CGS Pay ke Trakteer dengan QRIS, lalu status pembayaran dikonfirmasi kembali."
+              aria-label="Ilustrasi simulasi: permintaan dukungan diteruskan melalui Zevo Pay ke Trakteer dengan QRIS, lalu status pembayaran dikonfirmasi kembali."
             >
               <div className="support-flow-header">
                 <span className="support-flow-title">ALUR PEMBAYARAN QRIS</span>
@@ -363,7 +364,7 @@ export default function SupportDevelopers() {
                 <span className="support-flow-connector support-flow-connector--first" aria-hidden="true"><i /></span>
                 <div className="support-flow-hub">
                   <span className="support-flow-hub-core"><ShieldCheck size={21} /></span>
-                  <span className="support-flow-hub-copy"><small>PAYMENT HUB</small><strong>BRIDGE</strong><em>CGS PAY</em></span>
+                  <span className="support-flow-hub-copy"><small>PAYMENT HUB</small><strong>Zevo</strong><em>PAY</em></span>
                 </div>
                 <span className="support-flow-connector support-flow-connector--second" aria-hidden="true"><i /></span>
                 <div className="support-flow-node support-flow-node--provider">
@@ -378,7 +379,7 @@ export default function SupportDevelopers() {
                   <strong><Check size={12} aria-hidden="true" /> Dikonfirmasi</strong>
                 </div>
                 <span className="support-flow-return-route" aria-hidden="true"><i /></span>
-                <span className="support-flow-return-copy">Konfirmasi kembali ke Bridge CGS Pay</span>
+                <span className="support-flow-return-copy">Konfirmasi kembali ke Zevo Pay</span>
               </div>
               <div className="support-flow-caption">ILUSTRASI ALUR · BUKAN TRANSAKSI NYATA</div>
             </div>
@@ -423,7 +424,7 @@ export default function SupportDevelopers() {
         </section>
 
         <footer className="support-footer">
-          <div><span className="support-footer-brand">BRIDGE <span>CGS PAY</span></span><span className="support-footer-separator">/</span><span>Dukungan Pengembang</span></div>
+          <div><span className="support-footer-brand">Zevo <span>Pay</span></span><span className="support-footer-separator">/</span><span>Dukungan Pengembang</span></div>
           <span className="support-footer-trust"><Check className="support-icon-pulse" size={14} /> {selectedPaymentMethod ? `QRIS melalui Trakteer · ${supportInfo?.creator_handle ?? '@lanteraku'}` : 'Pembayaran QRIS belum tersedia'}</span>
         </footer>
       </div>

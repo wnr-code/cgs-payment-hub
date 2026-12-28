@@ -1,8 +1,8 @@
 {
   "id": "/",
-  "name": "CGS Payment Hub",
-  "short_name": "CGS Pay",
-  "description": "CGS payment orchestration and webhook multiplexer.",
+  "name": "Zevo Pay — Payment Hub",
+  "short_name": "Zevo Pay",
+  "description": "Pembayaran digital, terhubung dengan aman.",
   "lang": "id-ID",
   "start_url": "/",
   "scope": "/",

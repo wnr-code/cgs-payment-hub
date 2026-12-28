@@ -1,16 +1,16 @@
-# Panduan Integrasi API CGS Pay
+# Panduan Integrasi API Zevo Pay
 
-Panduan ini ditujukan bagi pengembang aplikasi yang telah terdaftar di CGS Pay. API menggunakan HTTPS dan JSON, sehingga dapat diintegrasikan dari berbagai bahasa dan platform. Gunakan salah satu base URL transaksi: `https://pay.cgs.my.id` atau `https://pay.zevo.biz.id`; keduanya menuju layanan yang sama, dan `checkout_url` mengikuti host pada request.
+Panduan ini ditujukan bagi pengembang aplikasi yang telah terdaftar di Zevo Pay. API menggunakan HTTPS dan JSON, sehingga dapat diintegrasikan dari berbagai bahasa dan platform. Gunakan salah satu base URL transaksi: `https://pay.cgs.my.id` atau `https://pay.zevo.biz.id`; keduanya menuju layanan yang sama, dan `checkout_url` mengikuti host pada request.
 
 ## Konsep integrasi
 
-CGS Pay adalah layanan pembayaran berbasis API, bukan library yang perlu ditanam di website atau aplikasi Android. Aplikasi klien dapat berupa website, PWA, Android APK, TWA, atau aplikasi lintas platform.
+Zevo Pay adalah layanan pembayaran berbasis API, bukan library yang perlu ditanam di website atau aplikasi Android. Aplikasi klien dapat berupa website, PWA, Android APK, TWA, atau aplikasi lintas platform.
 
 ```text
 Website / PWA / Android / Flutter
               │
               ▼
-       Backend aplikasi Anda ───────► API CGS Pay
+       Backend aplikasi Anda ───────► API Zevo Pay
               ▲                              │
               └──── callback terverifikasi ──┘
 
@@ -21,7 +21,7 @@ Kunci API dan secret callback hanya digunakan di backend aplikasi. Jangan menaru
 
 ## 1. Persiapan
 
-1. Daftarkan aplikasi melalui pengelola CGS Pay dan dapatkan kredensial untuk aplikasi tersebut.
+1. Daftarkan aplikasi melalui pengelola Zevo Pay dan dapatkan kredensial untuk aplikasi tersebut.
 2. Simpan kunci API dan secret callback pada konfigurasi backend, bukan pada kode klien.
 3. Siapkan endpoint HTTPS yang dapat dijangkau secara publik untuk menerima callback pembayaran.
 4. Buat satu identitas transaksi/attempt yang unik untuk setiap pembayaran baru. Gunakan identitas yang sama saat mengulang request pembayaran yang sama.
@@ -97,7 +97,7 @@ Ketentuan utama:
 - `external_reference` opsional, maksimal 128 karakter, dan harus unik untuk aplikasi Anda.
 - `description` opsional, maksimal 250 karakter.
 - `return_url` opsional. Jika digunakan, gunakan URL HTTPS pada domain publik. Redirect kembali bukan bukti pembayaran.
-- Kirim `rounding: "up"` hanya setelah pelanggan menyetujui pembulatan. Jika `amount` dan `requested_amount` berbeda, jelaskan nominal transaksi CGS (`amount`) kepada pelanggan sebelum checkout. `payment_instructions.total_price` dan `estimated_fee` hanyalah perkiraan biaya; ikuti nominal pada QR atau halaman pembayaran untuk jumlah akhir.
+- Kirim `rounding: "up"` hanya setelah pelanggan menyetujui pembulatan. Jika `amount` dan `requested_amount` berbeda, jelaskan nominal transaksi Zevo Pay (`amount`) kepada pelanggan sebelum checkout. `payment_instructions.total_price` dan `estimated_fee` hanyalah perkiraan biaya; ikuti nominal pada QR atau halaman pembayaran untuk jumlah akhir.
 
 Contoh respons berhasil:
 
@@ -225,7 +225,7 @@ Gunakan key dan `external_reference` yang stabil untuk satu attempt. Untuk reque
 
 ## 4. Hubungkan website dan aplikasi mobile
 
-Semua contoh klien di bawah memanggil endpoint backend milik aplikasi Anda. Backend aplikasi yang menghubungi API CGS Pay dan mengembalikan `checkout_url`.
+Semua contoh klien di bawah memanggil endpoint backend milik aplikasi Anda. Backend aplikasi yang menghubungi API Zevo Pay dan mengembalikan `checkout_url`.
 
 ### React di browser
 
@@ -249,11 +249,11 @@ export async function pay(orderId, paymentMethodId) {
 }
 ```
 
-`/api/payments/methods` dan `/api/payments/create` pada contoh adalah route backend aplikasi Anda, bukan endpoint CGS Pay. Jangan memasukkan API key CGS ke bundle React.
+`/api/payments/methods` dan `/api/payments/create` pada contoh adalah route backend aplikasi Anda, bukan endpoint Zevo Pay. Jangan memasukkan API key Zevo Pay ke bundle React.
 
 ### Android native dengan Kotlin
 
-Arahkan Retrofit ke backend aplikasi Anda, misalnya `https://app.example.com/`. Backend membuat pembayaran ke CGS Pay dan mengirim kembali URL checkout.
+Arahkan Retrofit ke backend aplikasi Anda, misalnya `https://app.example.com/`. Backend membuat pembayaran ke Zevo Pay dan mengirim kembali URL checkout.
 
 ```kotlin
 import android.app.Activity
@@ -292,11 +292,11 @@ suspend fun openCheckout(activity: Activity, orderId: String, methodId: String, 
 }
 ```
 
-Paket APK tidak menyimpan API key CGS atau secret callback. Distribusikan APK yang sudah ditandatangani melalui kanal resmi aplikasi Anda.
+Paket APK tidak menyimpan API key Zevo Pay atau secret callback. Distribusikan APK yang sudah ditandatangani melalui kanal resmi aplikasi Anda.
 
 ### Flutter
 
-Paket contoh: `http` dan `url_launcher`. Token sesi pada contoh adalah autentikasi pengguna ke backend aplikasi Anda, bukan API key CGS.
+Paket contoh: `http` dan `url_launcher`. Token sesi pada contoh adalah autentikasi pengguna ke backend aplikasi Anda, bukan API key Zevo Pay.
 
 ```dart
 import 'dart:convert';
@@ -354,7 +354,7 @@ Status dari redirect, query string, screenshot, atau aplikasi klien tidak membuk
 
 ## 6. Terima callback pembayaran
 
-Daftarkan URL HTTPS backend aplikasi Anda sebagai tujuan callback. CGS Pay menandatangani raw body menggunakan `whSecret` milik aplikasi. Simpan secret itu hanya di backend; `CGS_WH_SECRET` pada contoh adalah nama variabel lingkungan pilihan Anda.
+Daftarkan URL HTTPS backend aplikasi Anda sebagai tujuan callback. Zevo Pay menandatangani raw body menggunakan `whSecret` milik aplikasi. Simpan secret itu hanya di backend; `CGS_WH_SECRET` pada contoh adalah nama variabel lingkungan pilihan Anda.
 
 Header callback:
 
@@ -485,7 +485,7 @@ Setelah signature valid, validasi `event` dan `status`. Untuk `webhook.test`, ba
 
 ## 7. Instalasi website PWA, Android APK, dan TWA
 
-Petunjuk ini untuk **aplikasi klien Anda yang terdaftar di CGS Pay**, bukan untuk memasang CGS Pay sebagai aplikasi. PWA tidak memerlukan APK. TWA memakai wrapper Android untuk website/PWA milik Anda.
+Petunjuk ini untuk **aplikasi klien Anda yang terdaftar di Zevo Pay**, bukan untuk memasang Zevo Pay sebagai aplikasi. PWA tidak memerlukan APK. TWA memakai wrapper Android untuk website/PWA milik Anda.
 
 ### Website sebagai PWA
 
@@ -499,7 +499,7 @@ Pemasangan PWA dilakukan langsung dari website. Tidak perlu membangun atau memas
 ### Android APK native
 
 1. Buat aplikasi klien native dengan Android Studio/Kotlin atau Flutter.
-2. Aplikasi meminta pembayaran ke backend Anda; backend berkomunikasi dengan API CGS Pay.
+2. Aplikasi meminta pembayaran ke backend Anda; backend berkomunikasi dengan API Zevo Pay.
 3. Buka `checkout_url` melalui Chrome Custom Tabs atau browser Android.
 4. Tanda tangani APK/AAB dengan kredensial rilis aplikasi Anda dan distribusikan lewat Play Store atau kanal tepercaya. Untuk pengujian lokal:
 
@@ -509,7 +509,7 @@ adb install -r app-debug.apk
 
 ### Android TWA
 
-Trusted Web Activity (TWA) adalah wrapper Android yang membuka website/PWA milik aplikasi Anda dalam tampilan layar penuh. TWA bukan APK CGS Pay dan tidak menggantikan website klien.
+Trusted Web Activity (TWA) adalah wrapper Android yang membuka website/PWA milik aplikasi Anda dalam tampilan layar penuh. TWA bukan APK Zevo Pay dan tidak menggantikan website klien.
 
 1. Pastikan website klien menggunakan HTTPS dan memiliki manifest, misalnya `https://app.example.com/manifest.webmanifest`.
 2. Buat wrapper dari manifest website klien:
@@ -535,7 +535,7 @@ bubblewrap build
 ]
 ```
 
-4. Pastikan package name dan fingerprint cocok dengan APK/AAB yang ditandatangani. Uji instalasi, navigasi kembali, dan perpindahan ke halaman checkout CGS Pay pada perangkat Android.
+4. Pastikan package name dan fingerprint cocok dengan APK/AAB yang ditandatangani. Uji instalasi, navigasi kembali, dan perpindahan ke halaman checkout Zevo Pay pada perangkat Android.
 
 Halaman checkout berada pada domain yang berbeda dari website klien. Uji perilaku pembukaan checkout di TWA sebelum merilis aplikasi.
 

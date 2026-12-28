@@ -174,7 +174,7 @@ suspend fun createCgsCheckout(order: Order): CgsCreateResponse {
   if (!response.status.isSuccess()) error("Permintaan pembayaran gagal: " + response.status.value)
   return response.body()
 }`;
-  const reactClientExample = String.raw`// Browser React memanggil backend milik aplikasi Anda, bukan API key CGS.
+  const reactClientExample = String.raw`// Browser React memanggil backend milik aplikasi Anda, bukan API key Zevo Pay.
 export async function loadPaymentMethods() {
   const response = await fetch('/api/payments/methods');
   if (!response.ok) throw new Error('Metode pembayaran tidak tersedia');
@@ -346,16 +346,16 @@ bubblewrap build`;
   return <div className="docs-layout docs-layout--reference">
     <section className="panel docs-main">
       <div className="panel-heading panel-heading--wrap">
-        <div><span className="eyebrow">PANDUAN PENGEMBANG</span><h3>Integrasi API CGS Pay</h3></div>
+        <div><span className="eyebrow">PANDUAN PENGEMBANG</span><h3>Integrasi API Zevo Pay</h3></div>
         <span className="badge badge--blue">REST API v1</span>
       </div>
-      <p className="panel-intro">Hubungkan aplikasi yang terdaftar melalui backend aplikasi Anda. CGS Pay dapat digunakan dari website, PWA, Android APK, TWA, atau aplikasi lintas platform. Base URL transaksi yang didukung: <code>https://pay.cgs.my.id</code> dan <code>https://pay.zevo.biz.id</code>; pilih salah satu. Checkout yang dikembalikan API mengikuti host request. Kunci API hanya dipakai oleh backend—jangan ditanam di browser atau paket aplikasi.</p>
+      <p className="panel-intro">Hubungkan aplikasi yang terdaftar melalui backend aplikasi Anda. Zevo Pay dapat digunakan dari website, PWA, Android APK, TWA, atau aplikasi lintas platform. Base URL transaksi yang didukung: <code>https://pay.cgs.my.id</code> dan <code>https://pay.zevo.biz.id</code>; pilih salah satu. Checkout yang dikembalikan API mengikuti host request. Kunci API hanya dipakai oleh backend—jangan ditanam di browser atau paket aplikasi.</p>
 
       <details className="docs-section" open>
         <summary><span><strong>Alur integrasi</strong><small>Backend aplikasi menjadi penghubung yang aman</small></span><ChevronDown size={17} /></summary>
         <div className="docs-section-body">
           <ol className="docs-quick-steps">
-            <li>Dapatkan kredensial aplikasi dari pengelola CGS Pay dan simpan pada konfigurasi server aplikasi.</li>
+            <li>Dapatkan kredensial aplikasi dari pengelola Zevo Pay dan simpan pada konfigurasi server aplikasi.</li>
             <li>Backend mengambil daftar metode yang tersedia, lalu membuat pembayaran dengan metode yang dipilih pelanggan.</li>
             <li>Backend mengirim URL checkout yang dikembalikan API ke website atau aplikasi Android milik Anda.</li>
             <li>Siapkan endpoint HTTPS publik untuk menerima notifikasi pembayaran dan verifikasi tanda tangannya sebelum memperbarui status pesanan.</li>
@@ -368,9 +368,9 @@ bubblewrap build`;
         <summary><span><strong>Kredensial dan rotasi aman</strong><small>Bedakan arah API key, whSecret, dan token ingress; rotasi tidak menghapus data</small></span><ChevronDown size={17} /></summary>
         <div className="docs-section-body">
           <div className="tutorial-credential-grid">
-            <div><span className="eyebrow">CGS_APP_API_KEY</span><strong>Backend Anda → API CGS</strong><p>Autentikasi merchant melalui <code>Authorization: Bearer …</code>. Simpan hanya di secret manager backend.</p></div>
-            <div><span className="eyebrow">CGS_WH_SECRET</span><strong>CGS → backend Anda</strong><p>Secret HMAC per aplikasi untuk callback <code>X-CGS-Signature</code>; verifikasi dengan raw body dan <code>X-CGS-Timestamp</code>.</p></div>
-            <div><span className="eyebrow">X-Webhook-Token</span><strong>Webhook ingress provider → CGS</strong><p>Token ingress provider pada header <code>X-Webhook-Token</code>. Tidak menggantikan dua kredensial aplikasi di atas.</p></div>
+            <div><span className="eyebrow">CGS_APP_API_KEY</span><strong>Backend Anda → API Zevo Pay</strong><p>Autentikasi merchant melalui <code>Authorization: Bearer …</code>. Simpan hanya di secret manager backend.</p></div>
+            <div><span className="eyebrow">CGS_WH_SECRET</span><strong>Zevo Pay → backend Anda</strong><p>Secret HMAC per aplikasi untuk callback <code>X-CGS-Signature</code>; verifikasi dengan raw body dan <code>X-CGS-Timestamp</code>.</p></div>
+            <div><span className="eyebrow">X-Webhook-Token</span><strong>Webhook ingress provider → Zevo Pay</strong><p>Token ingress provider pada header <code>X-Webhook-Token</code>. Tidak menggantikan dua kredensial aplikasi di atas.</p></div>
           </div>
           <h4>API key</h4>
           <p>Di detail aplikasi—termasuk aplikasi lama yang punya payment <code>PENDING</code>—terbitkan key pengganti. Pasang sebagai <code>CGS_APP_API_KEY_NEXT</code>. Jika status aplikasi <code>ACTIVE</code>, uji API read-only melalui <code>GET /api/v1/payments?limit=1</code>, kemudian konfirmasi dari backend dengan key baru. Jika aplikasi <code>SUSPENDED</code>, endpoint konfirmasi tetap dapat mengautentikasi key baru; API merchant lain tetap ditolak hingga aplikasi diaktifkan. Konfirmasi baru mencabut key lama setelah bukti autentikasi key pengganti berhasil; transaksi serta riwayat tidak diubah.</p>
@@ -430,7 +430,7 @@ bubblewrap build`;
       <details className="docs-section">
         <summary><span><strong>Contoh klien React, Android Kotlin, dan Flutter</strong><small>Aplikasi klien memanggil backend milik Anda</small></span><ChevronDown size={17} /></summary>
         <div className="docs-section-body">
-          <p className="docs-small-note">Endpoint <code>/api/payments/…</code> pada contoh di bawah adalah endpoint milik aplikasi Anda. Backend meneruskan request ke CGS Pay dan mengembalikan URL checkout. Jangan panggil endpoint pembuatan pembayaran CGS langsung dari aplikasi klien.</p>
+          <p className="docs-small-note">Endpoint <code>/api/payments/…</code> pada contoh di bawah adalah endpoint milik aplikasi Anda. Backend meneruskan request ke Zevo Pay dan mengembalikan URL checkout. Jangan panggil endpoint pembuatan pembayaran Zevo Pay langsung dari aplikasi klien.</p>
           <DocCodeBlock label="React web" language="React · Browser" code={reactClientExample} onCopy={onCopy} copied={copied} />
           <DocCodeBlock label="Android Kotlin" language="Android · Kotlin · Retrofit" code={androidClientExample} onCopy={onCopy} copied={copied} />
           <DocCodeBlock label="Flutter" language="Flutter · Dart" code={flutterClientExample} onCopy={onCopy} copied={copied} />
@@ -440,8 +440,8 @@ bubblewrap build`;
       <details className="docs-section">
         <summary><span><strong>Webhook pembayaran</strong><small>Verifikasi callback sebelum memperbarui pesanan</small></span><ChevronDown size={17} /></summary>
         <div className="docs-section-body">
-          <p>CGS Pay mengirim callback ke endpoint HTTPS publik yang didaftarkan pada aplikasi Anda. Verifikasi tanda tangan terhadap <em>raw body</em> sebelum parsing JSON. <code>whSecret</code> hanya disimpan di backend.</p>
-          <DocCodeBlock label="Header webhook CGS Pay" language="HTTP" code={String.raw`X-CGS-Event-Id: cgs_<EVENT_ID>
+          <p>Zevo Pay mengirim callback ke endpoint HTTPS publik yang didaftarkan pada aplikasi Anda. Verifikasi tanda tangan terhadap <em>raw body</em> sebelum parsing JSON. <code>whSecret</code> hanya disimpan di backend.</p>
+          <DocCodeBlock label="Header webhook Zevo Pay" language="HTTP" code={String.raw`X-CGS-Event-Id: cgs_<EVENT_ID>
 X-CGS-Delivery-Id: <DELIVERY_ID>
 X-CGS-Timestamp: <UNIX_SECONDS>
 X-CGS-Signature: sha256=<64_HEX>`} onCopy={onCopy} copied={copied} />
@@ -452,9 +452,9 @@ X-CGS-Signature: sha256=<64_HEX>`} onCopy={onCopy} copied={copied} />
       </details>
 
       <details className="docs-section">
-        <summary><span><strong>Instalasi website PWA, Android APK, dan TWA</strong><small>Untuk aplikasi klien yang terdaftar di CGS Pay</small></span><ChevronDown size={17} /></summary>
+        <summary><span><strong>Instalasi website PWA, Android APK, dan TWA</strong><small>Untuk aplikasi klien yang terdaftar di Zevo Pay</small></span><ChevronDown size={17} /></summary>
         <div className="docs-section-body docs-install-guide">
-          <p>CGS Pay diintegrasikan melalui API; bukan paket yang ditanam ke aplikasi klien. Anda memasang atau mendistribusikan aplikasi milik Anda—baik website/PWA, Android APK, maupun TWA—lalu aplikasi tersebut membuka URL checkout yang dikembalikan API.</p>
+          <p>Zevo Pay diintegrasikan melalui API; bukan paket yang ditanam ke aplikasi klien. Anda memasang atau mendistribusikan aplikasi milik Anda—baik website/PWA, Android APK, maupun TWA—lalu aplikasi tersebut membuka URL checkout yang dikembalikan API.</p>
           <h4>Website dan PWA</h4>
           <ol>
             <li>Publikasikan website aplikasi Anda di HTTPS dan siapkan manifest PWA sesuai browser target. Tambahkan service worker bila aplikasi memerlukan cache atau dukungan offline.</li>
@@ -465,16 +465,16 @@ X-CGS-Signature: sha256=<64_HEX>`} onCopy={onCopy} copied={copied} />
           <h4>Android APK native</h4>
           <ol>
             <li>Buat aplikasi Android dengan Kotlin atau Flutter sesuai kebutuhan.</li>
-            <li>Aplikasi meminta checkout ke backend Anda. Backend membuat pembayaran ke CGS Pay dan mengembalikan <code>checkout_url</code>.</li>
+            <li>Aplikasi meminta checkout ke backend Anda. Backend membuat pembayaran ke Zevo Pay dan mengembalikan <code>checkout_url</code>.</li>
             <li>Buka URL HTTPS tersebut melalui Custom Tabs/browser. Rilis APK yang ditandatangani melalui Play Store atau kanal distribusi tepercaya.</li>
           </ol>
           <DocCodeBlock label="Uji pasang APK Android" language="Android Debug Bridge" code="adb install -r app-debug.apk" onCopy={onCopy} copied={copied} />
           <h4>Android TWA</h4>
           <ol>
-            <li>TWA memakai wrapper Android untuk website/PWA milik Anda—bukan untuk memasang CGS Pay.</li>
+            <li>TWA memakai wrapper Android untuk website/PWA milik Anda—bukan untuk memasang Zevo Pay.</li>
             <li>Bangun wrapper dari manifest website klien, misalnya <code>https://app.example.com/manifest.webmanifest</code>.</li>
             <li>Sediakan <code>/.well-known/assetlinks.json</code> pada domain website klien. Package name dan fingerprint harus sesuai dengan sertifikat APK/AAB yang dirilis.</li>
-            <li>Uji perpindahan ke checkout CGS Pay karena checkout berada pada domain HTTPS terpisah dari website klien.</li>
+            <li>Uji perpindahan ke checkout Zevo Pay karena checkout berada pada domain HTTPS terpisah dari website klien.</li>
           </ol>
           <DocCodeBlock label="Build TWA dari website klien" language="Bubblewrap · Android" code={bubblewrapCommands} onCopy={onCopy} copied={copied} />
           <DocCodeBlock label="Contoh Digital Asset Links untuk aplikasi klien" language="JSON · Ganti dengan nilai rilis Anda" code={assetLinksExample} onCopy={onCopy} copied={copied} />
@@ -503,11 +503,11 @@ X-CGS-Signature: sha256=<64_HEX>`} onCopy={onCopy} copied={copied} />
       <h3>Aplikasi Anda tetap menjadi pusat integrasi</h3>
       <ol className="docs-quick-steps">
         <li>Website, PWA, React, Kotlin, atau Flutter memanggil backend aplikasi.</li>
-        <li>Backend memakai API CGS Pay untuk membuat pembayaran.</li>
+        <li>Backend memakai API Zevo Pay untuk membuat pembayaran.</li>
         <li>Client membuka URL checkout HTTPS yang diterima dari backend.</li>
         <li>Backend memverifikasi callback dan memperbarui pesanan.</li>
       </ol>
-      <div className="security-callout"><ShieldCheck size={16} /><span>CGS Pay dapat diintegrasikan dengan stack backend apa pun yang mendukung HTTPS dan JSON. Tidak ada API key di aplikasi klien.</span></div>
+      <div className="security-callout"><ShieldCheck size={16} /><span>Zevo Pay dapat diintegrasikan dengan stack backend apa pun yang mendukung HTTPS dan JSON. Tidak ada API key di aplikasi klien.</span></div>
     </aside>
   </div>;
 }
