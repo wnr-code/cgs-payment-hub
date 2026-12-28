@@ -1,6 +1,6 @@
 # Panduan Integrasi API CGS Pay
 
-Panduan ini ditujukan bagi pengembang aplikasi yang telah terdaftar di CGS Pay. API menggunakan HTTPS dan JSON, sehingga dapat diintegrasikan dari berbagai bahasa dan platform.
+Panduan ini ditujukan bagi pengembang aplikasi yang telah terdaftar di CGS Pay. API menggunakan HTTPS dan JSON, sehingga dapat diintegrasikan dari berbagai bahasa dan platform. Gunakan salah satu base URL transaksi: `https://pay.cgs.my.id` atau `https://pay.zevo.biz.id`; keduanya menuju layanan yang sama, dan `checkout_url` mengikuti host pada request.
 
 ## Konsep integrasi
 

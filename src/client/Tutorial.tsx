@@ -1,10 +1,13 @@
 import { AlertTriangle, ArrowRight, BookOpen, CheckCircle2, ChevronDown, Copy, GraduationCap, KeyRound, Link2, LockKeyhole, ShieldCheck, Webhook } from 'lucide-react';
+import { currentCgsOrigin } from './cgs-url';
 
 interface TutorialProps {
   onCopy: (label: string, value: string) => void;
   copied: string;
   onNavigate: (module: 'apps' | 'application' | 'webhooks' | 'connector' | 'docs') => void;
 }
+
+const tutorialCgsBaseUrl = currentCgsOrigin();
 
 const environmentExample = String.raw`# Nilai aktif, disimpan di secret manager backend; jangan commit file .env
 CGS_APP_API_KEY=cgs_live_GANTI_DENGAN_KREDENSIAL_APP
@@ -16,9 +19,9 @@ CGS_WH_SECRET_NEXT=cgs_whsec_KANDIDAT_UNTUK_VERIFIKASI
 # Opsional: secret lama selama masa singkat setelah konfirmasi rotasi
 CGS_WH_SECRET_PREVIOUS=cgs_whsec_SECRET_LAMA_UNTUK_GRACE_PERIOD`;
 
-const confirmApiKeyRotationExample = String.raw`curl --fail-with-body -X POST https://pay.cgs.my.id/api/v1/credentials/confirm-rotation -H "Authorization: Bearer $CGS_APP_API_KEY_NEXT"`;
+const confirmApiKeyRotationExample = String.raw`curl --fail-with-body -X POST ${tutorialCgsBaseUrl}/api/v1/credentials/confirm-rotation -H "Authorization: Bearer $CGS_APP_API_KEY_NEXT"`;
 
-const paymentMethodsExample = String.raw`curl --fail-with-body https://pay.cgs.my.id/api/v1/payment-methods`;
+const paymentMethodsExample = String.raw`curl --fail-with-body ${tutorialCgsBaseUrl}/api/v1/payment-methods`;
 
 const paymentMethodsResponseExample = String.raw`{
   "data": [
@@ -26,7 +29,7 @@ const paymentMethodsResponseExample = String.raw`{
   ]
 }`;
 
-const createPaymentExample = String.raw`curl --fail-with-body -X POST https://pay.cgs.my.id/api/v1/payments/create \
+const createPaymentExample = String.raw`curl --fail-with-body -X POST ${tutorialCgsBaseUrl}/api/v1/payments/create \
   -H 'Authorization: Bearer <CGS_APP_API_KEY>' \
   -H 'Idempotency-Key: attempt-INV-2026-0042' \
   -H 'Content-Type: application/json' \
@@ -44,7 +47,7 @@ const createdPaymentResponseExample = String.raw`{
   "order_id": "ord_CONTOH",
   "reference_code": "QRA-AB12CD34EF",
   "status": "PENDING",
-  "checkout_url": "https://pay.cgs.my.id/checkout/<CHECKOUT_TOKEN>"
+  "checkout_url": "${tutorialCgsBaseUrl}/checkout/<CHECKOUT_TOKEN>"
 }`;
 
 const webhookReceiverExample = String.raw`import express from 'express';
@@ -169,7 +172,7 @@ export function Tutorial({ onCopy, copied, onNavigate }: TutorialProps) {
         <div><span className="eyebrow">NEW APPLICATION / STEP-BY-STEP</span><h3>Tutorial pendaftaran app & webhook</h3></div>
         <GraduationCap size={20} className="tutorial-heading-icon" />
       </div>
-      <p className="panel-intro">Ikuti urutan endpoint → pendaftaran → penyimpanan kredensial → Tes webhook → pembayaran uji. Dengan urutan ini, kesalahan umum seperti URL salah, secret tertukar, atau event tidak dideduplikasi bisa dicegah sebelum dipakai pelanggan.</p>
+      <p className="panel-intro">Ikuti urutan endpoint → pendaftaran → penyimpanan kredensial → Tes webhook → pembayaran uji. Kedua host transaksi didukung: <code>https://pay.cgs.my.id</code> dan <code>https://pay.zevo.biz.id</code>; contoh kode memilih host yang sedang Anda buka. Dengan urutan ini, kesalahan umum seperti URL salah, secret tertukar, atau event tidak dideduplikasi bisa dicegah sebelum dipakai pelanggan.</p>
 
       <div className="docs-callout tutorial-callout"><ShieldCheck size={16} /><span><strong>Penting:</strong> API key, <code>whSecret</code>, dan token ingress <code>X-Webhook-Token</code> adalah rahasia. Jangan kirim nilainya lewat chat, taruh di browser/Git/APK, atau tempel di URL.</span></div>
 
@@ -273,7 +276,7 @@ export function Tutorial({ onCopy, copied, onNavigate }: TutorialProps) {
         <summary><span><strong>5. Buat payment dari backend aplikasi</strong><small>Ambil metode terbaru, gunakan key idempotensi unik, simpan ID sebelum membuka checkout.</small></span><ChevronDown size={17} /></summary>
         <div className="docs-section-body">
           <p>Ambil daftar metode dan pakai <code>id</code> yang berstatus <code>available</code>. Jangan hardcode ID metode lama atau memanggil API dengan API key dari browser. API hanya menerima currency <code>IDR</code>, <code>amount</code> bilangan bulat 1–10.000.000, dan nominal harus mengikuti <code>min_price</code>/<code>max_price</code> metode.</p>
-          <div className="docs-callout docs-callout--warning"><AlertTriangle size={16} /><span>Sebelum membuat payment, buka <strong>Advanced modules → Trakteer Connector</strong>. Isi Creator user ID (ID saja, bukan URL/slug), pastikan checkout siap, lalu atur webhook native Trakteer ke <code>POST https://pay.cgs.my.id/api/v1/webhooks/trakteer</code> dengan header <code>X-Webhook-Token</code> yang cocok. Worker secret <code>TRAKTEER_WEBHOOK_TOKEN</code> diprioritaskan; bila tidak ada, token fallback disimpan terenkripsi di Connector. HMAC adapter bersifat opsional. Ini jalur ingress Trakteer—berbeda dari relay keluar yang memakai <code>whSecret</code> per aplikasi.</span></div>
+          <div className="docs-callout docs-callout--warning"><AlertTriangle size={16} /><span>Sebelum membuat payment, buka <strong>Advanced modules → Trakteer Connector</strong>. Isi Creator user ID (ID saja, bukan URL/slug), pastikan checkout siap, lalu atur webhook native Trakteer ke <code>POST {tutorialCgsBaseUrl}/api/v1/webhooks/trakteer</code> dengan header <code>X-Webhook-Token</code> yang cocok. Worker secret <code>TRAKTEER_WEBHOOK_TOKEN</code> diprioritaskan; bila tidak ada, token fallback disimpan terenkripsi di Connector. HMAC adapter bersifat opsional. Ini jalur ingress Trakteer—berbeda dari relay keluar yang memakai <code>whSecret</code> per aplikasi.</span></div>
           <TutorialCodeCard label="Ambil daftar metode" language="CURL · TANPA API KEY" code={paymentMethodsExample} onCopy={onCopy} copied={copied} />
           <TutorialCodeCard label="Contoh respons daftar metode" language="JSON · POTONGAN" code={paymentMethodsResponseExample} onCopy={onCopy} copied={copied} />
           <TutorialCodeCard label="Buat payment backend" language="CURL · BACKEND SAJA" code={createPaymentExample} onCopy={onCopy} copied={copied} />

@@ -3,6 +3,7 @@ import { isQrisPaymentMethod, paymentMethodCategoryLabel } from './payment-metho
 import { PaymentMethodName } from './payment-method-brand';
 import { IntegrationGuide } from './IntegrationGuide';
 import { Tutorial } from './Tutorial';
+import { currentCgsOrigin } from './cgs-url';
 import {
   Activity,
   AlertTriangle,
@@ -1111,7 +1112,7 @@ function App() {
     <section className="panel panel--dark connector-auth-panel">
       <span className="eyebrow">AUTHENTICATION BY DIRECTION</span><h3>Kredensial per arah</h3>
       <p className="connector-auth-intro">Token ingress dan secret relay berbeda. Jangan saling ditukar.</p>
-      <div className="endpoint-card"><span>POST</span><code>https://pay.cgs.my.id/api/v1/webhooks/trakteer</code><button aria-label="Salin endpoint" onClick={() => void copy('endpoint', 'https://pay.cgs.my.id/api/v1/webhooks/trakteer')}>{copied === 'endpoint' ? <CheckCircle2 size={15} /> : <Copy size={15} />}</button></div>
+      <div className="endpoint-card"><span>POST</span><code>{currentCgsOrigin()}/api/v1/webhooks/trakteer</code><button aria-label="Salin endpoint" onClick={() => void copy('endpoint', `${currentCgsOrigin()}/api/v1/webhooks/trakteer`)}>{copied === 'endpoint' ? <CheckCircle2 size={15} /> : <Copy size={15} />}</button></div>
       <ul className="check-list">
         <li><CheckCircle2 size={15} /><span><strong>Trakteer → CGS:</strong> token <code>X-Webhook-Token</code>; Worker secret utama, D1 fallback.</span></li>
         <li><CheckCircle2 size={15} /><span><strong>Validasi:</strong> payment menjadi <code>PAID</code> hanya setelah event terverifikasi dan cocok.</span></li>
@@ -1353,7 +1354,7 @@ function App() {
   return <div className="app-shell" data-theme={theme}>
     <aside className="sidebar">
       <div className="brand-lockup"><div className="brand-mark"><GitFork size={21} /></div><div><strong>CGS<span>PAY</span></strong><small>PAYMENT HUB</small></div></div>
-      <div className="workspace-switch"><span className="workspace-avatar">C</span><span><strong>CGS Workspace</strong><small>pay.cgs.my.id</small></span><ChevronDown size={15} /></div>
+      <div className="workspace-switch"><span className="workspace-avatar">C</span><span><strong>CGS Workspace</strong><small>{new URL(currentCgsOrigin()).host}</small></span><ChevronDown size={15} /></div>
       <div className="nav-label">PRIMARY NAVIGATION</div>
       <nav className="main-nav" aria-label="Modul utama">
         {PRIMARY_MODULES.map(({ id, label, description, icon: Icon }) => <button key={id} className={`nav-item ${activeModule === id ? 'nav-item--active' : ''}`} onClick={() => openModule(id)} aria-current={activeModule === id ? 'page' : undefined}><span className="nav-icon"><Icon size={17} /></span><span className="nav-copy"><strong>{label}</strong><small>{description}</small></span>{activeModule === id && <span className="nav-active-dot" />}</button>)}

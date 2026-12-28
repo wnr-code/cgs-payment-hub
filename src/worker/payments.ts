@@ -4,6 +4,7 @@ import { HttpError } from './errors';
 import { getQrisAmount } from './qris';
 import { jsonResponse, readJson } from './http';
 import { asRecord, optionalString, positiveInteger, validateCurrency, validateMetadata, validateReturnUrl, validateWebhookUrl } from './validation';
+import { publicBaseUrlFor } from './public-url';
 import type { AppAuth, Env, PaymentRow } from './types';
 import {
   createTrakteerSession,
@@ -96,24 +97,6 @@ function parseCreateInput(value: unknown, auth: AppAuth): CreateInput {
   const phone = optionalString(body.phone, 'phone', 20);
   const cashtag = optionalString(body.cashtag, 'cashtag', 64);
   return { amount, currency, description, externalReference, returnUrl, metadata, paymentMethod, rounding: roundingValue === 'up' ? 'up' : null, phone, cashtag };
-}
-
-function baseUrlFor(request: Request, env: Env): string {
-  const requestUrl = new URL(request.url);
-  const localHost = requestUrl.hostname === 'localhost' || requestUrl.hostname === '127.0.0.1' || requestUrl.hostname === '0.0.0.0';
-  const value = env.ENVIRONMENT === 'development' || localHost
-    ? requestUrl.origin
-    : (env.PUBLIC_BASE_URL || requestUrl.origin);
-  let url: URL;
-  try {
-    url = new URL(value);
-  } catch {
-    throw new HttpError(503, 'base_url_not_configured', 'PUBLIC_BASE_URL belum dikonfigurasi sebagai URL yang valid.');
-  }
-  if (url.protocol !== 'https:' && env.ENVIRONMENT !== 'development' && !localHost) {
-    throw new HttpError(503, 'base_url_not_configured', 'PUBLIC_BASE_URL produksi harus menggunakan HTTPS.');
-  }
-  return url.origin;
 }
 
 async function loadPayment(env: Env, appId: string, paymentId: string): Promise<PaymentRow | null> {
@@ -211,7 +194,7 @@ async function responseForPayment(
   };
   if (checkoutToken) {
     response.checkout_token = checkoutToken;
-    response.checkout_url = `${baseUrlFor(request, env)}/checkout/${encodeURIComponent(checkoutToken)}`;
+    response.checkout_url = `${publicBaseUrlFor(request, env)}/checkout/${encodeURIComponent(checkoutToken)}`;
   }
   return jsonResponse(response, statusCode);
 }

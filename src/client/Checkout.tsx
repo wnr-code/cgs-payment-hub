@@ -5,6 +5,7 @@ import { resolveCheckoutAmount } from './checkout-amount';
 import { PaymentMethodLogo, PaymentMethodName } from './payment-method-brand';
 import { sanitizeCheckoutRedirectUrl } from './checkout-redirect';
 import { isQrisPaymentMethod } from './payment-method-labels';
+import { currentCgsOrigin } from './cgs-url';
 
 interface PaymentInstructions {
   provider: 'trakteer';
@@ -99,6 +100,7 @@ function applicationInitials(name: string) {
 }
 
 export default function Checkout() {
+  const currentHost = new URL(currentCgsOrigin(window.location.origin)).host;
   const token = decodeURIComponent(window.location.pathname.split('/').filter(Boolean).at(-1) || '');
   const [info, setInfo] = useState<CheckoutInfo | null>(null);
   const [error, setError] = useState('');
@@ -182,7 +184,7 @@ export default function Checkout() {
       brandedCanvas.height = BRANDED_QR_EXPORT_SIZE.height;
       const context = brandedCanvas.getContext('2d');
       if (!context) throw new Error('Canvas unavailable');
-      drawBrandedQrDownload(context, qrCanvas, qrisCenterLogo);
+      drawBrandedQrDownload(context, qrCanvas, qrisCenterLogo, currentHost);
 
 
       const safeReference = info?.reference_code.replace(/[^a-zA-Z0-9_-]/g, '-') || 'payment';
@@ -213,7 +215,7 @@ export default function Checkout() {
     </header>
     <section className="checkout-card">
       <div className="checkout-topline">
-        <span>PAY.CGS.MY.ID</span>
+        <span>{currentHost.toUpperCase()}</span>
         <span className="checkout-topline-badge"><ShieldCheck size={13} /> PEMBAYARAN CGS PAY</span>
       </div>
       {loading && !info ? <div className="checkout-loading"><RefreshCw size={19} className="spin" /><span>Memuat informasi pembayaran…</span></div>
