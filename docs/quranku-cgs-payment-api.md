@@ -25,10 +25,11 @@ Di admin CGS, buka aplikasi QuranKu yang sudah terdaftar (jangan membuat app dup
 
 Webhook URL bukan secret/environment variable QuranKu: atur URL HTTPS endpoint callback pada **konfigurasi aplikasi di admin CGS Pay**, misalnya `https://quran.cgs.my.id/api/cgs/webhook`. Deploy route penerima di repo QuranKu terlebih dahulu, lalu simpan URL dan jalankan **Tes webhook** dari CGS Pay. Hanya challenge `webhook.test` yang dibalas HTTP 2xx dengan `event` serta `challenge` yang sama persis akan ditandai terverifikasi; challenge tidak boleh membuat payment/order lunas atau donasi. Simpan kredensial di secret manager/Worker QuranKu. `X-Webhook-Token` adalah **token ingress Trakteer → CGS**, bukan `CGS_WH_SECRET`; jangan tertukar.
 
-Contoh environment (ganti domain dan isi secret di server, jangan commit file `.env`):
+Contoh environment (pilih `https://pay.cgs.my.id` atau `https://pay.zevo.biz.id`; keduanya melayani transaksi pada akun CGS yang sama. Ganti domain dan isi secret di server, jangan commit file `.env`):
 
 ```dotenv
 CGS_BASE_URL=https://pay.cgs.my.id
+# Alternatif host transaksi: https://pay.zevo.biz.id
 CGS_APP_API_KEY=<API_KEY_APLIKASI_QURANKU>
 CGS_WH_SECRET=<WH_SECRET_APLIKASI_QURANKU>
 CGS_RETURN_URL=https://quranku.example.id/payment/return

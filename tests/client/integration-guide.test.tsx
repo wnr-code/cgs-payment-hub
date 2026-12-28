@@ -7,6 +7,8 @@ describe('public developer integration guide', () => {
 
   it('explains that registered client applications connect through their backend', () => {
     expect(markup).toContain('aplikasi yang terdaftar');
+    expect(markup).toContain('https://pay.cgs.my.id');
+    expect(markup).toContain('https://pay.zevo.biz.id');
     expect(markup).toContain('Kunci API hanya dipakai oleh backend');
     expect(markup).toContain('React, Flutter, APK, atau browser');
   });

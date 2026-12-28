@@ -66,7 +66,7 @@ Aplikasi QuranKu sudah terdaftar di CGS Pay; **jangan membuat aplikasi kedua**. 
    ```
 
    Gunakan hostname kanonis QuranKu yang tercantum di source (`https://quran.cgs.my.id`); `quranku.cgs.my.id` tidak ada di allowlist CORS saat ini dan belum diverifikasi sebagai alias. Perubahan URL membatalkan hasil tes endpoint sebelumnya dan berlaku untuk semua callback aplikasi tersebut. Setelah menyimpan URL, tekan **Tes webhook** di workspace aplikasi CGS. Bila gagal, perbaiki receiver di repo QuranKu dan deploy ulang sebelum mengetes kembali; jangan menganggap sekadar menyimpan URL sebagai verifikasi. Callback payment yang mendapat non-2xx akan masuk antrean retry CGS.
-5. Catat prefix 2–5 karakter yang sudah ada dan jangan ganti jika tidak perlu. Gunakan base URL produksi `https://pay.cgs.my.id`; `app_id` tidak perlu dikirim karena API key menentukan aplikasi.
+5. Catat prefix 2–5 karakter yang sudah ada dan jangan ganti jika tidak perlu. QuranKu dapat memakai base URL `https://pay.cgs.my.id` atau alias transaksi `https://pay.zevo.biz.id`; keduanya menuju layanan dan D1 yang sama. Tetapkan satu host secara eksplisit di `CGS_BASE`; `app_id` tidak perlu dikirim karena API key menentukan aplikasi.
 
 Jika API key atau `whSecret` lama hilang, jangan membuat app duplikat atau mengirim secret lewat chat. Source CGS saat ini tidak menyediakan aksi admin self-service untuk melihat ulang atau merotasi `whSecret`; koordinasikan penggantian dengan operator melalui kanal operasional yang disetujui. Rotasi harus memperbarui secret di kedua sisi (CGS dan QuranKu), lalu Tes webhook dijalankan ulang. URL webhook disimpan di konfigurasi aplikasi **CGS Pay**, bukan sebagai secret QuranKu; jika domain QuranKu berubah, perbarui URL webhook di admin CGS serta `return_url`/origin yang relevan di konfigurasi QuranKu.
 
@@ -88,7 +88,7 @@ npx wrangler secret put CGS_WH_SECRET
 npx wrangler secret put CGS_REQUEST_HASH_SECRET  # hanya bila memakai phone/cashtag
 ```
 
-`CGS_APP_API_KEY` dan `CGS_WH_SECRET` wajib. `CGS_REQUEST_HASH_SECRET` hanya diperlukan bila Worker memproses `phone`/`cashtag`; secret khusus ini dipakai untuk HMAC fingerprint data kontak yang disimpan pada `request_hash`. Jangan gunakan ulang API key atau `whSecret` sebagai `CGS_REQUEST_HASH_SECRET`—ini berbeda dari fingerprint verifikasi `whSecret` di `/api/cgs/diag`. Untuk local development, simpan nilai uji hanya di `.dev.vars` yang diabaikan Git. Jangan menaruh secret di `[vars]` pada `wrangler.toml`. URL CGS dapat ditetapkan sebagai konstanta `https://pay.cgs.my.id`; jangan menerima base URL dari request browser.
+`CGS_APP_API_KEY` dan `CGS_WH_SECRET` wajib. `CGS_REQUEST_HASH_SECRET` hanya diperlukan bila Worker memproses `phone`/`cashtag`; secret khusus ini dipakai untuk HMAC fingerprint data kontak yang disimpan pada `request_hash`. Jangan gunakan ulang API key atau `whSecret` sebagai `CGS_REQUEST_HASH_SECRET`—ini berbeda dari fingerprint verifikasi `whSecret` di `/api/cgs/diag`. Untuk local development, simpan nilai uji hanya di `.dev.vars` yang diabaikan Git. Jangan menaruh secret di `[vars]` pada `wrangler.toml`. URL CGS dapat ditetapkan sebagai konstanta `https://pay.cgs.my.id` atau `https://pay.zevo.biz.id`; jangan menerima base URL dari request browser.
 
 D1 QuranKu sudah diikat sebagai `DB` (`database_name = "quran"`). Contoh berikut memakai `env.DB`, sesuai `worker/index.js` QuranKu.
 

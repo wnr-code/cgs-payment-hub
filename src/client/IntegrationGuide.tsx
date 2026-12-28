@@ -1,4 +1,5 @@
 import { AlertTriangle, CheckCircle2, ChevronDown, Copy, ShieldCheck } from 'lucide-react';
+import { currentCgsOrigin } from './cgs-url';
 
 interface IntegrationGuideProps {
   onCopy: (label: string, value: string) => void;
@@ -62,7 +63,7 @@ function DocCodeBlock({
 }
 
 export function IntegrationGuide({ onCopy, copied }: IntegrationGuideProps) {
-  const baseUrl = 'https://pay.cgs.my.id';
+  const baseUrl = currentCgsOrigin();
   const methodsExample = String.raw`curl --fail-with-body ${baseUrl}/api/v1/payment-methods`;
   const createPaymentExample = String.raw`curl --fail-with-body -X POST ${baseUrl}/api/v1/payments/create \
   -H 'Authorization: Bearer <CGS_APP_API_KEY>' \
@@ -83,7 +84,7 @@ export function IntegrationGuide({ onCopy, copied }: IntegrationGuideProps) {
 
 curl --fail-with-body ${baseUrl}/api/v1/orders/<ORDER_ID>/status \
   -H 'Authorization: Bearer <CGS_APP_API_KEY>'`;
-  const nodeBackendExample = String.raw`const CGS_BASE_URL = 'https://pay.cgs.my.id';
+  const nodeBackendExample = String.raw`const CGS_BASE_URL = '${baseUrl}';
 const CGS_APP_API_KEY = process.env.CGS_APP_API_KEY; // hanya di backend
 
 export async function createCgsCheckout(order) {
@@ -158,7 +159,7 @@ private val cgsClient = HttpClient(CIO) {
 suspend fun createCgsCheckout(order: Order): CgsCreateResponse {
   val apiKey = System.getenv("CGS_APP_API_KEY")
     ?: error("Konfigurasi pembayaran belum tersedia")
-  val response = cgsClient.post("https://pay.cgs.my.id/api/v1/payments/create") {
+  val response = cgsClient.post("${baseUrl}/api/v1/payments/create") {
     header(HttpHeaders.Authorization, "Bearer " + apiKey)
     header("Idempotency-Key", "attempt-" + order.attemptId)
     contentType(ContentType.Application.Json)
@@ -348,7 +349,7 @@ bubblewrap build`;
         <div><span className="eyebrow">PANDUAN PENGEMBANG</span><h3>Integrasi API CGS Pay</h3></div>
         <span className="badge badge--blue">REST API v1</span>
       </div>
-      <p className="panel-intro">Hubungkan aplikasi yang terdaftar melalui backend aplikasi Anda. CGS Pay dapat digunakan dari website, PWA, Android APK, TWA, atau aplikasi lintas platform. Kunci API hanya dipakai oleh backend—jangan ditanam di browser atau paket aplikasi.</p>
+      <p className="panel-intro">Hubungkan aplikasi yang terdaftar melalui backend aplikasi Anda. CGS Pay dapat digunakan dari website, PWA, Android APK, TWA, atau aplikasi lintas platform. Base URL transaksi yang didukung: <code>https://pay.cgs.my.id</code> dan <code>https://pay.zevo.biz.id</code>; pilih salah satu. Checkout yang dikembalikan API mengikuti host request. Kunci API hanya dipakai oleh backend—jangan ditanam di browser atau paket aplikasi.</p>
 
       <details className="docs-section" open>
         <summary><span><strong>Alur integrasi</strong><small>Backend aplikasi menjadi penghubung yang aman</small></span><ChevronDown size={17} /></summary>
@@ -373,7 +374,7 @@ bubblewrap build`;
           </div>
           <h4>API key</h4>
           <p>Di detail aplikasi—termasuk aplikasi lama yang punya payment <code>PENDING</code>—terbitkan key pengganti. Pasang sebagai <code>CGS_APP_API_KEY_NEXT</code>. Jika status aplikasi <code>ACTIVE</code>, uji API read-only melalui <code>GET /api/v1/payments?limit=1</code>, kemudian konfirmasi dari backend dengan key baru. Jika aplikasi <code>SUSPENDED</code>, endpoint konfirmasi tetap dapat mengautentikasi key baru; API merchant lain tetap ditolak hingga aplikasi diaktifkan. Konfirmasi baru mencabut key lama setelah bukti autentikasi key pengganti berhasil; transaksi serta riwayat tidak diubah.</p>
-          <DocCodeBlock label="Konfirmasi rotasi API key" language="CURL · SERVER PELANGGAN" code={String.raw`curl --fail-with-body -X POST https://pay.cgs.my.id/api/v1/credentials/confirm-rotation -H "Authorization: Bearer $CGS_APP_API_KEY_NEXT"`} onCopy={onCopy} copied={copied} />
+          <DocCodeBlock label="Konfirmasi rotasi API key" language="CURL · SERVER PELANGGAN" code={String.raw`curl --fail-with-body -X POST ${baseUrl}/api/v1/credentials/confirm-rotation -H "Authorization: Bearer $CGS_APP_API_KEY_NEXT"`} onCopy={onCopy} copied={copied} />
           <h4>whSecret callback</h4>
           <ol className="docs-install-guide">
             <li>Terbitkan kandidat sekali tampil di detail aplikasi; simpan sebagai <code>CGS_WH_SECRET_NEXT</code>. Nilai aktif lama tetap digunakan selama staging.</li>
@@ -401,7 +402,7 @@ bubblewrap build`;
   "requested_amount": 15000,
   "currency": "IDR",
   "status": "PENDING",
-  "checkout_url": "https://pay.cgs.my.id/checkout/<TOKEN>"
+  "checkout_url": "${baseUrl}/checkout/<TOKEN>"
 }`} onCopy={onCopy} copied={copied} />
           <DocBlock method="GET" path="/api/v1/payments" note="Daftar pembayaran aplikasi. limit default 25, maksimum 100; status opsional: PENDING, PAID, EXPIRED, CANCELLED, atau FAILED." code={paymentListExample} onCopy={onCopy} copied={copied} />
           <DocBlock method="GET" path="/api/v1/payments/{payment_id} dan /api/v1/orders/{order_id}/status" note="Baca status dari backend aplikasi. Status dari halaman kembali atau browser bukan konfirmasi pembayaran." code={paymentStatusExample} onCopy={onCopy} copied={copied} />

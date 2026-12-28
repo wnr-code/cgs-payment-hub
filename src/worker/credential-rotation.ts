@@ -3,6 +3,7 @@ import { writeAudit } from './audit';
 import { decryptSecret, encryptSecret, hmacHex, randomId, randomToken, sha256Hex } from './crypto';
 import { HttpError } from './errors';
 import { jsonResponse } from './http';
+import { publicBaseUrlFor } from './public-url';
 import type { Env } from './types';
 
 async function webhookSecretFingerprint(secret: string): Promise<string> {
@@ -55,7 +56,7 @@ export async function rotateApplicationApiKey(
     installation: {
       environment_variable: 'CGS_APP_API_KEY_NEXT',
       request_header: 'Authorization: Bearer <CGS_APP_API_KEY_NEXT>',
-      confirmation_endpoint: 'POST https://pay.cgs.my.id/api/v1/credentials/confirm-rotation',
+      confirmation_endpoint: `POST ${publicBaseUrlFor(request, env)}/api/v1/credentials/confirm-rotation`,
     },
   }, 201);
 }

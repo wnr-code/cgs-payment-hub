@@ -2,6 +2,8 @@ export interface Env {
   'bin-pay': D1Database;
   ASSETS: Fetcher;
   PUBLIC_BASE_URL?: string;
+  /** Comma- or newline-separated additional HTTPS origins that serve this Worker. */
+  PUBLIC_BASE_URLS?: string;
   ENVIRONMENT?: string;
   ADMIN_API_KEY?: string;
   CHECKOUT_TOKEN_SECRET?: string;

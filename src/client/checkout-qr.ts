@@ -275,6 +275,7 @@ export function drawBrandedQrDownload(
   context: CanvasRenderingContext2D,
   qrCanvas: HTMLCanvasElement,
   centerLogo: HTMLImageElement | null,
+  hostname = 'pay.cgs.my.id',
 ) {
   const width = DOWNLOAD_LAYOUT.width;
   const height = DOWNLOAD_LAYOUT.height;
@@ -366,7 +367,7 @@ export function drawBrandedQrDownload(
 
   context.fillStyle = '#17223c';
   context.font = '500 18px Arial, sans-serif';
-  context.fillText('pay.cgs.my.id', width / 2, 1107);
+  context.fillText(hostname, width / 2, 1107);
   context.fillStyle = '#64748b';
   context.font = '600 12px Arial, sans-serif';
   context.fillText('POWERED BY CGS PAY BRIDGE', width / 2, 1133);

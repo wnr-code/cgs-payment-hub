@@ -95,4 +95,10 @@ describe('checkout QR styling', () => {
     expect(fillText).toHaveBeenCalledWith('pay.cgs.my.id', 432, 1107);
     expect(fillText).toHaveBeenCalledWith('POWERED BY CGS PAY BRIDGE', 432, 1133);
   });
+
+  it('labels branded QR downloads with the domain currently serving checkout', () => {
+    const { context, fillText } = createMockCanvasContext();
+    drawBrandedQrDownload(context, { width: 600, height: 600 } as HTMLCanvasElement, null, 'pay.zevo.biz.id');
+    expect(fillText).toHaveBeenCalledWith('pay.zevo.biz.id', 432, 1107);
+  });
 });

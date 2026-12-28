@@ -5,10 +5,12 @@ import { decryptTrakteerConnectorSecrets, encryptTrakteerConnectorSecrets, type 
 import { HttpError } from './errors';
 import { jsonResponse, readJson } from './http';
 import { asRecord, normalizeSlug, optionalString, requiredString, validateApplicationWebsiteUrl, validateWebhookUrl } from './validation';
+import { publicBaseUrlFor } from './public-url';
 import type { AdminAuth, Env } from './types';
 
 function configuredBaseUrl(request: Request, env: Env): string | null {
-  return env.ENVIRONMENT === 'development' ? new URL(request.url).origin : (env.PUBLIC_BASE_URL || null);
+  if (env.ENVIRONMENT !== 'development' && !env.PUBLIC_BASE_URL) return null;
+  return publicBaseUrlFor(request, env);
 }
 
 function queryLimit(request: Request, fallback = 50): number {

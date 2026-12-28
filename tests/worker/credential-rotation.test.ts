@@ -178,18 +178,35 @@ async function rotationEnv() {
     'bin-pay': database,
     ADMIN_API_KEY: adminKey,
     CREDENTIALS_ENCRYPTION_KEY: encryptionKey,
+    ENVIRONMENT: 'production',
+    PUBLIC_BASE_URL: 'https://pay.cgs.my.id',
+    PUBLIC_BASE_URLS: 'https://pay.zevo.biz.id',
   } as unknown as Env;
   return { env, credentials, writes, application };
 }
 
-function adminRequest(path: string): Request {
-  return new Request(`https://pay.cgs.my.id${path}`, {
+function adminRequest(path: string, origin = 'https://pay.cgs.my.id'): Request {
+  return new Request(`${origin}${path}`, {
     method: 'POST',
     headers: { 'x-admin-key': adminKey },
   });
 }
 
 describe('application credential rotations', () => {
+  it('returns key confirmation instructions on the configured host that issued the key', async () => {
+    const { env } = await rotationEnv();
+    const issued = await rotateApplicationApiKey(
+      adminRequest(`/api/v1/admin/applications/${appId}/api-key-rotation`, 'https://pay.zevo.biz.id'),
+      env,
+      appId,
+      'req_issue_alias_key',
+    );
+    const payload = await issued.json() as { installation: { confirmation_endpoint: string } };
+
+    expect(payload.installation.confirmation_endpoint)
+      .toBe('POST https://pay.zevo.biz.id/api/v1/credentials/confirm-rotation');
+  });
+
   it('keeps the old API key active until the replacement itself confirms, then revokes old keys idempotently', async () => {
     const { env, credentials, writes } = await rotationEnv();
     const issued = await rotateApplicationApiKey(

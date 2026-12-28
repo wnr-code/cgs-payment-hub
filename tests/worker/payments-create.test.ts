@@ -278,6 +278,27 @@ describe('payment creation and explicit rounding', () => {
     }), 'request-create-500');
   });
 
+  it('issues checkout URLs on the configured alias when payment creation uses that host', async () => {
+    const { env } = paymentCreationEnv();
+    env.ENVIRONMENT = 'production';
+    env.PUBLIC_BASE_URL = 'https://pay.cgs.my.id';
+    env.PUBLIC_BASE_URLS = 'https://pay.zevo.biz.id';
+
+    const response = await createPayment(new Request('https://pay.zevo.biz.id/api/v1/payments/create', {
+      method: 'POST',
+      headers: {
+        authorization: `Bearer ${apiKey}`,
+        'idempotency-key': 'order-key-alias-domain-1',
+        'content-type': 'application/json',
+      },
+      body: JSON.stringify({ amount: 1000, currency: 'IDR', payment_method: 'qris' }),
+    }), env, 'request-create-alias-domain');
+    const payload = await response.json() as Record<string, unknown>;
+
+    expect(response.status).toBe(201);
+    expect(payload.checkout_url).toMatch(/^https:\/\/pay\.zevo\.biz\.id\/checkout\//);
+  });
+
   it('creates a non-QRIS GoPay checkout through a trusted hosted Midtrans URL', async () => {
     const { env, state } = paymentCreationEnv();
     const gatewayCheckoutUrl = 'https://app.midtrans.com/snap/v4/redirection/snap-gopay-test';

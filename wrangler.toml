@@ -4,14 +4,26 @@ main = "src/worker/index.ts"
 compatibility_date = "2026-12-09"
 workers_dev = true
 
+# Keep both production custom domains attached to this Worker. Listing both here
+# prevents deployments from replacing the existing domain with the new alias.
+[[routes]]
+pattern = "pay.cgs.my.id"
+custom_domain = true
+
+[[routes]]
+pattern = "pay.zevo.biz.id"
+custom_domain = true
+
 [vars]
 PUBLIC_BASE_URL = "https://pay.cgs.my.id"
+PUBLIC_BASE_URLS = "https://pay.zevo.biz.id"
 ENVIRONMENT = "production"
 
 # PR previews must not connect to production D1 or expose live checkout URLs.
 # Add a dedicated preview D1 binding only after a separate staging database exists.
 [previews.vars]
 PUBLIC_BASE_URL = "https://preview.invalid"
+PUBLIC_BASE_URLS = ""
 ENVIRONMENT = "preview"
 
 # Drain webhook deliveries, expire pending payments, and prune expired idempotency and public rate-limit records once per minute.
