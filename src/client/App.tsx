@@ -4,6 +4,8 @@ import { PaymentMethodName } from './payment-method-brand';
 import { IntegrationGuide } from './IntegrationGuide';
 import { Tutorial } from './Tutorial';
 import { currentCgsOrigin } from './cgs-url';
+import { useThemePreference } from './theme';
+import ThemeToggle from './ThemeToggle';
 import {
   Activity,
   AlertTriangle,
@@ -24,7 +26,6 @@ import {
   Link2,
   LockKeyhole,
   Menu,
-  Moon,
   Plus,
   RefreshCw,
   RotateCw,
@@ -33,7 +34,6 @@ import {
   Server,
   Settings,
   ShieldCheck,
-  Sun,
   Trash2,
   Webhook,
   WifiOff,
@@ -325,13 +325,7 @@ function App() {
   const [activeModule, setActiveModule] = useState<ModuleId>(() => readActiveModule());
   const [drawerOpen, setDrawerOpen] = useState(false);
   const [isOnline, setIsOnline] = useState(() => navigator.onLine);
-  const [theme, setTheme] = useState<'dark' | 'light'>(() => {
-    try {
-      return window.localStorage.getItem('zevo-pay-theme') === 'dark' ? 'dark' : 'light';
-    } catch {
-      return 'light';
-    }
-  });
+  const [theme, setTheme] = useThemePreference();
   const [adminKey, setAdminKey] = useState('');
   const [connected, setConnected] = useState(false);
   const [connecting, setConnecting] = useState(false);
@@ -490,15 +484,6 @@ function App() {
       window.removeEventListener('offline', updateConnectionStatus);
     };
   }, []);
-
-  useEffect(() => {
-    try {
-      window.localStorage.setItem('zevo-pay-theme', theme);
-    } catch {
-      // Theme preference is optional; the app remains usable when storage is disabled.
-    }
-    document.querySelector('meta[name="theme-color"]')?.setAttribute('content', theme === 'light' ? '#ffffff' : '#0b1f4a');
-  }, [theme]);
 
   useEffect(() => {
     if (!notice) return undefined;
@@ -1353,7 +1338,7 @@ function App() {
 
   return <div className="app-shell" data-theme={theme}>
     <aside className="sidebar">
-      <div className="brand-lockup"><img className="brand-lockup-wordmark" src="/zevo-wordmark.png" alt="Zevo Pay · Scan • Bayar • Selesai" /><span className="brand-hub-badge"><ShieldCheck size={13} /> PAYMENT HUB</span></div>
+      <div className="brand-lockup"><img className="brand-lockup-wordmark" src={theme === 'dark' ? '/zevo-wordmark-dark.png' : '/zevo-wordmark.png'} alt="Zevo Pay · Scan • Bayar • Selesai" /><span className="brand-hub-badge"><ShieldCheck size={13} /> PAYMENT HUB</span></div>
       <div className="workspace-switch"><span className="workspace-avatar">Z</span><span><strong>Zevo Workspace</strong><small>{new URL(currentCgsOrigin()).host}</small></span><ChevronDown size={15} /></div>
       <div className="nav-label">PRIMARY NAVIGATION</div>
       <nav className="main-nav" aria-label="Modul utama">
@@ -1378,7 +1363,7 @@ function App() {
     <main className="main-area">
       <header className="topbar">
         <div className="topbar-left"><button className="mobile-menu" onClick={() => setDrawerOpen(true)} aria-label="Buka advanced modules"><Menu size={20} /></button><div className="breadcrumbs"><span>Zevo Workspace</span><b>/</b><strong>{selectedModule.label}</strong></div></div>
-        <div className="topbar-right"><div className="region-chip"><span className="live-indicator" /> CLOUDFLARE EDGE</div><button className="theme-toggle" type="button" onClick={() => setTheme((current) => current === 'dark' ? 'light' : 'dark')} aria-label={`Aktifkan mode ${theme === 'dark' ? 'terang' : 'gelap'}`} aria-pressed={theme === 'light'} title={`Mode ${theme === 'dark' ? 'terang' : 'gelap'}`}>{theme === 'dark' ? <Sun size={17} /> : <Moon size={17} />}<span className="sr-only">{theme === 'dark' ? 'Crisp light mode' : 'Dark slate mode'}</span></button><form className="auth-form" onSubmit={connect}><label htmlFor="admin-key"><KeyRound size={14} /><span className="sr-only">Kunci admin</span></label><input id="admin-key" aria-label="Kunci admin" type="password" value={adminKey} onChange={(event) => setAdminKey(event.target.value)} placeholder="Admin key" autoComplete="off" /><button type="submit" disabled={connecting || !adminKey.trim()}>{connecting ? <RefreshCw size={14} className="spin" /> : connected ? 'Connected' : 'Connect'}</button></form></div>
+        <div className="topbar-right"><div className="region-chip"><span className="live-indicator" /> CLOUDFLARE EDGE</div><ThemeToggle theme={theme} onToggle={() => setTheme((current) => current === 'dark' ? 'light' : 'dark')} /><form className="auth-form" onSubmit={connect}><label htmlFor="admin-key"><KeyRound size={14} /><span className="sr-only">Kunci admin</span></label><input id="admin-key" aria-label="Kunci admin" type="password" value={adminKey} onChange={(event) => setAdminKey(event.target.value)} placeholder="Admin key" autoComplete="off" /><button type="submit" disabled={connecting || !adminKey.trim()}>{connecting ? <RefreshCw size={14} className="spin" /> : connected ? 'Connected' : 'Connect'}</button></form></div>
       </header>
       <div className="page-content">
         {!isOnline && <div className="offline-banner" role="status"><WifiOff size={17} /><span><strong>Mode offline</strong> Shell dashboard tersimpan; membuat pembayaran, memeriksa status, dan operasi admin memerlukan koneksi internet.</span></div>}

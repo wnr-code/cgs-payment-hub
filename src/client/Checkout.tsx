@@ -6,6 +6,8 @@ import { PaymentMethodLogo, PaymentMethodName } from './payment-method-brand';
 import { sanitizeCheckoutRedirectUrl } from './checkout-redirect';
 import { isQrisPaymentMethod } from './payment-method-labels';
 import { currentCgsOrigin } from './cgs-url';
+import { useThemePreference } from './theme';
+import ThemeToggle from './ThemeToggle';
 
 interface PaymentInstructions {
   provider: 'trakteer';
@@ -100,6 +102,7 @@ function applicationInitials(name: string) {
 }
 
 export default function Checkout() {
+  const [theme, setTheme] = useThemePreference();
   const currentHost = new URL(currentCgsOrigin(window.location.origin)).host;
   const token = decodeURIComponent(window.location.pathname.split('/').filter(Boolean).at(-1) || '');
   const [info, setInfo] = useState<CheckoutInfo | null>(null);
@@ -206,14 +209,17 @@ export default function Checkout() {
     }
   }
 
-  return <main className="checkout-page">
+  return <main className="checkout-page" data-theme={theme}>
     <header className="checkout-header">
       <div className="checkout-header-brand">
         <a className="checkout-brand" href="/cgs_payment_hub.html" aria-label="Beranda Zevo Pay — Scan, Bayar, Selesai">
-          <img ref={brandLockupRef} className="checkout-brand-wordmark" src="/zevo-wordmark.png" alt="Zevo Pay · Scan • Bayar • Selesai" />
+          <img ref={brandLockupRef} className="checkout-brand-wordmark" src={theme === 'dark' ? '/zevo-wordmark-dark.png' : '/zevo-wordmark.png'} alt="Zevo Pay · Scan • Bayar • Selesai" />
         </a>
       </div>
-      <span className="checkout-hub-badge"><ShieldCheck size={16} /> PAYMENT HUB</span>
+      <div className="checkout-header-actions">
+        <ThemeToggle theme={theme} onToggle={() => setTheme((current) => current === 'dark' ? 'light' : 'dark')} />
+        <span className="checkout-hub-badge"><ShieldCheck size={16} /> PAYMENT HUB</span>
+      </div>
     </header>
     <section className="checkout-card">
       <div className="checkout-topline">

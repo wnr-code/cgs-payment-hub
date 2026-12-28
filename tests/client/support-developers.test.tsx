@@ -8,6 +8,10 @@ describe('public Support page copy', () => {
     const visibleText = markup.replace(/<[^>]*>/g, ' ').replace(/\s+/g, ' ');
 
     expect(markup).toContain('id="support-checkout"');
+    expect(markup).toContain('data-theme="light"');
+    expect(markup).toContain('class="theme-toggle"');
+    expect(markup).toContain('aria-label="Mode gelap"');
+    expect(markup).toContain('src="/zevo-wordmark.png"');
     expect(markup).not.toContain('href="#support-checkout"');
     expect(visibleText).toContain('Dukung pengembangan');
     expect(visibleText).toContain('Pusat Pengembang');

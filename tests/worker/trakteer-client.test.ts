@@ -134,8 +134,10 @@ describe('CGS-maintained Trakteer client', () => {
           creator_id: 'creator-1',
           display_name: 'CGS Payment',
           form: 'create-tip',
+          guest_email: 'cofee@zevo.biz.id',
           is_anonym: 'on',
           is_private: 'on',
+          is_showing_email: 'off',
           payment_method: 'qris',
           quantity: 2,
           support_message: '[CGS-REF-123]',
@@ -154,8 +156,10 @@ describe('CGS-maintained Trakteer client', () => {
 
     const result = await createTrakteerPayment('creator-1', 'qris', 2, {
       display_name: 'CGS Payment',
+      guest_email: 'cofee@zevo.biz.id',
       is_anonym: true,
       is_private: true,
+      is_showing_email: false,
       support_message: '[CGS-REF-123]',
     }, { fetch: fetcher });
 

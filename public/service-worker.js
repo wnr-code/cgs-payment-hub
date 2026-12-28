@@ -1,4 +1,4 @@
-const CACHE_NAME = 'cgs-payment-hub-static-v3';
+const CACHE_NAME = 'cgs-payment-hub-static-v4';
 const SHELL_URLS = [
   '/',
   '/cgs_payment_hub.html',
@@ -9,7 +9,10 @@ const SHELL_URLS = [
   '/icon-512.png',
   '/zevo-mark.svg',
   '/zevo-mark.png',
+  '/zevo-wordmark.svg',
   '/zevo-wordmark.png',
+  '/zevo-wordmark-dark.png',
+  '/zevo-social-card.png',
 ];
 
 function addBuildAsset(files, path) {
@@ -93,7 +96,7 @@ self.addEventListener('fetch', (event) => {
   }
 
   if (url.pathname.startsWith('/assets/') ||
-      ['/asset-manifest.json', '/manifest.webmanifest', '/icon.svg', '/icon-192.png', '/icon-512.png', '/zevo-mark.svg', '/zevo-mark.png', '/zevo-wordmark.svg', '/zevo-wordmark.png'].includes(url.pathname)) {
+      ['/asset-manifest.json', '/manifest.webmanifest', '/icon.svg', '/icon-192.png', '/icon-512.png', '/zevo-mark.svg', '/zevo-mark.png', '/zevo-primary.svg', '/zevo-wordmark.svg', '/zevo-wordmark-wide.svg', '/zevo-wordmark.png', '/zevo-wordmark-dark.png', '/zevo-social-card.png'].includes(url.pathname)) {
     event.respondWith((async () => {
       const cache = await caches.open(CACHE_NAME);
       const cached = await cache.match(request);
