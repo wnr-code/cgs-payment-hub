@@ -11,7 +11,7 @@ describe('public Support page copy', () => {
     expect(markup).not.toContain('href="#support-checkout"');
     expect(visibleText).toContain('Dukung pengembangan');
     expect(visibleText).toContain('Pusat Pengembang');
-    expect(visibleText).toContain('Konektor Bridge CGS Pay');
+    expect(visibleText).toContain('Konektor Zevo Pay');
     expect(visibleText).toContain('Trakteer');
     expect(visibleText).toContain('Dalam rencana');
     expect(visibleText).toContain('Aplikasi terdaftar');
@@ -21,7 +21,7 @@ describe('public Support page copy', () => {
     expect(visibleText).not.toMatch(/\b(?:payment intent|intent|webhook|settlement|payload|gateway|API|native|inline|PAID|Developer hub|Support Developers)\b/i);
   });
 
-  it('uses a simulated payment flow instead of the animated Bridge logo in the hero visual', () => {
+  it('shows Zevo Pay branding in the simulated payment flow', () => {
     const markup = renderToStaticMarkup(<SupportDevelopers />);
     const visualStart = markup.indexOf('<aside class="support-visual"');
     const visualEnd = markup.indexOf('</aside>', visualStart);
@@ -30,10 +30,10 @@ describe('public Support page copy', () => {
     expect(visualStart).toBeGreaterThan(-1);
     expect(visualMarkup).toContain('support-flow-visual');
     expect(visualMarkup).toContain('SIMULASI');
-    expect(visualMarkup).toContain('BRIDGE');
+    expect(visualMarkup).toContain('Zevo');
     expect(visualMarkup).toContain('Trakteer');
     expect(visualMarkup).toContain('QRIS');
-    expect(visualMarkup).toContain('Konfirmasi kembali ke Bridge CGS Pay');
+    expect(visualMarkup).toContain('Konfirmasi kembali ke Zevo Pay');
     expect(visualMarkup).not.toContain('<img');
     expect(visualMarkup).not.toContain('support-logo-fragment');
   });

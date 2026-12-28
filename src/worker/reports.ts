@@ -89,7 +89,7 @@ async function enforceReportRateLimit(request: Request, env: Env, appKey: string
 
 export async function submitPublicReport(request: Request, env: Env, requestId: string): Promise<Response> {
   if (!isSameOriginRequest(request)) {
-    throw new HttpError(403, 'report_origin_invalid', 'Laporan harus dikirim melalui halaman CGS Pay.');
+    throw new HttpError(403, 'report_origin_invalid', 'Laporan harus dikirim melalui halaman Zevo Pay.');
   }
 
   const idempotencyKey = request.headers.get('idempotency-key')?.trim() || '';

@@ -179,7 +179,7 @@ describe('CGS Trakteer integration adapter', () => {
       await expect(listTrakteerPaymentMethods('req-method-list-1')).rejects.toMatchObject({
         status: 502,
         code: 'trakteer_invalid_response',
-        message: expect.stringContaining('CGS menerima respons Trakteer yang tidak sesuai format saat mengambil daftar metode pembayaran'),
+        message: expect.stringContaining('Zevo Pay menerima respons Trakteer yang tidak sesuai format saat mengambil daftar metode pembayaran'),
       });
       expect(log).toHaveBeenCalledWith('CGS Trakteer upstream request failed', expect.objectContaining({
         request_id: 'req-method-list-1',
@@ -200,17 +200,17 @@ describe('CGS Trakteer integration adapter', () => {
     await expect(listTrakteerPaymentMethods()).rejects.toMatchObject({
       status: 504,
       code: 'trakteer_timeout',
-      message: expect.stringContaining('Waktu tunggu habis saat CGS mengambil daftar metode pembayaran'),
+      message: expect.stringContaining('Waktu tunggu habis saat Zevo Pay mengambil daftar metode pembayaran'),
     });
   });
 
-  it('makes generic upstream errors clear that failure is on the CGS-to-Trakteer path', async () => {
+  it('makes generic upstream errors clear that failure is on the Zevo-Pay-to-Trakteer path', async () => {
     trakteerApi.getPaymentMethods.mockRejectedValueOnce(new TypeError('fetch failed'));
 
     await expect(listTrakteerPaymentMethods()).rejects.toMatchObject({
       status: 502,
       code: 'trakteer_unavailable',
-      message: expect.stringContaining('Ini terjadi pada jalur CGS → Trakteer'),
+      message: expect.stringContaining('Ini terjadi pada jalur Zevo Pay → Trakteer'),
     });
   });
 
@@ -271,7 +271,7 @@ describe('CGS Trakteer integration adapter', () => {
     });
     expect(trakteerApi.createPayment).toHaveBeenCalledWith(
       'creator-1', 'qris', 3,
-      expect.objectContaining({ support_message: '[CGSABC123DEFG]', is_private: true, is_anonym: true }),
+      expect.objectContaining({ display_name: 'Zevo Pay', support_message: '[CGSABC123DEFG]', is_private: true, is_anonym: true }),
       expect.objectContaining({ fetch: expect.any(Function) }),
     );
   });
@@ -604,7 +604,7 @@ describe('CGS Trakteer integration adapter', () => {
       }, 'req-partner-redirect')).rejects.toMatchObject({
         status: 502,
         code: 'trakteer_redirect_rejected',
-        message: expect.stringContaining('CGS → Trakteer → Midtrans'),
+        message: expect.stringContaining('Zevo Pay → Trakteer → Midtrans'),
       });
       expect(log).toHaveBeenCalledWith('CGS Trakteer upstream request failed', expect.objectContaining({
         request_id: 'req-partner-redirect',

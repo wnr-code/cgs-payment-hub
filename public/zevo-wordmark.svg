@@ -1,0 +1,13 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 720 302" role="img" aria-labelledby="title">
+  <title id="title">Zevo Pay</title>
+  <defs>
+    <linearGradient id="flow" x1="94" y1="89" x2="213" y2="211" gradientUnits="userSpaceOnUse">
+      <stop stop-color="#168bd2"/>
+      <stop offset="1" stop-color="#06b6d4"/>
+    </linearGradient>
+  </defs>
+  <path d="M102 98h112l-112 106h112" fill="none" stroke="url(#flow)" stroke-linecap="round" stroke-linejoin="round" stroke-width="19"/>
+  <circle cx="102" cy="98" r="10" fill="#123c5d"/>
+  <circle cx="214" cy="204" r="10" fill="#06b6d4"/>
+  <text x="270" y="179" fill="#10233b" font-family="Arial, Helvetica, sans-serif" font-size="88" font-weight="700" letter-spacing="-4">Zevo <tspan fill="#0891b2">Pay</tspan></text>
+</svg>

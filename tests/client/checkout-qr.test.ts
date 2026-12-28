@@ -59,7 +59,7 @@ describe('checkout QR styling', () => {
   });
 
   it('retains valid QR structure for UTF-8 payloads and higher error correction', () => {
-    const payload = 'CGS PAY · pembayaran € 支払い';
+    const payload = 'Zevo Pay · pembayaran € 支払い';
     const highCorrection = createQrModuleMatrix(payload, 'H');
     const mediumCorrection = createQrModuleMatrix(payload, 'M');
 
@@ -74,7 +74,7 @@ describe('checkout QR styling', () => {
   it('draws the rounded two-tone QR and restores the caller canvas state', () => {
     const { context, save, restore } = createMockCanvasContext();
 
-    expect(() => drawModernQr(context, createQrModuleMatrix('CGSPAY-QRIS-2026', 'H'), 600)).not.toThrow();
+    expect(() => drawModernQr(context, createQrModuleMatrix('ZEVO-PAY-QRIS-2026', 'H'), 600)).not.toThrow();
     expect(save).toHaveBeenCalledOnce();
     expect(restore).toHaveBeenCalledOnce();
   });
@@ -90,10 +90,11 @@ describe('checkout QR styling', () => {
     expect(scale).toHaveBeenCalledWith(2, 2);
     expect(fillRect).toHaveBeenCalledWith(0, 0, 864, 1152);
     expect(drawImage).toHaveBeenCalledWith(qrCanvas, 105, 284, 654, 654);
-    expect(fillText).toHaveBeenCalledWith('PAYMENT BRIDGE', 432, 222);
+    expect(fillText).toHaveBeenCalledWith('ZEVO PAY', 424, 126);
+    expect(fillText).toHaveBeenCalledWith('PAYMENT HUB', 432, 222);
     expect(fillText).toHaveBeenCalledWith('SCAN UNTUK BAYAR', 432, 1034.5);
     expect(fillText).toHaveBeenCalledWith('pay.cgs.my.id', 432, 1107);
-    expect(fillText).toHaveBeenCalledWith('POWERED BY CGS PAY BRIDGE', 432, 1133);
+    expect(fillText).toHaveBeenCalledWith('POWERED BY ZEVO PAY', 432, 1133);
   });
 
   it('labels branded QR downloads with the domain currently serving checkout', () => {

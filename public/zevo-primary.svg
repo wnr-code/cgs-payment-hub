@@ -1,0 +1,36 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1536 1024" role="img" aria-labelledby="title desc">
+  <title id="title">Zevo Pay</title>
+  <desc id="desc">Pembayaran digital, terhubung dengan aman.</desc>
+  <defs>
+    <linearGradient id="bg" x1="148" y1="24" x2="1400" y2="1016" gradientUnits="userSpaceOnUse">
+      <stop stop-color="#0c1e38"/>
+      <stop offset="1" stop-color="#020617"/>
+    </linearGradient>
+    <linearGradient id="flow" x1="425" y1="330" x2="620" y2="540" gradientUnits="userSpaceOnUse">
+      <stop stop-color="#38bdf8"/>
+      <stop offset="1" stop-color="#67e8f9"/>
+    </linearGradient>
+    <radialGradient id="glow" cx="0" cy="0" r="1" gradientTransform="matrix(800 0 0 520 1070 206)" gradientUnits="userSpaceOnUse">
+      <stop stop-color="#0ea5e9" stop-opacity=".22"/>
+      <stop offset="1" stop-color="#0ea5e9" stop-opacity="0"/>
+    </radialGradient>
+  </defs>
+  <rect width="1536" height="1024" fill="url(#bg)"/>
+  <rect width="1536" height="1024" fill="url(#glow)"/>
+  <g fill="none" stroke="#67e8f9" stroke-opacity=".12" stroke-width="3">
+    <path d="M0 213h156l72 72h135M1127 822h179l94-94h136"/>
+    <path d="M1110 0v112l80 80h166M0 816h190l68-68h135"/>
+  </g>
+  <g fill="#67e8f9" fill-opacity=".44">
+    <circle cx="363" cy="285" r="6"/><circle cx="1306" cy="728" r="6"/><circle cx="1356" cy="192" r="6"/><circle cx="393" cy="748" r="6"/>
+  </g>
+  <rect x="344" y="304" width="224" height="224" rx="56" fill="#0b1b32" stroke="#164e78" stroke-width="4"/>
+  <path d="M394 368h124l-124 96h124" fill="none" stroke="url(#flow)" stroke-linecap="round" stroke-linejoin="round" stroke-width="23"/>
+  <circle cx="394" cy="368" r="12" fill="#e0f7ff"/>
+  <circle cx="518" cy="464" r="12" fill="#67e8f9"/>
+  <text x="624" y="438" fill="#f3f8ff" font-family="Arial, Helvetica, sans-serif" font-size="136" font-weight="700" letter-spacing="-6">Zevo <tspan fill="#67e8f9">Pay</tspan></text>
+  <text x="630" y="523" fill="#a8c8df" font-family="Arial, Helvetica, sans-serif" font-size="22" font-weight="600" letter-spacing="1.2">PEMBAYARAN DIGITAL, TERHUBUNG DENGAN AMAN.</text>
+  <path d="M630 579h540" stroke="#38bdf8" stroke-opacity=".55" stroke-width="3"/>
+  <text x="630" y="632" fill="#7a9ab5" font-family="Arial, Helvetica, sans-serif" font-size="19" font-weight="600" letter-spacing="5">PAYMENT ORCHESTRATION</text>
+  <rect x="42" y="42" width="1452" height="940" rx="44" fill="none" stroke="#7dd3fc" stroke-opacity=".1" stroke-width="3"/>
+</svg>

@@ -124,7 +124,7 @@ export function parseTrakteerProviderEvent(value: unknown, authMethod: ProviderA
     ? normalizeReferenceCode(directReference)
     : referenceFromMessage(message);
   if (!referenceCode) {
-    throw new HttpError(400, 'payment_reference_required', 'transaction harus memuat kode referensi yang dibuat CGS pada pesan dukungan atau reference_code.');
+    throw new HttpError(400, 'payment_reference_required', 'transaction harus memuat kode referensi yang dibuat Zevo Pay pada pesan dukungan atau reference_code.');
   }
 
   // Trakteer's documented native payload calls the tip's gross unit total `price`;

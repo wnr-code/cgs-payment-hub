@@ -69,7 +69,7 @@ function requestUrl(input: RequestInfo | URL): URL {
     const raw = input instanceof Request ? input.url : input instanceof URL ? input.href : input;
     return new URL(raw);
   } catch {
-    throw new Error('The CGS Trakteer client attempted to request an invalid URL.');
+    throw new Error('The Zevo Pay Trakteer client attempted to request an invalid URL.');
   }
 }
 
@@ -311,9 +311,9 @@ function gatewayLabel(gateway: TrakteerPaymentMethod['gateway'] | undefined): st
 function paymentRoute(operation: TrakteerOperation, gateway?: TrakteerPaymentMethod['gateway']): string {
   if (operation === 'create_payment_session') {
     const label = gatewayLabel(gateway);
-    return label ? `CGS → Trakteer → ${label}` : 'CGS → Trakteer → payment gateway';
+    return label ? `Zevo Pay → Trakteer → ${label}` : 'Zevo Pay → Trakteer → payment gateway';
   }
-  return 'CGS → Trakteer';
+  return 'Zevo Pay → Trakteer';
 }
 
 function logTrakteerFailure(
@@ -381,7 +381,7 @@ function toHttpError(
     ? `meminta Trakteer membuat sesi melalui gateway ${gatewayLabel(gateway)}`
     : OPERATION_LABELS[operation];
   const route = paymentRoute(operation, gateway);
-  const support = 'Jika masalah berlanjut, hubungi administrator CGS dan sertakan request_id dari respons ini.';
+  const support = 'Jika masalah berlanjut, hubungi administrator Zevo Pay dan sertakan request_id dari respons ini.';
   const guardedFailure = errorChain(error).find((candidate) => candidate instanceof GuardedFetchError);
   if (guardedFailure instanceof GuardedFetchError) {
     const initialHostRejected = guardedFailure.reason === 'untrusted_initial_host';
@@ -389,7 +389,7 @@ function toHttpError(
     return new HttpError(
       502,
       initialHostRejected ? 'trakteer_upstream_host_rejected' : 'trakteer_redirect_rejected',
-      `CGS menolak ${initialHostRejected ? 'host request upstream' : 'redirect upstream'} pada jalur ${route}; hanya hostname HTTPS terverifikasi untuk Trakteer/Xendit/Midtrans yang diizinkan${redirectLimit}. ${support}`,
+      `Zevo Pay menolak ${initialHostRejected ? 'host request upstream' : 'redirect upstream'} pada jalur ${route}; hanya hostname HTTPS terverifikasi untuk Trakteer/Xendit/Midtrans yang diizinkan${redirectLimit}. ${support}`,
     );
   }
   const upstreamError = errorChain(error).find((candidate) => candidate instanceof TrakteerHttpError);
@@ -398,21 +398,21 @@ function toHttpError(
     return new HttpError(
       503,
       'trakteer_blocked',
-      `CGS gagal ${action}: Cloudflare memblokir permintaan upstream pada jalur ${route}.${ray} Coba lagi nanti. ${support}`,
+      `Zevo Pay gagal ${action}: Cloudflare memblokir permintaan upstream pada jalur ${route}.${ray} Coba lagi nanti. ${support}`,
     );
   }
   if (upstreamError instanceof TrakteerHttpError) {
     return new HttpError(
       502,
       'trakteer_upstream_error',
-      `CGS gagal ${action}: upstream pada jalur ${route} membalas HTTP ${upstreamError.status}. Coba lagi nanti. ${support}`,
+      `Zevo Pay gagal ${action}: upstream pada jalur ${route} membalas HTTP ${upstreamError.status}. Coba lagi nanti. ${support}`,
     );
   }
   if (isTimeoutError(error)) {
     return new HttpError(
       504,
       'trakteer_timeout',
-      `Waktu tunggu habis saat CGS ${action}. Jalur yang terlibat: ${route}. Coba lagi nanti. ${support}`,
+      `Waktu tunggu habis saat Zevo Pay ${action}. Jalur yang terlibat: ${route}. Coba lagi nanti. ${support}`,
     );
   }
   if (isInvalidResponseError(error)) {
@@ -420,13 +420,13 @@ function toHttpError(
     return new HttpError(
       502,
       'trakteer_invalid_response',
-      `CGS menerima respons ${responseSource} yang tidak sesuai format saat ${action}. Integrasi gateway perlu diperiksa. ${support}`,
+      `Zevo Pay menerima respons ${responseSource} yang tidak sesuai format saat ${action}. Integrasi gateway perlu diperiksa. ${support}`,
     );
   }
   return new HttpError(
     502,
     'trakteer_unavailable',
-    `CGS gagal ${action}: request upstream pada jalur ${route} gagal sebelum respons dapat dibaca. Ini terjadi pada jalur ${route}, bukan pada aplikasi pemanggil. Coba lagi nanti. ${support}`,
+    `Zevo Pay gagal ${action}: request upstream pada jalur ${route} gagal sebelum respons dapat dibaca. Ini terjadi pada jalur ${route}, bukan pada aplikasi pemanggil. Coba lagi nanti. ${support}`,
   );
 }
 
@@ -471,7 +471,7 @@ export async function getSupportedTrakteerMethod(methodId: string, requestId?: s
   const methods = await paymentMethods('resolve_payment_method', requestId);
   const method = methods[methodId];
   if (!method || !isSupportedMethod(method)) {
-    throw new HttpError(400, 'unsupported_payment_method', 'Metode pembayaran tidak tersedia atau belum didukung oleh checkout CGS.');
+    throw new HttpError(400, 'unsupported_payment_method', 'Metode pembayaran tidak tersedia atau belum didukung oleh checkout Zevo Pay.');
   }
   return method;
 }
@@ -590,7 +590,7 @@ export async function createTrakteerSession(
   requestId?: string,
 ): Promise<TrakteerPaymentInstructions> {
   const config: TrakteerCreatePaymentConfig = {
-    display_name: 'CGS Payment',
+    display_name: 'Zevo Pay',
     is_anonym: true,
     is_private: true,
     is_showing_email: false,

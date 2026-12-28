@@ -7,7 +7,7 @@ describe('public Support availability section', () => {
   it('shows Trakteer as the only active connector', () => {
     const markup = renderToStaticMarkup(<SupportAvailability />);
 
-    expect(markup).toContain('Konektor Bridge CGS Pay');
+    expect(markup).toContain('Konektor Zevo Pay');
     expect(markup).toContain('Saat ini hanya Trakteer yang aktif dan dapat digunakan');
     expect(markup).toContain('src="/provider-logos/trakteer-logo.png"');
     expect(markup).toContain('<p>QRIS tersedia</p>');
@@ -20,8 +20,8 @@ describe('public Support availability section', () => {
     const markup = renderToStaticMarkup(<SupportAvailability />);
 
     expect(markup).toContain('Platform dalam rencana');
-    expect(markup).toContain('BELUM TERSEDIA DI CGS PAY');
-    expect(markup).toContain('belum dapat dipilih atau digunakan sebagai konektor CGS Pay');
+    expect(markup).toContain('BELUM TERSEDIA DI ZEVO PAY');
+    expect(markup).toContain('belum dapat dipilih atau digunakan sebagai konektor Zevo Pay');
     expect(markup.match(/<article\b/g)).toHaveLength(supportProviderTeasers.length * 2);
     expect(markup.match(/>Dalam rencana<\/span>/g)).toHaveLength(supportProviderTeasers.length * 2);
 
@@ -42,7 +42,7 @@ describe('public Support availability section', () => {
     const markup = renderToStaticMarkup(<SupportAvailability />);
 
     expect(markup).toContain('Aplikasi terdaftar');
-    expect(markup).toContain('aplikasi berstatus aktif yang terdaftar di Bridge CGS Pay');
+    expect(markup).toContain('aplikasi berstatus aktif yang terdaftar di Zevo Pay');
     expect(markup).toContain('Memuat aplikasi terdaftar');
     expect(markup).not.toMatch(/webhook|secret|credential|prefix|settlement/i);
   });

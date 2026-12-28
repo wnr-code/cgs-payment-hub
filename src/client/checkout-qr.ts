@@ -177,64 +177,45 @@ function drawCircuitDecor(context: CanvasRenderingContext2D) {
   context.restore();
 }
 
-function drawTrackedText(
-  context: CanvasRenderingContext2D,
-  text: string,
-  centerX: number,
-  centerY: number,
-  font: string,
-  color: string,
-  tracking: number,
-) {
-  context.font = font;
-  context.fillStyle = color;
-  context.textAlign = 'left';
-  context.textBaseline = 'middle';
-  const characters = [...text];
-  const widths = characters.map((character) => context.measureText(character).width);
-  const totalWidth = widths.reduce((total, width) => total + width, 0) + tracking * Math.max(characters.length - 1, 0);
-  let x = centerX - totalWidth / 2;
-  characters.forEach((character, index) => {
-    context.fillText(character, x, centerY);
-    x += widths[index] + tracking;
-  });
-}
-
-function drawBridgeMark(context: CanvasRenderingContext2D, x: number, y: number) {
-  const gradient = context.createLinearGradient(x, y, x + 44, y + 44);
+function drawZevoMark(context: CanvasRenderingContext2D, x: number, y: number) {
+  const gradient = context.createLinearGradient(x, y, x + 48, y + 48);
   gradient.addColorStop(0, '#155eef');
   gradient.addColorStop(1, '#10c8e8');
   context.save();
   context.strokeStyle = gradient;
-  context.lineWidth = 9;
+  context.lineWidth = 8;
   context.lineCap = 'round';
   context.lineJoin = 'round';
   context.beginPath();
-  context.moveTo(x + 5, y + 30);
-  context.lineTo(x + 5, y + 21);
-  context.quadraticCurveTo(x + 5, y + 13, x + 13, y + 13);
-  context.lineTo(x + 30, y + 13);
-  context.moveTo(x + 20, y + 5);
-  context.lineTo(x + 32, y + 5);
-  context.quadraticCurveTo(x + 40, y + 5, x + 40, y + 13);
-  context.lineTo(x + 40, y + 28);
+  context.moveTo(x + 6, y + 7);
+  context.lineTo(x + 42, y + 7);
+  context.lineTo(x + 6, y + 41);
+  context.lineTo(x + 42, y + 41);
   context.stroke();
+  context.fillStyle = '#155eef';
+  context.beginPath();
+  context.arc(x + 6, y + 7, 4, 0, Math.PI * 2);
+  context.fill();
+  context.fillStyle = '#10c8e8';
+  context.beginPath();
+  context.arc(x + 42, y + 41, 4, 0, Math.PI * 2);
+  context.fill();
   context.restore();
 }
 
 function drawBrandHeader(context: CanvasRenderingContext2D) {
   const centerX = DOWNLOAD_LAYOUT.width / 2;
-  drawTrackedText(context, 'BRIDGE', centerX, 98, '500 28px Arial, sans-serif', '#16213a', 8);
-
-  const brandText = 'CGS PAY';
-  context.font = '800 72px Arial, sans-serif';
+  const brandText = 'ZEVO PAY';
+  const markSize = 48;
+  const brandGap = 16;
+  context.font = '800 64px Arial, sans-serif';
   const brandWidth = context.measureText(brandText).width;
-  const brandX = centerX - brandWidth / 2;
+  const lockupX = centerX - (markSize + brandGap + brandWidth) / 2;
+  drawZevoMark(context, lockupX, 98);
   context.fillStyle = '#111a32';
   context.textAlign = 'left';
   context.textBaseline = 'middle';
-  context.fillText(brandText, brandX, 162);
-  drawBridgeMark(context, brandX + brandWidth + 12, 94);
+  context.fillText(brandText, lockupX + markSize + brandGap, 126);
 
   const badgeWidth = 176;
   const badgeHeight = 32;
@@ -249,7 +230,7 @@ function drawBrandHeader(context: CanvasRenderingContext2D) {
   context.font = '700 16px Arial, sans-serif';
   context.textAlign = 'center';
   context.textBaseline = 'middle';
-  context.fillText('PAYMENT BRIDGE', centerX, badgeY + badgeHeight / 2);
+  context.fillText('PAYMENT HUB', centerX, badgeY + badgeHeight / 2);
 }
 
 function drawCornerAccents(context: CanvasRenderingContext2D, width: number, height: number) {
@@ -370,7 +351,7 @@ export function drawBrandedQrDownload(
   context.fillText(hostname, width / 2, 1107);
   context.fillStyle = '#64748b';
   context.font = '600 12px Arial, sans-serif';
-  context.fillText('POWERED BY CGS PAY BRIDGE', width / 2, 1133);
+  context.fillText('POWERED BY ZEVO PAY', width / 2, 1133);
   drawCornerAccents(context, width, height);
   context.restore();
 }

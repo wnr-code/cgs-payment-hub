@@ -105,9 +105,9 @@ export default function BugReport() {
       <div className="report-glow report-glow--bottom" aria-hidden="true" />
       <div className="report-shell">
         <header className="report-header">
-          <a className="report-brand" href="/cgs_payment_hub.html" aria-label="Kembali ke CGS Payment Hub">
-            <span className="report-brand-mark"><Bug size={19} strokeWidth={1.8} /></span>
-            <span className="report-brand-copy"><strong>CGS<span>PAY</span></strong><small>DEVELOPER REPORTS</small></span>
+          <a className="report-brand" href="/cgs_payment_hub.html" aria-label="Kembali ke Zevo Pay">
+            <span className="report-brand-mark"><img src="/zevo-mark.svg" alt="" /></span>
+            <span className="report-brand-copy"><strong>Zevo<span> Pay</span></strong><small>DEVELOPER REPORTS</small></span>
           </a>
           <a className="report-back-link" href="/cgs_payment_hub.html"><ArrowLeft size={15} /> Kembali ke Developer Hub</a>
         </header>
@@ -127,7 +127,7 @@ export default function BugReport() {
               <span className="report-intro-icon"><ShieldAlert size={18} /></span>
               <div><strong>Jaga informasi sensitif</strong><p>Jangan sertakan password, token, data pribadi, atau isi database pengguna.</p></div>
             </div>
-            <div className="report-route-note"><LockKeyhole size={14} /><span>Kunci relay hanya digunakan di server CGS Pay, tidak dikirim ke browser.</span></div>
+            <div className="report-route-note"><LockKeyhole size={14} /><span>Kunci relay hanya digunakan di server Zevo Pay, tidak dikirim ke browser.</span></div>
           </div>
 
           <section className="report-card" aria-label="Formulir laporan">
@@ -211,7 +211,7 @@ export default function BugReport() {
         </section>
 
         <footer className="report-footer">
-          <span><strong>CGS<span>PAY</span></strong><i>/</i> Bug &amp; Error Reports</span>
+          <span><strong>Zevo<span> Pay</span></strong><i>/</i> Bug &amp; Error Reports</span>
           <span><CheckCircle2 size={14} /> Diteruskan secara aman melalui relay</span>
         </footer>
       </div>

@@ -145,7 +145,7 @@ function isSameOriginRequest(request: Request): boolean {
 
 export async function createPublicSupportPayment(request: Request, env: Env, requestId?: string): Promise<Response> {
   if (!isSameOriginRequest(request)) {
-    throw new HttpError(403, 'support_origin_invalid', 'Permintaan dukungan harus berasal dari halaman CGS Pay.');
+    throw new HttpError(403, 'support_origin_invalid', 'Permintaan dukungan harus berasal dari halaman Zevo Pay.');
   }
   const support = await supportConfiguration(env, requestId);
   return createPaymentForApp(request, env, support.auth, requestId, {

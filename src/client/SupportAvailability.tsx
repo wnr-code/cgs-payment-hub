@@ -125,12 +125,12 @@ export default function SupportAvailability() {
       <div className="support-section-heading support-availability-heading">
         <div>
           <span className="support-section-kicker">KETERSEDIAAN KONEKTOR</span>
-          <h2 id="support-availability-title">Konektor Bridge CGS Pay</h2>
+          <h2 id="support-availability-title">Konektor Zevo Pay</h2>
         </div>
         <p>Saat ini hanya Trakteer yang aktif dan dapat digunakan. Platform lain tetap ditampilkan sebagai rencana, belum sebagai konektor atau metode pembayaran yang tersedia.</p>
       </div>
 
-      <ul className="support-connector-list" aria-label="Konektor aktif Bridge CGS Pay">
+      <ul className="support-connector-list" aria-label="Konektor aktif Zevo Pay">
         <li className="support-connector-card support-connector-card--active">
           <span className="support-connector-mark" aria-hidden="true">
             <img src="/provider-logos/trakteer-logo.png" alt="" decoding="async" />
@@ -147,10 +147,10 @@ export default function SupportAvailability() {
       <section className="support-planned-platforms" aria-labelledby="support-planned-platforms-title">
         <div className="support-section-heading support-planned-heading">
           <div>
-            <span className="support-section-kicker">BELUM TERSEDIA DI CGS PAY</span>
+            <span className="support-section-kicker">BELUM TERSEDIA DI ZEVO PAY</span>
             <h3 id="support-planned-platforms-title">Platform dalam rencana</h3>
           </div>
-          <p>Platform berikut belum dapat dipilih atau digunakan sebagai konektor CGS Pay.</p>
+          <p>Platform berikut belum dapat dipilih atau digunakan sebagai konektor Zevo Pay.</p>
         </div>
 
         <div className="support-provider-lanes" role="group" aria-label="Platform yang belum tersedia dan masih dalam rencana">
@@ -166,10 +166,10 @@ export default function SupportAvailability() {
       <section className="support-applications" aria-labelledby="support-applications-title" aria-busy={loadingApplications}>
         <div className="support-section-heading support-applications-heading">
           <div>
-            <span className="support-section-kicker">EKOSISTEM CGS PAY</span>
+            <span className="support-section-kicker">EKOSISTEM ZEVO PAY</span>
             <h2 id="support-applications-title">Aplikasi terdaftar</h2>
           </div>
-          <p>Daftar ini menampilkan aplikasi berstatus aktif yang terdaftar di Bridge CGS Pay.</p>
+          <p>Daftar ini menampilkan aplikasi berstatus aktif yang terdaftar di Zevo Pay.</p>
         </div>
 
         {loadingApplications && <div className="support-applications-message" role="status">
@@ -189,7 +189,7 @@ export default function SupportAvailability() {
           <span>Belum ada aplikasi aktif yang dapat ditampilkan.</span>
         </div>}
 
-        {!loadingApplications && !applicationsError && applications.length > 0 && <ul className="support-application-grid" aria-label="Aplikasi aktif yang terdaftar di CGS Pay">
+        {!loadingApplications && !applicationsError && applications.length > 0 && <ul className="support-application-grid" aria-label="Aplikasi aktif yang terdaftar di Zevo Pay">
           {applications.map((application, index) => <RegisteredApplicationCard
             key={`${application.name}-${index}`}
             application={application}

@@ -118,9 +118,9 @@ app.post('/webhooks/cgs', express.raw({ type: 'application/json', limit: '64kb' 
     // deduplikasi eventId, cocokkan payment/order, reference, amount, currency,
     // lalu tandai lunas satu kali. Jangan percaya return_url/browser.
     await processPaymentEventOnce({ eventId, deliveryId, data });
-    return res.sendStatus(204); // 2xx = delivery diakui CGS
+    return res.sendStatus(204); // 2xx = delivery diakui Zevo Pay
   } catch {
-    return res.sendStatus(500); // kegagalan sementara: CGS dapat mencoba lagi
+    return res.sendStatus(500); // kegagalan sementara: Zevo Pay dapat mencoba lagi
   }
 });
 
@@ -196,9 +196,9 @@ export function Tutorial({ onCopy, copied, onNavigate }: TutorialProps) {
         <div className="docs-section-body">
           <ul className="docs-feature-list">
             <li><CheckCircle2 size={16} /><span>Deploy endpoint backend yang dapat dijangkau publik melalui <strong>HTTPS</strong>, misalnya <code>https://api.example.com/webhooks/cgs</code>.</span></li>
-            <li><CheckCircle2 size={16} /><span>Endpoint harus menerima <code>POST application/json</code> di path yang sama persis dengan URL yang nanti dimasukkan pada CGS.</span></li>
-            <li><CheckCircle2 size={16} /><span>Gunakan URL final tanpa pengalihan. CGS tidak mengikuti redirect. URL harus memakai hostname publik—bukan localhost, IP privat, atau alamat staging yang tidak dapat diakses CGS.</span></li>
-            <li><CheckCircle2 size={16} /><span>Pasang handler raw-body sebelum JSON middleware, siapkan penyimpanan deduplikasi event, dan izinkan request dari Worker CGS mencapai endpoint.</span></li>
+            <li><CheckCircle2 size={16} /><span>Endpoint harus menerima <code>POST application/json</code> di path yang sama persis dengan URL yang nanti dimasukkan pada Zevo Pay.</span></li>
+            <li><CheckCircle2 size={16} /><span>Gunakan URL final tanpa pengalihan. Zevo Pay tidak mengikuti redirect. URL harus memakai hostname publik—bukan localhost, IP privat, atau alamat staging yang tidak dapat diakses Zevo Pay.</span></li>
+            <li><CheckCircle2 size={16} /><span>Pasang handler raw-body sebelum JSON middleware, siapkan penyimpanan deduplikasi event, dan izinkan request dari Worker Zevo Pay mencapai endpoint.</span></li>
           </ul>
           <div className="docs-callout docs-callout--warning"><AlertTriangle size={16} /><span>Jangan pasang API key atau secret di query URL. URL webhook bukan tempat menyimpan kredensial; autentikasi callback memakai header signature HMAC.</span></div>
         </div>
@@ -230,9 +230,9 @@ export function Tutorial({ onCopy, copied, onNavigate }: TutorialProps) {
         <summary><span><strong>3. Simpan kredensial dan rotasi dengan aman</strong><small>Kredensial pengganti tersedia dari detail setiap aplikasi, termasuk yang sudah punya transaksi.</small></span><ChevronDown size={17} /></summary>
         <div className="docs-section-body">
           <div className="tutorial-credential-grid">
-            <div><span className="eyebrow">CGS_APP_API_KEY</span><strong>Backend aplikasi → API CGS</strong><p>Untuk membuat atau memeriksa payment. Simpan pada konfigurasi backend dan kirim sebagai <code>Authorization: Bearer …</code>; bukan dari browser/APK.</p></div>
-            <div><span className="eyebrow">CGS_WH_SECRET</span><strong>CGS → backend aplikasi</strong><p>Secret HMAC per aplikasi untuk memverifikasi <code>X-CGS-Signature</code> callback keluar. Gunakan teks penuh UTF-8; jangan decode bagian base64url.</p></div>
-            <div><span className="eyebrow">X-Webhook-Token</span><strong>Trakteer → ingress CGS</strong><p>Token ingress provider pada <code>POST /api/v1/webhooks/trakteer</code>. Bukan API key aplikasi dan bukan <code>whSecret</code>.</p></div>
+            <div><span className="eyebrow">CGS_APP_API_KEY</span><strong>Backend aplikasi → API Zevo Pay</strong><p>Untuk membuat atau memeriksa payment. Simpan pada konfigurasi backend dan kirim sebagai <code>Authorization: Bearer …</code>; bukan dari browser/APK.</p></div>
+            <div><span className="eyebrow">CGS_WH_SECRET</span><strong>Zevo Pay → backend aplikasi</strong><p>Secret HMAC per aplikasi untuk memverifikasi <code>X-CGS-Signature</code> callback keluar. Gunakan teks penuh UTF-8; jangan decode bagian base64url.</p></div>
+            <div><span className="eyebrow">X-Webhook-Token</span><strong>Trakteer → ingress Zevo Pay</strong><p>Token ingress provider pada <code>POST /api/v1/webhooks/trakteer</code>. Bukan API key aplikasi dan bukan <code>whSecret</code>.</p></div>
           </div>
           <TutorialCodeCard label="Contoh environment backend" language="ENV · PLACEHOLDER" code={environmentExample} onCopy={onCopy} copied={copied} />
           <ul className="docs-feature-list">
@@ -251,8 +251,8 @@ export function Tutorial({ onCopy, copied, onNavigate }: TutorialProps) {
           <h4>Rotasi whSecret tanpa menghentikan relay</h4>
           <ol className="tutorial-numbered-list">
             <li>Pada detail aplikasi yang sama, tekan <strong>Terbitkan whSecret baru</strong>, lalu simpan satu kali tampil sebagai <code>CGS_WH_SECRET_NEXT</code>. Secret aktif lama tidak berubah saat kandidat dibuat.</li>
-            <li>Deploy receiver agar signature cocok dengan <strong>secret lama atau baru</strong>. Pertahankan raw body; CGS menandatangani <code>timestamp + "." + rawBody</code> dalam <code>X-CGS-Signature: sha256=&lt;64 hex&gt;</code>.</li>
-            <li>Tekan <strong>Tes kandidat whSecret</strong>. CGS mengirim challenge bertanda tangan memakai kandidat baru; receiver harus menerima HTTP 2xx dan echo JSON <code>event</code>/<code>challenge</code> yang sama. Ini tes webhook tanpa transaksi.</li>
+            <li>Deploy receiver agar signature cocok dengan <strong>secret lama atau baru</strong>. Pertahankan raw body; Zevo Pay menandatangani <code>timestamp + "." + rawBody</code> dalam <code>X-CGS-Signature: sha256=&lt;64 hex&gt;</code>.</li>
+            <li>Tekan <strong>Tes kandidat whSecret</strong>. Zevo Pay mengirim challenge bertanda tangan memakai kandidat baru; receiver harus menerima HTTP 2xx dan echo JSON <code>event</code>/<code>challenge</code> yang sama. Ini tes webhook tanpa transaksi.</li>
             <li>Hanya setelah kandidat terverifikasi dan receiver menerima kedua secret, tekan <strong>Konfirmasi &amp; aktifkan</strong>. Relay berikutnya memakai whSecret baru. Pindahkan nilai baru ke <code>CGS_WH_SECRET</code>, pindahkan secret lama sementara ke <code>CGS_WH_SECRET_PREVIOUS</code> untuk request in-flight, hapus <code>CGS_WH_SECRET_NEXT</code>, lalu hapus PREVIOUS setelah delivery stabil.</li>
           </ol>
           <p className="docs-small-note">Jika tes gagal, jangan konfirmasi: whSecret aktif lama terus menandatangani relay. Periksa <code>CGS_WH_SECRET_NEXT</code>, verifikasi raw body/header/timestamp, HTTPS dan challenge; tes ulang setelah deploy. Jika kandidat hilang atau URL callback diubah, terbitkan kandidat baru atau simpan URL lalu tes ulang. Jangan menghapus aplikasi atau riwayatnya untuk memulihkan kredensial.</p>
@@ -263,7 +263,7 @@ export function Tutorial({ onCopy, copied, onNavigate }: TutorialProps) {
       <details className="docs-section">
         <summary><span><strong>4. Implementasikan receiver HMAC dengan raw body</strong><small>Verifikasi signature dulu, parse JSON setelahnya, lalu proses payment satu kali.</small></span><ChevronDown size={17} /></summary>
         <div className="docs-section-body">
-          <p>CGS mengirim header <code>X-CGS-Event-Id</code>, <code>X-CGS-Delivery-Id</code>, <code>X-CGS-Timestamp</code>, dan <code>X-CGS-Signature: sha256=&lt;64 hex&gt;</code>. Signature adalah HMAC-SHA256 dari <code>timestamp + "." + rawBody</code>; key-nya adalah seluruh <code>whSecret</code> persis seperti diterbitkan CGS.</p>
+          <p>Zevo Pay mengirim header <code>X-CGS-Event-Id</code>, <code>X-CGS-Delivery-Id</code>, <code>X-CGS-Timestamp</code>, dan <code>X-CGS-Signature: sha256=&lt;64 hex&gt;</code>. Signature adalah HMAC-SHA256 dari <code>timestamp + "." + rawBody</code>; key-nya adalah seluruh <code>whSecret</code> persis seperti diterbitkan Zevo Pay.</p>
           <TutorialCodeCard label="Receiver webhook Node.js Express" language="NODE.JS · EXPRESS" code={webhookReceiverExample} onCopy={onCopy} copied={copied} />
           <div className="docs-callout"><ShieldCheck size={16} /><span>Contoh receiver memanggil <code>processPaymentEventOnce</code> sebagai placeholder. Implementasikan fungsi tersebut secara atomik di database aplikasi: cocokkan <code>payment_id</code>, <code>order_id</code>, reference, nominal, dan currency; deduplikasi berdasarkan <code>event.id</code>; baru ubah order ke lunas. Pastikan perubahan sudah tersimpan sebelum membalas 2xx; balas 5xx untuk kegagalan sementara agar relay dapat mencoba lagi.</span></div>
           <h4>Contoh payload payment</h4>
@@ -295,9 +295,9 @@ export function Tutorial({ onCopy, copied, onNavigate }: TutorialProps) {
         <div className="docs-section-body">
           <ol className="tutorial-numbered-list">
             <li>Buka detail aplikasi dan pastikan URL yang tersimpan sama persis dengan route backend. Tekan <strong>Tes webhook</strong>.</li>
-            <li>CGS mengirim event bertanda tangan <code>webhook.test</code>. Receiver harus membalas HTTP 2xx dengan JSON yang berisi <code>{'{ "event": "webhook.test", "challenge": "nilai-sama-persis" }'}</code>.</li>
+            <li>Zevo Pay mengirim event bertanda tangan <code>webhook.test</code>. Receiver harus membalas HTTP 2xx dengan JSON yang berisi <code>{'{ "event": "webhook.test", "challenge": "nilai-sama-persis" }'}</code>.</li>
             <li>Balas cepat: tes berhenti setelah 8 detik dan respons dibatasi maksimal 2 KB. JSON harus memuat challenge yang sama persis dengan <code>event.data.challenge</code>.</li>
-            <li>Status <strong>VERIFIED</strong> hanya membuktikan signed challenge pada jalur <strong>CGS → aplikasi Anda</strong> berhasil. Tes ini tidak membuat payment, tidak menguji jalur ingress <strong>Trakteer → CGS</strong> atau settlement Trakteer, dan tidak menjamin event <code>payment.paid</code> akan diproses database aplikasi.</li>
+            <li>Status <strong>VERIFIED</strong> hanya membuktikan signed challenge pada jalur <strong>Zevo Pay → aplikasi Anda</strong> berhasil. Tes ini tidak membuat payment, tidak menguji jalur ingress <strong>Trakteer → Zevo Pay</strong> atau settlement Trakteer, dan tidak menjamin event <code>payment.paid</code> akan diproses database aplikasi.</li>
             <li>Untuk end-to-end, buat payment menggunakan API key aplikasi merchant yang sama, selesaikan pembayaran melalui metode resmi, lalu periksa <strong>Relay</strong> hingga delivery berstatus <code>DELIVERED</code>.</li>
             <li>Di Relay, gunakan tombol salin pada URL atau ID; tombol diagnostik menyalin status, retry, HTTP, latensi, dan error. Body respons endpoint tidak disimpan oleh Relay.</li>
           </ol>
@@ -310,8 +310,8 @@ export function Tutorial({ onCopy, copied, onNavigate }: TutorialProps) {
         <div className="docs-section-body">
           <div className="tutorial-troubleshoot-grid">
             <div><strong>Tes mendapat 404</strong><span>Path atau method tidak cocok, atau deployment receiver belum aktif. Pastikan route menerima POST.</span></div>
-            <div><strong>Tes mendapat 3xx / redirect</strong><span>Masukkan URL HTTPS final langsung; CGS tidak mengikuti pengalihan.</span></div>
-            <div><strong><code>invalid_signature</code> / HTTP 401</strong><span>Pastikan memakai <code>whSecret</code> CGS yang tepat, raw body asli, timestamp 10 digit, dan header signature. Jangan gunakan token ingress Trakteer.</span></div>
+            <div><strong>Tes mendapat 3xx / redirect</strong><span>Masukkan URL HTTPS final langsung; Zevo Pay tidak mengikuti pengalihan.</span></div>
+            <div><strong><code>invalid_signature</code> / HTTP 401</strong><span>Pastikan memakai <code>whSecret</code> Zevo Pay yang tepat, raw body asli, timestamp 10 digit, dan header signature. Jangan gunakan token ingress Trakteer.</span></div>
             <div><strong>HTTP 2xx tapi Tes FAILED</strong><span>Balas JSON berisi event <code>webhook.test</code> dan challenge yang sama persis. Body kosong atau challenge berbeda tidak lolos verifikasi.</span></div>
             <div><strong>Delivery masih PENDING</strong><span>Lihat HTTP terakhir, error, percobaan, dan jadwal retry di Relay. Non-2xx atau masalah jaringan memicu retry.</span></div>
             <div><strong>Payment PAID, tidak ada Relay</strong><span>Pastikan payment dibuat atas aplikasi merchant dengan webhook URL aktif. Status ledger PAID bukan bukti delivery endpoint sukses.</span></div>
@@ -337,9 +337,9 @@ export function Tutorial({ onCopy, copied, onNavigate }: TutorialProps) {
       </ul>
       <div className="tutorial-key-separation">
         <strong>Jangan tertukar</strong>
-        <span><code>CGS_APP_API_KEY</code> → backend Anda membuat payment di CGS.</span>
-        <span><code>whSecret</code> → backend Anda memverifikasi callback CGS.</span>
-        <span><code>X-Webhook-Token</code> → CGS memverifikasi ingress Trakteer.</span>
+        <span><code>CGS_APP_API_KEY</code> → backend Anda membuat payment di Zevo Pay.</span>
+        <span><code>whSecret</code> → backend Anda memverifikasi callback Zevo Pay.</span>
+        <span><code>X-Webhook-Token</code> → Zevo Pay memverifikasi ingress Trakteer.</span>
       </div>
       <div className="docs-callout docs-callout--warning"><AlertTriangle size={16} /><span>Relay menyimpan status dan metadata, bukan body respons HTTP endpoint.</span></div>
       <button className="button button--primary button--full" type="button" onClick={() => onNavigate('apps')}><ArrowRight size={15} /> Mulai pendaftaran</button>

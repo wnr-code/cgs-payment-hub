@@ -191,7 +191,7 @@ export default function Checkout() {
       const safeMethod = instructions?.payment_method.replace(/[^a-zA-Z0-9_-]/g, '-') || 'qr';
       const link = document.createElement('a');
       link.href = brandedCanvas.toDataURL('image/png');
-      link.download = `bridge-cgspay-${safeReference}-${safeMethod}.png`;
+      link.download = `zevo-pay-${safeReference}-${safeMethod}.png`;
       document.body.append(link);
       link.click();
       link.remove();
@@ -204,11 +204,11 @@ export default function Checkout() {
   return <main className="checkout-page">
     <header className="checkout-header">
       <div className="checkout-header-brand">
-        <a className="checkout-brand" href="/cgs_payment_hub.html" aria-label="Beranda BRIDGE CGS PAY">
-          <span className="checkout-brand-wordmark" aria-hidden="true"><span>BRIDGE</span><strong>CGSPAY</strong></span>
+        <a className="checkout-brand" href="/cgs_payment_hub.html" aria-label="Beranda Zevo Pay">
+          <img className="checkout-brand-mark" src="/zevo-mark.svg" alt="" /><span className="checkout-brand-wordmark"><strong>Zevo<span> Pay</span></strong></span>
         </a>
-        <div className="checkout-header-tagline" aria-label="Satu penghubung, beragam metode pembayaran.">
-          <span>SATU PENGHUBUNG.</span><strong>BERAGAM PEMBAYARAN.</strong>
+        <div className="checkout-header-tagline" aria-label="Pembayaran digital, terhubung dengan aman.">
+          <span>PEMBAYARAN DIGITAL.</span><strong>TERHUBUNG DENGAN AMAN.</strong>
         </div>
       </div>
       <span className="checkout-secure"><LockKeyhole size={14} /> PEMBAYARAN AMAN</span>
@@ -216,13 +216,13 @@ export default function Checkout() {
     <section className="checkout-card">
       <div className="checkout-topline">
         <span>{currentHost.toUpperCase()}</span>
-        <span className="checkout-topline-badge"><ShieldCheck size={13} /> PEMBAYARAN CGS PAY</span>
+        <span className="checkout-topline-badge"><ShieldCheck size={13} /> PEMBAYARAN ZEVO PAY</span>
       </div>
       {loading && !info ? <div className="checkout-loading"><RefreshCw size={19} className="spin" /><span>Memuat informasi pembayaran…</span></div>
         : error && !info ? <div className="checkout-error"><AlertTriangle size={20} /><strong>Pembayaran tidak tersedia</strong><span>{error}</span></div>
           : info ? <>
             <div className="checkout-merchant">
-              <div className={`merchant-logo ${showApplicationIcon ? 'merchant-logo--image' : ''} ${applicationIconUrl === '/bridge-cgspay-profile.webp' ? 'merchant-logo--bridge' : ''}`} aria-hidden="true">
+              <div className={`merchant-logo ${showApplicationIcon ? 'merchant-logo--image' : ''} ${applicationIconUrl === '/zevo-mark.svg' ? 'merchant-logo--zevo' : ''}`} aria-hidden="true">
                 {showApplicationIcon && applicationIconUrl
                   ? <img src={applicationIconUrl} alt="" decoding="async" onError={() => setFailedApplicationIconUrl(applicationIconUrl)} />
                   : <span>{applicationInitials(info.application_name)}</span>}
@@ -238,7 +238,7 @@ export default function Checkout() {
                   : providerCheckoutMode === 'gateway'
                     ? 'lanjutkan ke halaman pembayaran'
                     : 'ikuti petunjuk pembayaran'}`
-                : isPublicSupportCheckout ? 'Dukungan melalui Trakteer untuk @lanteraku' : info.description || 'Pembayaran melalui BRIDGE CGS PAY'}</small>
+                : isPublicSupportCheckout ? 'Dukungan melalui Trakteer untuk @lanteraku' : info.description || 'Pembayaran melalui Zevo Pay'}</small>
             </div>
             {(!isPending || providerCheckoutMode !== 'qr') && <div className={`checkout-status ${isPaid ? 'checkout-status--paid' : isPending ? 'checkout-status--pending' : 'checkout-status--closed'}`}>
               {isPaid ? <CheckCircle2 size={20} /> : isPending ? <Clock3 size={20} /> : <AlertTriangle size={20} />}
@@ -290,7 +290,7 @@ export default function Checkout() {
                     <span className="checkout-qr-corner checkout-qr-corner--bottom-right" />
                   </div>
                   <div className="checkout-qr-brand">
-                    <img src="/bridge-cgspay-wordmark-glow.webp" alt="BRIDGE CGS PAY" />
+                    <img className="checkout-qr-brand-mark" src="/zevo-mark.svg" alt="" /><strong>Zevo Pay</strong>
                   </div>
                   {!isQrisMethod && <div className="checkout-qris-logo checkout-qris-logo--alternate" role="img" aria-label={displayPaymentMethodLabel}>
                     <span><CreditCard size={15} aria-hidden="true" /></span><strong>{displayPaymentMethodLabel}</strong>
@@ -344,6 +344,6 @@ export default function Checkout() {
             {checkedAt && <div className="checkout-checked">Terakhir diperbarui {formatDate(checkedAt)}</div>}
           </> : null}
     </section>
-    <footer className="checkout-legal"><span>BRIDGE CGS PAY</span><span>Pembayaran digital yang terhubung</span><span>Nomor referensi bukan bukti keberhasilan pembayaran</span></footer>
+    <footer className="checkout-legal"><span>Zevo Pay</span><span>Pembayaran digital, terhubung dengan aman</span><span>Nomor referensi bukan bukti keberhasilan pembayaran</span></footer>
   </main>;
 }

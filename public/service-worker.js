@@ -7,6 +7,7 @@ const SHELL_URLS = [
   '/icon.svg',
   '/icon-192.png',
   '/icon-512.png',
+  '/zevo-mark.svg',
 ];
 
 function addBuildAsset(files, path) {
@@ -90,7 +91,7 @@ self.addEventListener('fetch', (event) => {
   }
 
   if (url.pathname.startsWith('/assets/') ||
-      ['/asset-manifest.json', '/manifest.webmanifest', '/icon.svg', '/icon-192.png', '/icon-512.png'].includes(url.pathname)) {
+      ['/asset-manifest.json', '/manifest.webmanifest', '/icon.svg', '/icon-192.png', '/icon-512.png', '/zevo-mark.svg'].includes(url.pathname)) {
     event.respondWith((async () => {
       const cache = await caches.open(CACHE_NAME);
       const cached = await cache.match(request);

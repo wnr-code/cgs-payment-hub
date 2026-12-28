@@ -220,11 +220,11 @@ describe('public checkout response', () => {
     expect(optionalFallback.application_icon_url).toBeNull();
   });
 
-  it('uses the Bridge CGS Pay logo on Support Developers checkout without a configured website icon', async () => {
+  it('uses the Zevo Pay mark on Support Developers checkout without a configured website icon', async () => {
     const result = await getCheckoutInfo(checkoutEnv({ provider: 'trakteer' }, null, {
       applicationId: PUBLIC_SUPPORT_APPLICATION_ID,
     }), 'checkout-token');
 
-    expect(result.application_icon_url).toBe('/bridge-cgspay-profile.webp');
+    expect(result.application_icon_url).toBe('/zevo-mark.svg');
   });
 });
