@@ -1,5 +1,5 @@
 import { forwardRef, useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { AlertTriangle, ArrowUpRight, CalendarDays, CheckCircle2, CircleHelp, Clock3, CreditCard, Download, FileText, LockKeyhole, RefreshCw, ShieldCheck, ShoppingCart } from 'lucide-react';
+import { AlertTriangle, ArrowUpRight, CalendarDays, CheckCircle2, ChevronRight, CircleHelp, Clock3, CreditCard, Download, FileText, LockKeyhole, QrCode, RefreshCw, ShieldCheck, ShoppingCart } from 'lucide-react';
 import { BRANDED_QR_EXPORT_SIZE, createQrModuleMatrix, drawBrandedQrDownload, drawModernQr, type QrErrorCorrectionLevel } from './checkout-qr';
 import { resolveCheckoutAmount } from './checkout-amount';
 import { PaymentMethodLogo, PaymentMethodName } from './payment-method-brand';
@@ -110,6 +110,7 @@ export default function Checkout() {
   const [qrDownloadError, setQrDownloadError] = useState('');
   const qrCanvasRef = useRef<HTMLCanvasElement | null>(null);
   const qrisCenterLogoRef = useRef<HTMLImageElement | null>(null);
+  const brandLockupRef = useRef<HTMLImageElement | null>(null);
 
   const refresh = useCallback(async () => {
     if (!token) {
@@ -172,8 +173,12 @@ export default function Checkout() {
     }
 
     const qrisCenterLogo = isQrisMethod ? qrisCenterLogoRef.current : null;
+    const brandLockup = brandLockupRef.current;
 
     try {
+      if (!brandLockup) throw new Error('Zevo Pay wordmark unavailable');
+      await brandLockup.decode();
+      if (!brandLockup.naturalWidth || !brandLockup.naturalHeight) throw new Error('Zevo Pay wordmark unavailable');
       if (isQrisMethod) {
         if (!qrisCenterLogo) throw new Error('QRIS logo unavailable');
         await qrisCenterLogo.decode();
@@ -184,7 +189,7 @@ export default function Checkout() {
       brandedCanvas.height = BRANDED_QR_EXPORT_SIZE.height;
       const context = brandedCanvas.getContext('2d');
       if (!context) throw new Error('Canvas unavailable');
-      drawBrandedQrDownload(context, qrCanvas, qrisCenterLogo, currentHost);
+      drawBrandedQrDownload(context, qrCanvas, qrisCenterLogo, currentHost, brandLockup);
 
 
       const safeReference = info?.reference_code.replace(/[^a-zA-Z0-9_-]/g, '-') || 'payment';
@@ -204,19 +209,16 @@ export default function Checkout() {
   return <main className="checkout-page">
     <header className="checkout-header">
       <div className="checkout-header-brand">
-        <a className="checkout-brand" href="/cgs_payment_hub.html" aria-label="Beranda Zevo Pay">
-          <img className="checkout-brand-mark" src="/zevo-mark.svg" alt="" /><span className="checkout-brand-wordmark"><strong>Zevo<span> Pay</span></strong></span>
+        <a className="checkout-brand" href="/cgs_payment_hub.html" aria-label="Beranda Zevo Pay — Scan, Bayar, Selesai">
+          <img ref={brandLockupRef} className="checkout-brand-wordmark" src="/zevo-wordmark.png" alt="Zevo Pay · Scan • Bayar • Selesai" />
         </a>
-        <div className="checkout-header-tagline" aria-label="Pembayaran digital, terhubung dengan aman.">
-          <span>PEMBAYARAN DIGITAL.</span><strong>TERHUBUNG DENGAN AMAN.</strong>
-        </div>
       </div>
-      <span className="checkout-secure"><LockKeyhole size={14} /> PEMBAYARAN AMAN</span>
+      <span className="checkout-hub-badge"><ShieldCheck size={16} /> PAYMENT HUB</span>
     </header>
     <section className="checkout-card">
       <div className="checkout-topline">
         <span>{currentHost.toUpperCase()}</span>
-        <span className="checkout-topline-badge"><ShieldCheck size={13} /> PEMBAYARAN ZEVO PAY</span>
+        <span className="checkout-topline-badge"><LockKeyhole size={13} /> PEMBAYARAN AMAN</span>
       </div>
       {loading && !info ? <div className="checkout-loading"><RefreshCw size={19} className="spin" /><span>Memuat informasi pembayaran…</span></div>
         : error && !info ? <div className="checkout-error"><AlertTriangle size={20} /><strong>Pembayaran tidak tersedia</strong><span>{error}</span></div>
@@ -303,6 +305,7 @@ export default function Checkout() {
                     </span>}
                   </div>
                   <small className="checkout-qr-caption">{isQrisMethod ? 'Pindai kode QRIS dengan aplikasi pembayaran Anda.' : 'Pindai kode menggunakan aplikasi pembayaran yang didukung.'}</small>
+                  <div className="checkout-qr-callout" aria-hidden="true"><QrCode size={21} /><strong>SCAN UNTUK BAYAR</strong><ChevronRight size={22} /></div>
                   <button className="button button--secondary checkout-qr-download" type="button" onClick={() => { void downloadPaymentQr(); }}>
                     <Download size={15} /> Unduh QR
                   </button>
@@ -344,6 +347,6 @@ export default function Checkout() {
             {checkedAt && <div className="checkout-checked">Terakhir diperbarui {formatDate(checkedAt)}</div>}
           </> : null}
     </section>
-    <footer className="checkout-legal"><span>Zevo Pay</span><span>Pembayaran digital, terhubung dengan aman</span><span>Nomor referensi bukan bukti keberhasilan pembayaran</span></footer>
+    <footer className="checkout-legal"><span>{currentHost}</span><span>POWERED BY ZEVO PAY</span><span>Nomor referensi bukan bukti keberhasilan pembayaran</span></footer>
   </main>;
 }

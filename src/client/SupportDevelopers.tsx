@@ -204,11 +204,10 @@ export default function SupportDevelopers() {
       <div className="support-shell">
         <header className="support-header">
           <a className="support-brand" href="/cgs_payment_hub.html" aria-label="Kembali ke beranda Zevo Pay">
-            <img className="support-brand-logo" src="/zevo-mark.svg" alt="" />
-            <span className="support-brand-wordmark">Zevo<span> Pay</span></span>
+            <img className="support-brand-logo" src="/zevo-wordmark.png" alt="Zevo Pay · Scan • Bayar • Selesai" />
           </a>
           <div className="support-header-actions">
-            <span className="support-live"><i /> DUKUNGAN DIGITAL</span>
+            <span className="support-live"><ShieldCheck size={14} /> PAYMENT HUB</span>
             <a className="support-header-link" href="/cgs_payment_hub.html"><ArrowLeft className="support-icon-arrow" size={15} /> Pusat Pengembang</a>
           </div>
         </header>
@@ -364,7 +363,7 @@ export default function SupportDevelopers() {
                 <span className="support-flow-connector support-flow-connector--first" aria-hidden="true"><i /></span>
                 <div className="support-flow-hub">
                   <span className="support-flow-hub-core"><ShieldCheck size={21} /></span>
-                  <span className="support-flow-hub-copy"><small>PAYMENT HUB</small><strong>Zevo</strong><em>PAY</em></span>
+                  <span className="support-flow-hub-copy"><small>PAYMENT HUB</small><img src="/zevo-mark.svg" alt="" /></span>
                 </div>
                 <span className="support-flow-connector support-flow-connector--second" aria-hidden="true"><i /></span>
                 <div className="support-flow-node support-flow-node--provider">

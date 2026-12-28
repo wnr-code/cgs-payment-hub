@@ -327,9 +327,9 @@ function App() {
   const [isOnline, setIsOnline] = useState(() => navigator.onLine);
   const [theme, setTheme] = useState<'dark' | 'light'>(() => {
     try {
-      return window.localStorage.getItem('cgs-payment-hub-theme') === 'light' ? 'light' : 'dark';
+      return window.localStorage.getItem('zevo-pay-theme') === 'dark' ? 'dark' : 'light';
     } catch {
-      return 'dark';
+      return 'light';
     }
   });
   const [adminKey, setAdminKey] = useState('');
@@ -493,11 +493,11 @@ function App() {
 
   useEffect(() => {
     try {
-      window.localStorage.setItem('cgs-payment-hub-theme', theme);
+      window.localStorage.setItem('zevo-pay-theme', theme);
     } catch {
       // Theme preference is optional; the app remains usable when storage is disabled.
     }
-    document.querySelector('meta[name="theme-color"]')?.setAttribute('content', theme === 'light' ? '#f8fafc' : '#020617');
+    document.querySelector('meta[name="theme-color"]')?.setAttribute('content', theme === 'light' ? '#ffffff' : '#0b1f4a');
   }, [theme]);
 
   useEffect(() => {
@@ -1353,7 +1353,7 @@ function App() {
 
   return <div className="app-shell" data-theme={theme}>
     <aside className="sidebar">
-      <div className="brand-lockup"><div className="brand-mark"><img src="/zevo-mark.svg" alt="" /></div><div><strong>Zevo<span> Pay</span></strong><small>PAYMENT HUB</small></div></div>
+      <div className="brand-lockup"><img className="brand-lockup-wordmark" src="/zevo-wordmark.png" alt="Zevo Pay · Scan • Bayar • Selesai" /><span className="brand-hub-badge"><ShieldCheck size={13} /> PAYMENT HUB</span></div>
       <div className="workspace-switch"><span className="workspace-avatar">Z</span><span><strong>Zevo Workspace</strong><small>{new URL(currentCgsOrigin()).host}</small></span><ChevronDown size={15} /></div>
       <div className="nav-label">PRIMARY NAVIGATION</div>
       <nav className="main-nav" aria-label="Modul utama">

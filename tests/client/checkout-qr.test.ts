@@ -89,12 +89,25 @@ describe('checkout QR styling', () => {
 
     expect(scale).toHaveBeenCalledWith(2, 2);
     expect(fillRect).toHaveBeenCalledWith(0, 0, 864, 1152);
-    expect(drawImage).toHaveBeenCalledWith(qrCanvas, 105, 284, 654, 654);
+    expect(drawImage).toHaveBeenCalledWith(qrCanvas, 132, 313, 600, 600);
     expect(fillText).toHaveBeenCalledWith('ZEVO PAY', 424, 126);
-    expect(fillText).toHaveBeenCalledWith('PAYMENT HUB', 432, 222);
-    expect(fillText).toHaveBeenCalledWith('SCAN UNTUK BAYAR', 432, 1034.5);
+    expect(fillText).toHaveBeenCalledWith('Scan • Bayar • Selesai', 432, 174);
+    expect(fillText).toHaveBeenCalledWith('PAYMENT HUB', 449, 228);
+    expect(fillText).toHaveBeenCalledWith('SCAN UNTUK BAYAR', 440, 1022);
     expect(fillText).toHaveBeenCalledWith('pay.cgs.my.id', 432, 1107);
     expect(fillText).toHaveBeenCalledWith('POWERED BY ZEVO PAY', 432, 1133);
+  });
+
+  it('uses the supplied reference wordmark in branded QR exports', () => {
+    const { context, drawImage, fillText } = createMockCanvasContext();
+    const qrCanvas = { width: 600, height: 600 } as HTMLCanvasElement;
+    const wordmark = { naturalWidth: 660, naturalHeight: 160 } as HTMLImageElement;
+
+    drawBrandedQrDownload(context, qrCanvas, null, 'pay.zevo.biz.id', wordmark);
+
+    expect(drawImage).toHaveBeenCalledWith(wordmark, 172, 55, 520, 520 * (160 / 660));
+    expect(drawImage).toHaveBeenCalledWith(qrCanvas, 132, 313, 600, 600);
+    expect(fillText).not.toHaveBeenCalledWith('ZEVO PAY', 424, 126);
   });
 
   it('labels branded QR downloads with the domain currently serving checkout', () => {
