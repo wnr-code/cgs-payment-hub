@@ -274,6 +274,30 @@ describe('CGS Trakteer integration adapter', () => {
       expect.objectContaining({ display_name: 'Zevo Pay', support_message: '[CGSABC123DEFG]', is_private: true, is_anonym: true }),
       expect.objectContaining({ fetch: expect.any(Function) }),
     );
+    expect(trakteerApi.createPayment.mock.calls[0]?.[3]).not.toHaveProperty('guest_email');
+  });
+
+  it('uses the Zevo support email only for public Support provider sessions', async () => {
+    const method = await getSupportedTrakteerMethod('qris');
+    const plan = planTrakteerUnits(15_000, 5000, null);
+
+    await createTrakteerSession({
+      creatorUserId: 'creator-1',
+      paymentMethod: 'qris',
+      referenceCode: 'CGSSUPPORT1234',
+      phone: null,
+      cashtag: null,
+      requestedAmount: 15_000,
+      plan,
+      method,
+      publicSupport: true,
+    });
+
+    expect(trakteerApi.createPayment).toHaveBeenCalledWith(
+      'creator-1', 'qris', 3,
+      expect.objectContaining({ guest_email: 'cofee@zevo.biz.id', is_showing_email: false }),
+      expect.objectContaining({ fetch: expect.any(Function) }),
+    );
   });
 
   it('keeps the payer-facing QR amount separate from Trakteer transaction and fee-preview amounts', async () => {

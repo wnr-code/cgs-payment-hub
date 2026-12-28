@@ -1,4 +1,6 @@
 import { useRef, useState, type FormEvent } from 'react';
+import { useThemePreference } from './theme';
+import ThemeToggle from './ThemeToggle';
 import {
   AlertTriangle,
   ArrowLeft,
@@ -43,6 +45,7 @@ const platforms: Array<{ value: ReportPlatform; label: string }> = [
 ];
 
 export default function BugReport() {
+  const [theme, setTheme] = useThemePreference();
   const [type, setType] = useState<ReportType>('bug');
   const [title, setTitle] = useState('');
   const [description, setDescription] = useState('');
@@ -100,15 +103,18 @@ export default function BugReport() {
   const selectedCategory = categories.find((category) => category.value === type);
 
   return (
-    <main className="report-page">
+    <main className="report-page" data-theme={theme}>
       <div className="report-glow report-glow--top" aria-hidden="true" />
       <div className="report-glow report-glow--bottom" aria-hidden="true" />
       <div className="report-shell">
         <header className="report-header">
           <a className="report-brand" href="/cgs_payment_hub.html" aria-label="Kembali ke Zevo Pay">
-            <img className="report-brand-wordmark" src="/zevo-wordmark.png" alt="Zevo Pay · Scan • Bayar • Selesai" />
+            <img className="report-brand-wordmark" src={theme === 'dark' ? '/zevo-wordmark-dark.png' : '/zevo-wordmark.png'} alt="Zevo Pay · Scan • Bayar • Selesai" />
           </a>
-          <a className="report-back-link" href="/cgs_payment_hub.html"><ArrowLeft size={15} /> Kembali ke Developer Hub</a>
+          <div className="report-header-actions">
+            <ThemeToggle theme={theme} onToggle={() => setTheme((current) => current === 'dark' ? 'light' : 'dark')} />
+            <a className="report-back-link" href="/cgs_payment_hub.html"><ArrowLeft size={15} /> Kembali ke Developer Hub</a>
+          </div>
         </header>
 
         <section className="report-layout" aria-labelledby="report-title">

@@ -1,6 +1,8 @@
 import { useEffect, useMemo, useRef, useState, type FormEvent } from 'react';
 import { createSupportPaymentIntent } from './support-payment';
-import { getPaymentMethodBrand, PaymentMethodName } from './payment-method-brand';
+import { getPaymentMethodBrand, PaymentMethodLogo, PaymentMethodName } from './payment-method-brand';
+import { useThemePreference } from './theme';
+import ThemeToggle from './ThemeToggle';
 import { supportQuickUnitCounts } from './support-unit-options';
 import SupportAvailability from './SupportAvailability';
 import {
@@ -68,9 +70,11 @@ function supportPaymentMethodLabel(method: SupportPaymentMethod): string {
 }
 
 export default function SupportDevelopers() {
+  const [theme, setTheme] = useThemePreference();
   const [supportInfo, setSupportInfo] = useState<SupportInfo | null>(null);
   const [loadingInfo, setLoadingInfo] = useState(true);
   const [infoError, setInfoError] = useState('');
+  const [infoLoadAttempt, setInfoLoadAttempt] = useState(0);
   const [unitCount, setUnitCount] = useState(1);
   const [selectedPaymentMethodId, setSelectedPaymentMethodId] = useState('');
   const [methodPhone, setMethodPhone] = useState('');
@@ -82,6 +86,8 @@ export default function SupportDevelopers() {
 
   useEffect(() => {
     let mounted = true;
+    setLoadingInfo(true);
+    setInfoError('');
     void fetch('/api/v1/public/support/info', { cache: 'no-store', credentials: 'same-origin' })
       .then(async (response) => {
         const payload = await response.json() as SupportInfo;
@@ -106,11 +112,11 @@ export default function SupportDevelopers() {
         }
       })
       .catch(() => {
-        if (mounted) setInfoError('Informasi pembayaran belum dapat dimuat. Silakan muat ulang halaman atau coba lagi nanti.');
+        if (mounted) setInfoError('Informasi pembayaran belum dapat dimuat. Periksa koneksi Anda lalu coba lagi.');
       })
       .finally(() => { if (mounted) setLoadingInfo(false); });
     return () => { mounted = false; };
-  }, []);
+  }, [infoLoadAttempt]);
 
   const selectedPaymentMethod = supportInfo?.payment_methods.find((method) => method.id === selectedPaymentMethodId) ?? null;
   const defaultPaymentMethod = supportInfo
@@ -197,17 +203,18 @@ export default function SupportDevelopers() {
   }
 
   return (
-    <main className="support-page">
+    <main className="support-page" data-theme={theme}>
       <div className="support-ambient support-ambient--one" aria-hidden="true" />
       <div className="support-ambient support-ambient--two" aria-hidden="true" />
 
       <div className="support-shell">
         <header className="support-header">
           <a className="support-brand" href="/cgs_payment_hub.html" aria-label="Kembali ke beranda Zevo Pay">
-            <img className="support-brand-logo" src="/zevo-wordmark.png" alt="Zevo Pay · Scan • Bayar • Selesai" />
+            <img className="support-brand-logo" src={theme === 'dark' ? '/zevo-wordmark-dark.png' : '/zevo-wordmark.png'} alt="Zevo Pay · Scan • Bayar • Selesai" />
           </a>
           <div className="support-header-actions">
             <span className="support-live"><ShieldCheck size={14} /> PAYMENT HUB</span>
+            <ThemeToggle theme={theme} onToggle={() => setTheme((current) => current === 'dark' ? 'light' : 'dark')} />
             <a className="support-header-link" href="/cgs_payment_hub.html"><ArrowLeft className="support-icon-arrow" size={15} /> Pusat Pengembang</a>
           </div>
         </header>
@@ -253,7 +260,7 @@ export default function SupportDevelopers() {
                   </button>
                 </div>
                 {quickUnits.length > 1 && <div className="support-quick-amounts" aria-label="Pilih jumlah unit dukungan">
-                  {quickUnits.map((units) => <button type="button" key={units} className={unitCount === units ? 'support-quick-amount support-quick-amount--active' : 'support-quick-amount'} onClick={() => changeUnits(units)}>{units} unit</button>)}
+                  {quickUnits.map((units) => <button type="button" key={units} className={unitCount === units ? 'support-quick-amount support-quick-amount--active' : 'support-quick-amount'} onClick={() => changeUnits(units)} aria-pressed={unitCount === units}>{units} unit</button>)}
                 </div>}
               </div>
 
@@ -276,6 +283,12 @@ export default function SupportDevelopers() {
                       aria-pressed={selected}
                       aria-label={`${supportPaymentMethodLabel(method)}, ${statusLabel}`}
                     >
+                      <PaymentMethodLogo
+                        methodId={method.id}
+                        label={supportPaymentMethodLabel(method)}
+                        groupLabel={method.group_label}
+                        className={`support-method-option-brand support-method-option-brand--${brand.key}`}
+                      />
                       <span className="support-method-option-copy">
                         <strong><PaymentMethodName methodId={method.id} label={supportPaymentMethodLabel(method)} groupLabel={method.group_label} className="support-method-option-name" /></strong>
                         <small>Diproses melalui Trakteer</small>
@@ -331,7 +344,13 @@ export default function SupportDevelopers() {
                 <small>Cashtag hanya digunakan jika diperlukan oleh metode pembayaran yang dipilih.</small>
               </label>}
 
-              {(infoError || createError) && <div className="support-form-alert" role="alert"><CircleHelp className="support-icon-pulse" size={15} /><span>{infoError || createError}</span></div>}
+              {(infoError || createError) && <div className={`support-form-alert ${infoError ? 'support-form-alert--retry' : ''}`} role="alert">
+                <CircleHelp className="support-icon-pulse" size={15} />
+                <span>{infoError || createError}</span>
+                {infoError && <button type="button" onClick={() => setInfoLoadAttempt((attempt) => attempt + 1)} disabled={loadingInfo}>
+                  {loadingInfo ? <><RefreshCw size={13} className="support-spin" /><span>Memuat…</span></> : 'Coba lagi'}
+                </button>}
+              </div>}
               {createNotice && <div className="support-form-notice" role="status"><Check className="support-icon-pulse" size={15} /><span>{createNotice}</span></div>}
 
               <button className="support-primary-cta" type="submit" disabled={!supportInfo || loadingInfo || Boolean(infoError) || !selectedPaymentMethodReady || creating}>

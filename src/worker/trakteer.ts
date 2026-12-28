@@ -28,6 +28,7 @@ const TRUSTED_EXTERNAL_GATEWAY_HOSTS = new Set(['checkout.xendit.co', 'app.midtr
 const REDIRECT_STATUSES = new Set([301, 302, 303, 307, 308]);
 const MAX_UPSTREAM_REDIRECTS = 3;
 const MAX_PAYMENT_AMOUNT = 10_000_000;
+const PUBLIC_SUPPORT_GUEST_EMAIL = 'cofee@zevo.biz.id';
 
 type GuardedFetchFailure =
   | 'untrusted_initial_host'
@@ -591,6 +592,7 @@ export async function createTrakteerSession(
 ): Promise<TrakteerPaymentInstructions> {
   const config: TrakteerCreatePaymentConfig = {
     display_name: 'Zevo Pay',
+    ...(input.publicSupport ? { guest_email: PUBLIC_SUPPORT_GUEST_EMAIL } : {}),
     is_anonym: true,
     is_private: true,
     is_showing_email: false,
