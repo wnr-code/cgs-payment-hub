@@ -106,8 +106,7 @@ export default function BugReport() {
       <div className="report-shell">
         <header className="report-header">
           <a className="report-brand" href="/cgs_payment_hub.html" aria-label="Kembali ke Zevo Pay">
-            <span className="report-brand-mark"><img src="/zevo-mark.svg" alt="" /></span>
-            <span className="report-brand-copy"><strong>Zevo<span> Pay</span></strong><small>DEVELOPER REPORTS</small></span>
+            <img className="report-brand-wordmark" src="/zevo-wordmark.png" alt="Zevo Pay · Scan • Bayar • Selesai" />
           </a>
           <a className="report-back-link" href="/cgs_payment_hub.html"><ArrowLeft size={15} /> Kembali ke Developer Hub</a>
         </header>

@@ -5,7 +5,7 @@ export type QrModuleMatrix = readonly (readonly boolean[])[];
 
 type FinderPosition = { x: number; y: number };
 
-const NAVY = '#111a32';
+const NAVY = '#0b1f4a';
 const BLUE = '#155eef';
 const WHITE = '#ffffff';
 const QUIET_ZONE_MODULES = 4;
@@ -148,6 +148,34 @@ export function drawModernQr(context: CanvasRenderingContext2D, matrix: QrModule
   context.restore();
 }
 
+function drawCornerRibbons(context: CanvasRenderingContext2D, width: number, height: number) {
+  const primary = width * .161;
+  const secondary = width * .23;
+  const drawTriangle = (points: Array<[number, number]>, fillStyle: CanvasGradient | string, opacity = 1) => {
+    context.globalAlpha = opacity;
+    context.fillStyle = fillStyle;
+    context.beginPath();
+    context.moveTo(points[0][0], points[0][1]);
+    for (const [x, y] of points.slice(1)) context.lineTo(x, y);
+    context.closePath();
+    context.fill();
+  };
+
+  context.save();
+  drawTriangle([[0, 0], [secondary, 0], [0, secondary]], '#a9d5fb', .65);
+  const topGradient = context.createLinearGradient(0, 0, primary, primary);
+  topGradient.addColorStop(0, '#155eef');
+  topGradient.addColorStop(1, '#08c1e4');
+  drawTriangle([[0, 0], [primary, 0], [0, primary]], topGradient);
+
+  drawTriangle([[width, height], [width - secondary, height], [width, height - secondary]], '#a9d5fb', .65);
+  const bottomGradient = context.createLinearGradient(width, height, width - primary, height - primary);
+  bottomGradient.addColorStop(0, '#155eef');
+  bottomGradient.addColorStop(1, '#08c1e4');
+  drawTriangle([[width, height], [width - primary, height], [width, height - primary]], bottomGradient);
+  context.restore();
+}
+
 function drawCircuitDecor(context: CanvasRenderingContext2D) {
   const routes: Array<Array<[number, number]>> = [
     [[524, 0], [524, 29], [610, 29], [642, 0]],
@@ -160,9 +188,9 @@ function drawCircuitDecor(context: CanvasRenderingContext2D) {
   const nodes: Array<[number, number]> = [[524, 0], [642, 0], [802, 171], [864, 214], [0, 882], [218, 1058], [161, 1152]];
 
   context.save();
-  context.strokeStyle = 'rgba(84, 112, 148, .16)';
-  context.fillStyle = 'rgba(84, 112, 148, .22)';
-  context.lineWidth = 1.2;
+  context.strokeStyle = 'rgba(119, 174, 226, .38)';
+  context.fillStyle = 'rgba(22, 143, 231, .6)';
+  context.lineWidth = 1.5;
   for (const route of routes) {
     context.beginPath();
     context.moveTo(route[0][0], route[0][1]);
@@ -203,34 +231,75 @@ function drawZevoMark(context: CanvasRenderingContext2D, x: number, y: number) {
   context.restore();
 }
 
-function drawBrandHeader(context: CanvasRenderingContext2D) {
-  const centerX = DOWNLOAD_LAYOUT.width / 2;
-  const brandText = 'ZEVO PAY';
-  const markSize = 48;
-  const brandGap = 16;
-  context.font = '800 64px Arial, sans-serif';
-  const brandWidth = context.measureText(brandText).width;
-  const lockupX = centerX - (markSize + brandGap + brandWidth) / 2;
-  drawZevoMark(context, lockupX, 98);
-  context.fillStyle = '#111a32';
-  context.textAlign = 'left';
-  context.textBaseline = 'middle';
-  context.fillText(brandText, lockupX + markSize + brandGap, 126);
-
-  const badgeWidth = 176;
-  const badgeHeight = 32;
+function drawPaymentHubBadge(context: CanvasRenderingContext2D, centerX: number) {
+  const badgeWidth = 246;
+  const badgeHeight = 46;
   const badgeX = centerX - badgeWidth / 2;
-  const badgeY = 206;
+  const badgeY = 205;
   const badgeGradient = context.createLinearGradient(badgeX, badgeY, badgeX + badgeWidth, badgeY);
-  badgeGradient.addColorStop(0, '#144ef0');
-  badgeGradient.addColorStop(1, '#10bfe7');
+  badgeGradient.addColorStop(0, '#155eef');
+  badgeGradient.addColorStop(1, '#08bde0');
   context.fillStyle = badgeGradient;
   fillRoundedRect(context, badgeX, badgeY, badgeWidth, badgeHeight, badgeHeight / 2);
-  context.fillStyle = '#fff';
+
+  const shieldX = badgeX + 43;
+  const shieldY = badgeY + badgeHeight / 2;
+  context.save();
+  context.fillStyle = WHITE;
+  context.beginPath();
+  context.moveTo(shieldX, shieldY - 11);
+  context.lineTo(shieldX + 10, shieldY - 7);
+  context.lineTo(shieldX + 10, shieldY + 2);
+  context.quadraticCurveTo(shieldX + 7, shieldY + 8, shieldX, shieldY + 12);
+  context.quadraticCurveTo(shieldX - 7, shieldY + 8, shieldX - 10, shieldY + 2);
+  context.lineTo(shieldX - 10, shieldY - 7);
+  context.closePath();
+  context.fill();
+  context.strokeStyle = '#155eef';
+  context.lineWidth = 2;
+  context.lineCap = 'round';
+  context.lineJoin = 'round';
+  context.beginPath();
+  context.moveTo(shieldX - 4, shieldY);
+  context.lineTo(shieldX - 1, shieldY + 3);
+  context.lineTo(shieldX + 5, shieldY - 4);
+  context.stroke();
+  context.restore();
+
+  context.fillStyle = WHITE;
   context.font = '700 16px Arial, sans-serif';
   context.textAlign = 'center';
   context.textBaseline = 'middle';
-  context.fillText('PAYMENT HUB', centerX, badgeY + badgeHeight / 2);
+  context.fillText('PAYMENT HUB', centerX + 17, shieldY);
+}
+
+function drawBrandHeader(context: CanvasRenderingContext2D, brandLockup: HTMLImageElement | null) {
+  const centerX = DOWNLOAD_LAYOUT.width / 2;
+  const lockupWidth = 520;
+  const lockupHeight = lockupWidth * (160 / 660);
+  const lockupX = centerX - lockupWidth / 2;
+  const lockupY = 55;
+
+  if (brandLockup?.naturalWidth && brandLockup.naturalHeight) {
+    context.drawImage(brandLockup, lockupX, lockupY, lockupWidth, lockupHeight);
+  } else {
+    const markSize = 48;
+    const brandText = 'ZEVO PAY';
+    context.font = '800 64px Arial, sans-serif';
+    const brandWidth = context.measureText(brandText).width;
+    const fallbackX = centerX - (markSize + 16 + brandWidth) / 2;
+    drawZevoMark(context, fallbackX, 98);
+    context.fillStyle = '#0c1f4b';
+    context.textAlign = 'left';
+    context.textBaseline = 'middle';
+    context.fillText(brandText, fallbackX + markSize + 16, 126);
+    context.fillStyle = '#536582';
+    context.font = 'italic 600 20px Arial, sans-serif';
+    context.textAlign = 'center';
+    context.fillText('Scan • Bayar • Selesai', centerX, 174);
+  }
+
+  drawPaymentHubBadge(context, centerX);
 }
 
 function drawCornerAccents(context: CanvasRenderingContext2D, width: number, height: number) {
@@ -244,10 +313,8 @@ function drawCornerAccents(context: CanvasRenderingContext2D, width: number, hei
   context.shadowColor = 'rgba(22, 200, 230, .48)';
   context.shadowBlur = 6;
   context.beginPath();
-  context.moveTo(inset, inset + corner); context.lineTo(inset, inset); context.lineTo(inset + corner, inset);
   context.moveTo(width - inset - corner, inset); context.lineTo(width - inset, inset); context.lineTo(width - inset, inset + corner);
   context.moveTo(inset, height - inset - corner); context.lineTo(inset, height - inset); context.lineTo(inset + corner, height - inset);
-  context.moveTo(width - inset - corner, height - inset); context.lineTo(width - inset, height - inset); context.lineTo(width - inset, height - inset - corner);
   context.stroke();
   context.restore();
 }
@@ -257,6 +324,7 @@ export function drawBrandedQrDownload(
   qrCanvas: HTMLCanvasElement,
   centerLogo: HTMLImageElement | null,
   hostname = 'pay.cgs.my.id',
+  brandLockup: HTMLImageElement | null = null,
 ) {
   const width = DOWNLOAD_LAYOUT.width;
   const height = DOWNLOAD_LAYOUT.height;
@@ -268,8 +336,9 @@ export function drawBrandedQrDownload(
   background.addColorStop(1, '#f4f8fd');
   context.fillStyle = background;
   context.fillRect(0, 0, width, height);
+  drawCornerRibbons(context, width, height);
   drawCircuitDecor(context);
-  drawBrandHeader(context);
+  drawBrandHeader(context, brandLockup);
 
   const card = { x: 87, y: 273, width: 690, height: 682, radius: 36 };
   context.save();
@@ -286,9 +355,9 @@ export function drawBrandedQrDownload(
   context.stroke();
   context.restore();
 
-  const qrSize = 654;
+  const qrSize = 600;
   const qrX = (width - qrSize) / 2;
-  const qrY = 284;
+  const qrY = 313;
   const previousSmoothing = context.imageSmoothingEnabled;
   context.imageSmoothingEnabled = false;
   context.drawImage(qrCanvas, qrX, qrY, qrSize, qrSize);
@@ -324,27 +393,60 @@ export function drawBrandedQrDownload(
     context.restore();
   }
 
-  const cta = { x: 163, y: 989, width: 538, height: 91, radius: 46 };
+  const cta = { x: 158, y: 978, width: 548, height: 88, radius: 44 };
   context.save();
   context.shadowColor = 'rgba(19, 93, 236, .2)';
   context.shadowBlur = 14;
   context.shadowOffsetY = 5;
   const ctaGradient = context.createLinearGradient(cta.x, cta.y, cta.x + cta.width, cta.y);
-  ctaGradient.addColorStop(0, '#164ce9');
+  ctaGradient.addColorStop(0, '#155eef');
   ctaGradient.addColorStop(.62, '#087de9');
-  ctaGradient.addColorStop(1, '#10c5e8');
+  ctaGradient.addColorStop(1, '#09bfe3');
   context.fillStyle = ctaGradient;
   fillRoundedRect(context, cta.x, cta.y, cta.width, cta.height, cta.radius);
   context.restore();
-  context.strokeStyle = 'rgba(255, 255, 255, .7)';
+  context.strokeStyle = 'rgba(255, 255, 255, .72)';
   context.lineWidth = 1.5;
   roundedRectPath(context, cta.x, cta.y, cta.width, cta.height, cta.radius);
   context.stroke();
-  context.fillStyle = '#ffffff';
-  context.font = '800 36px Arial, sans-serif';
+
+  const scanX = cta.x + 61;
+  const scanY = cta.y + cta.height / 2;
+  context.save();
+  context.strokeStyle = WHITE;
+  context.lineWidth = 3.5;
+  context.lineCap = 'round';
+  context.lineJoin = 'round';
+  context.beginPath();
+  context.moveTo(scanX - 18, scanY - 18); context.lineTo(scanX - 18, scanY - 8);
+  context.moveTo(scanX - 18, scanY - 18); context.lineTo(scanX - 8, scanY - 18);
+  context.moveTo(scanX + 8, scanY - 18); context.lineTo(scanX + 18, scanY - 18);
+  context.moveTo(scanX + 18, scanY - 18); context.lineTo(scanX + 18, scanY - 8);
+  context.moveTo(scanX - 18, scanY + 8); context.lineTo(scanX - 18, scanY + 18);
+  context.moveTo(scanX - 18, scanY + 18); context.lineTo(scanX - 8, scanY + 18);
+  context.moveTo(scanX + 8, scanY + 18); context.lineTo(scanX + 18, scanY + 18);
+  context.moveTo(scanX + 18, scanY + 8); context.lineTo(scanX + 18, scanY + 18);
+  context.moveTo(scanX - 9, scanY - 2); context.lineTo(scanX + 9, scanY - 2);
+  context.moveTo(scanX - 9, scanY + 5); context.lineTo(scanX + 5, scanY + 5);
+  context.stroke();
+  context.restore();
+
+  context.fillStyle = WHITE;
+  context.font = '800 34px Arial, sans-serif';
   context.textAlign = 'center';
   context.textBaseline = 'middle';
-  context.fillText('SCAN UNTUK BAYAR', width / 2, cta.y + cta.height / 2);
+  context.fillText('SCAN UNTUK BAYAR', width / 2 + 8, cta.y + cta.height / 2);
+  context.save();
+  context.strokeStyle = WHITE;
+  context.lineWidth = 4;
+  context.lineCap = 'round';
+  context.lineJoin = 'round';
+  context.beginPath();
+  context.moveTo(cta.x + cta.width - 54, scanY - 12);
+  context.lineTo(cta.x + cta.width - 42, scanY);
+  context.lineTo(cta.x + cta.width - 54, scanY + 12);
+  context.stroke();
+  context.restore();
 
   context.fillStyle = '#17223c';
   context.font = '500 18px Arial, sans-serif';

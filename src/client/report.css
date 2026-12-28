@@ -153,3 +153,88 @@ button, input, textarea, select { font: inherit; }
 @media (prefers-reduced-motion: reduce) {
   *, *::before, *::after { scroll-behavior: auto !important; animation-duration: .01ms !important; animation-iteration-count: 1 !important; transition-duration: .01ms !important; }
 }
+
+/* Reference-aligned Zevo Pay brand: bright paper, blue/cyan action, circuit accents. */
+.report-page {
+  --report-bg: #ffffff;
+  --report-panel: #ffffff;
+  --report-line: rgba(21, 94, 239, .14);
+  --report-text: #0b1f4a;
+  --report-muted: #536582;
+  --report-dim: #7586a1;
+  --report-mint: #155eef;
+  --report-teal: #08bde0;
+  --report-blue: #2285ee;
+  --report-warm: #98640c;
+  color: var(--report-text);
+  background:
+    radial-gradient(ellipse at 75% 4%, rgba(60, 168, 244, .1), transparent 37%),
+    radial-gradient(ellipse at 4% 72%, rgba(8, 189, 224, .07), transparent 35%),
+    linear-gradient(180deg, #ffffff 0%, #fbfdff 58%, #f4f9ff 100%);
+}
+.report-page::before {
+  opacity: .38;
+  background-image: linear-gradient(rgba(21, 94, 239, .04) 1px, transparent 1px), linear-gradient(90deg, rgba(21, 94, 239, .04) 1px, transparent 1px);
+  mask-image: linear-gradient(to bottom, #000, transparent 82%);
+}
+.report-glow--top { background: rgba(34, 168, 238, .1); }
+.report-glow--bottom { background: rgba(21, 94, 239, .07); }
+.report-header { border-bottom-color: rgba(21, 54, 101, .12); }
+.report-brand { min-width: 0; }
+.report-brand-wordmark { display: block; width: min(228px, 52vw); height: auto; object-fit: contain; }
+.report-back-link { color: #355273; }
+.report-back-link:hover { color: #155eef; }
+.report-eyebrow { color: #155eef; }
+.report-eyebrow > span { background: linear-gradient(90deg, #155eef, #08bde0); box-shadow: none; }
+.report-intro h1 { color: #0b1f4a; }
+.report-intro h1 em { color: #155eef; }
+.report-lede { color: #536582; }
+.report-intro-card { border-color: rgba(21, 94, 239, .13); background: linear-gradient(120deg, #ffffff, #f6faff); }
+.report-intro-card--security { border-color: rgba(154, 101, 11, .16); }
+.report-intro-icon { border-color: rgba(21, 94, 239, .17); color: #155eef; background: #eef6ff; }
+.report-intro-card--security .report-intro-icon { border-color: rgba(154, 101, 11, .19); color: #98640c; background: #fff9ed; }
+.report-intro-card strong { color: #183457; }
+.report-intro-card p, .report-route-note { color: #647792; }
+.report-route-note svg { color: #155eef; }
+.report-card { border-color: rgba(21, 94, 239, .14); background: #ffffff; box-shadow: 0 24px 68px rgba(24, 74, 139, .09), inset 0 1px #fff; }
+.report-card-heading { border-bottom-color: rgba(21, 54, 101, .1); }
+.report-card-icon { border-color: rgba(21, 94, 239, .16); color: #155eef; background: linear-gradient(145deg, #eef6ff, #eafcff); }
+.report-card-heading > div:last-child > span { color: #155eef; }
+.report-card-heading h2 { color: #0b1f4a; }
+.report-field > span { color: #304a6d; }
+.report-field > span b { color: #c2413b; }
+.report-field > span i { color: #72839b; }
+.report-field input, .report-field textarea, .report-field select {
+  border-color: rgba(21, 54, 101, .16);
+  color: #0b1f4a;
+  background: #ffffff;
+}
+.report-field input::placeholder, .report-field textarea::placeholder { color: #8796aa; }
+.report-field select { color-scheme: light; }
+.report-field input:hover, .report-field textarea:hover, .report-field select:hover { border-color: rgba(21, 94, 239, .28); }
+.report-field input:focus, .report-field textarea:focus, .report-field select:focus { border-color: rgba(21, 94, 239, .55); background: #ffffff; box-shadow: 0 0 0 3px rgba(21, 94, 239, .08); }
+.report-field > small { color: #70819a; }
+.report-disclosure { border-color: rgba(21, 94, 239, .14); color: #155eef; background: #f0f7ff; }
+.report-disclosure p { color: #536582; }
+.report-feedback { border-color: rgba(154, 101, 11, .2); color: #76551a; background: #fffaf0; }
+.report-feedback--success { border-color: rgba(4, 120, 87, .2); color: #176443; background: #effaf5; }
+.report-submit {
+  border-color: rgba(255, 255, 255, .72);
+  color: #ffffff;
+  background: linear-gradient(105deg, #155eef 0%, #0b80eb 58%, #08bde0 100%);
+  box-shadow: 0 11px 28px rgba(21, 94, 239, .2), inset 0 1px rgba(255,255,255,.38);
+}
+.report-submit:hover:not(:disabled) { box-shadow: 0 15px 34px rgba(21, 94, 239, .26), inset 0 1px rgba(255,255,255,.52); }
+.report-submit-note { color: #647792; }
+.report-submit-note svg { color: #155eef; }
+.report-footer { border-top-color: rgba(21, 54, 101, .12); color: #647792; }
+.report-footer strong { color: #0b1f4a; }
+.report-footer strong span { color: #155eef; }
+.report-footer i { color: #9aa9bd; }
+.report-footer svg { color: #155eef; }
+
+.report-brand { padding: 2px 5px; border-radius: 6px; background: #ffffff; }
+
+@media (max-width: 520px) {
+  .report-brand-wordmark { width: min(194px, 51vw); }
+}

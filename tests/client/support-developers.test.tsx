@@ -34,7 +34,7 @@ describe('public Support page copy', () => {
     expect(visualMarkup).toContain('Trakteer');
     expect(visualMarkup).toContain('QRIS');
     expect(visualMarkup).toContain('Konfirmasi kembali ke Zevo Pay');
-    expect(visualMarkup).not.toContain('<img');
+    expect(visualMarkup).toContain('src="/zevo-mark.svg"');
     expect(visualMarkup).not.toContain('support-logo-fragment');
   });
 });
