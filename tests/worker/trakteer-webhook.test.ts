@@ -27,6 +27,7 @@ interface FakePayment {
   requested_amount: number;
   currency: string;
   status: string;
+  cancelled_at: string | null;
   checkout_token_hash: string;
   expires_at: string;
   created_at: string;
@@ -55,6 +56,7 @@ function makePayment(overrides: Partial<FakePayment> = {}): FakePayment {
     requested_amount: 15_000,
     currency: 'IDR',
     status: 'PENDING',
+    cancelled_at: null,
     checkout_token_hash: 'hash',
     expires_at: new Date(Date.now() + 60 * 60 * 1000).toISOString(),
     created_at: new Date().toISOString(),
@@ -94,7 +96,7 @@ function databaseFor(ciphertext: string, payment = makePayment()) {
   const events = new Map<string, Record<string, unknown>>();
   const deliveries: Array<Record<string, unknown>> = [];
   const auditActions: string[] = [];
-  const state = { payment, orderStatus: 'PENDING', events, deliveries, auditActions };
+  const state = { payment, orderStatus: payment.status === 'CANCELLED' ? 'CANCELLED' : 'PENDING', events, deliveries, auditActions };
 
   let batchTail = Promise.resolve();
   const database = {
@@ -143,10 +145,10 @@ function databaseFor(ciphertext: string, payment = makePayment()) {
               state.payment.id === bindings[14] &&
               state.payment.provider_account_id === bindings[15] &&
               state.payment.reference_code === bindings[16] &&
-              state.payment.status === 'PENDING' &&
               state.payment.amount === bindings[17] &&
               state.payment.currency === bindings[18] &&
-              state.payment.expires_at > String(bindings[19])
+              ((state.payment.status === 'PENDING' && state.payment.expires_at > String(bindings[19])) ||
+                (state.payment.status === 'CANCELLED' && Boolean(state.payment.cancelled_at)))
             );
             if (!events.has(eventKey) && acceptedGuardPassed) {
               const disposition = accepted ? 'ACCEPTED' : String(bindings[11]);
@@ -169,13 +171,14 @@ function databaseFor(ciphertext: string, payment = makePayment()) {
           } else if (sql.includes('UPDATE payments')) {
             const eventRowId = String(bindings[3]);
             const event = [...events.values()].find((candidate) => candidate.id === eventRowId);
-            if (event && state.payment.status === 'PENDING' &&
+            const eligibleState = (state.payment.status === 'PENDING' && state.payment.expires_at > String(bindings[11])) ||
+              (state.payment.status === 'CANCELLED' && Boolean(state.payment.cancelled_at));
+            if (event && eligibleState &&
                 bindings[6] === state.payment.id &&
                 bindings[7] === state.payment.provider_account_id &&
                 bindings[8] === state.payment.reference_code &&
                 bindings[9] === state.payment.amount &&
-                bindings[10] === state.payment.currency &&
-                state.payment.expires_at > String(bindings[11])) {
+                bindings[10] === state.payment.currency) {
               state.payment.status = 'PAID';
               state.payment.provider_reference = String(bindings[1]);
               state.payment.provider_event_id = String(bindings[2]);
@@ -183,7 +186,8 @@ function databaseFor(ciphertext: string, payment = makePayment()) {
               state.payment.paid_at = String(bindings[4]);
             }
           } else if (sql.includes('UPDATE orders')) {
-            if (bindings[2] === state.payment.order_id && state.payment.status === 'PAID') state.orderStatus = 'PAID';
+            if (bindings[2] === state.payment.order_id && state.payment.status === 'PAID' &&
+                ['PENDING', 'CANCELLED'].includes(state.orderStatus)) state.orderStatus = 'PAID';
           } else if (sql.includes('INSERT INTO webhook_deliveries')) {
             deliveries.push({
               id: bindings[0], payment_id: bindings[2], payment_event_id: bindings[3], payload_json: bindings[5],
@@ -462,6 +466,91 @@ describe('Trakteer webhook authentication and settlement policy', () => {
       gateway: 'midtrans',
     });
     expect(state.auditActions).toContain('payment.paid_verified');
+  });
+
+  it('reconciles an authenticated provider PAID event after manual cancellation and notifies the app', async () => {
+    const payment = makePayment({
+      status: 'CANCELLED',
+      cancelled_at: new Date(Date.now() - 5 * 60 * 1000).toISOString(),
+      expires_at: new Date(Date.now() - 60 * 1000).toISOString(),
+    });
+    const { database, state, queries } = databaseFor('unused', payment);
+    const env = { 'bin-pay': database, TRAKTEER_WEBHOOK_TOKEN: nativeToken } as unknown as Env;
+    const { context, pending } = executionContext();
+
+    const response = await handleTrakteerWebhook(
+      nativeTestRequest(nativeToken), env, context, 'req_cancelled_late_paid',
+    );
+    await Promise.all(pending);
+    const payload = await response.json();
+
+    expect(response.status).toBe(200);
+    expect(payload).toMatchObject({
+      received: true,
+      verified: true,
+      payment_id: payment.id,
+      order_id: payment.order_id,
+      status: 'PAID',
+      webhook_queued: true,
+    });
+    expect(state.payment).toMatchObject({ status: 'PAID', cancelled_at: payment.cancelled_at });
+    expect(state.orderStatus).toBe('PAID');
+    expect([...state.events.values()]).toEqual([
+      expect.objectContaining({ payment_id: payment.id, disposition: 'ACCEPTED', auth_verified: 1, amount: payment.amount }),
+    ]);
+    expect(state.deliveries).toHaveLength(1);
+    expect(JSON.parse(String(state.deliveries[0]?.payload_json))).toMatchObject({
+      event: 'payment.paid',
+      data: { payment_id: payment.id, status: 'PAID', amount: payment.amount, currency: 'IDR' },
+    });
+    expect(queries.some(({ sql }) => sql.includes("p.status = 'CANCELLED' AND p.cancelled_at IS NOT NULL"))).toBe(true);
+    expect(state.auditActions).toContain('payment.paid_verified');
+  });
+
+  it.each([
+    { status: 'CANCELLED', cancelled_at: null },
+    { status: 'EXPIRED', cancelled_at: null },
+  ])('does not reconcile $status without a tracked manual cancellation', async ({ status, cancelled_at }) => {
+    const { database, state } = databaseFor('unused', makePayment({
+      status,
+      cancelled_at,
+      expires_at: new Date(Date.now() - 60 * 1000).toISOString(),
+    }));
+    const env = { 'bin-pay': database, TRAKTEER_WEBHOOK_TOKEN: nativeToken } as unknown as Env;
+
+    const response = await handleTrakteerWebhook(
+      nativeTestRequest(nativeToken), env, executionContext().context, `req_${status.toLowerCase()}_not_reconciled`,
+    );
+
+    expect(response.status).toBe(200);
+    expect(await response.json()).toMatchObject({ accepted: false, disposition: 'PAYMENT_NOT_PENDING' });
+    expect(state.payment.status).toBe(status);
+    expect(state.deliveries).toHaveLength(0);
+    expect([...state.events.values()]).toEqual([
+      expect.objectContaining({ disposition: 'PAYMENT_NOT_PENDING' }),
+    ]);
+  });
+
+  it.each([
+    { changes: { price: 15_500 }, disposition: 'AMOUNT_MISMATCH' },
+    { changes: { currency: 'USD' }, disposition: 'CURRENCY_MISMATCH' },
+  ])('still rejects a $disposition callback after manual cancellation when values do not match', async ({ changes, disposition }) => {
+    const payment = makePayment({
+      status: 'CANCELLED',
+      cancelled_at: new Date(Date.now() - 5 * 60 * 1000).toISOString(),
+      expires_at: new Date(Date.now() - 60 * 1000).toISOString(),
+    });
+    const { database, state } = databaseFor('unused', payment);
+    const env = { 'bin-pay': database, TRAKTEER_WEBHOOK_TOKEN: nativeToken } as unknown as Env;
+
+    const response = await handleTrakteerWebhook(
+      nativeTestRequest(nativeToken, changes), env, executionContext().context, `req_cancelled_${disposition.toLowerCase()}`,
+    );
+
+    expect(response.status).toBe(200);
+    expect(await response.json()).toMatchObject({ accepted: false, disposition });
+    expect(state.payment.status).toBe('CANCELLED');
+    expect(state.deliveries).toHaveLength(0);
   });
 
   it('does not settle from net_amount when documented gross price differs from the CGS billed amount', async () => {

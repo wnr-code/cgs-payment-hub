@@ -41,6 +41,7 @@ export interface PaymentRow {
   requested_amount?: number | null;
   currency: string;
   status: string;
+  cancelled_at?: string | null;
   checkout_token_hash: string;
   expires_at: string;
   created_at: string;

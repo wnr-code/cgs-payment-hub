@@ -377,6 +377,66 @@ curl --fail-with-body https://pay.cgs.my.id/api/v1/orders/<ORDER_ID>/status \
 
 Status dari redirect, query string, screenshot, atau aplikasi klien tidak membuktikan pembayaran. Gunakan callback terverifikasi atau endpoint status.
 
+### Batalkan pembayaran
+
+#### Kegunaan dan alur yang disarankan
+
+Gunakan cancel ketika backend memutuskan **payment attempt** tidak lagi boleh diteruskan, misalnya pelanggan membatalkan pesanan sebelum pembayaran terkonfirmasi, stok/slot sudah tidak tersedia, atau aplikasi mengganti attempt yang masih `PENDING`. Panggil endpoint dari backend setelah memeriksa hak pelanggan dan status order; jangan kirim API key ke browser, PWA, APK, atau aplikasi mobile.
+
+Setelah menerima `200`, hentikan alur checkout Zevo Pay untuk attempt tersebut dan tandai attempt sebagai `CANCELLED` di sistem aplikasi. Pelepasan stok/reservasi dan pembatalan order adalah aturan bisnis aplikasi Anda sendiri. Jangan gunakan endpoint ini untuk membatalkan payment yang sudah `PAID`, meminta refund, atau memastikan transaksi provider berhenti.
+
+Backend aplikasi dapat menutup checkout Zevo Pay untuk payment yang masih berstatus `PENDING` dan belum melewati `expires_at`:
+
+```bash
+curl --fail-with-body -X POST https://pay.cgs.my.id/api/v1/payments/<PAYMENT_ID>/cancel \
+  -H 'Authorization: Bearer <CGS_APP_API_KEY>'
+```
+
+Endpoint ini hanya menerima API key milik aplikasi dan environment yang memiliki payment tersebut. Body dan `Idempotency-Key` tidak diperlukan; keamanan retry dijaga oleh transisi status atomik. Respons HTTP `200` memuat status dan waktu pembatalan:
+
+```json
+{
+  "payment_id": "pay_example",
+  "order_id": "ord_example",
+  "status": "CANCELLED",
+  "cancelled_at": "2026-12-09T10:00:00.000Z",
+  "already_cancelled": false,
+  "cancellation_scope": "local_only",
+  "provider_session_revoked": false,
+  "refund_issued": false,
+  "environment": "live"
+}
+```
+
+`already_cancelled: false` berarti request ini melakukan transisi; retry saat payment masih `CANCELLED` mengembalikan HTTP `200` dengan `already_cancelled: true` tanpa mengulang perubahan. Jika callback provider sudah merekonsiliasi payment menjadi `PAID` sebelum retry berikutnya, cancel mengembalikan `409` dan status `PAID` yang terbaru.
+
+Untuk payment yang sudah berstatus `PAID`, `EXPIRED`, atau `FAILED`, API mengembalikan HTTP `409` dengan `error.code: "payment_not_cancellable"`, `payment_id`, dan status saat ini. Jika payment masih tercatat `PENDING` tetapi waktu `expires_at` sudah lewat, request cancel membantu menutupnya sebagai `EXPIRED`, lalu mengembalikan `409`. Payment milik aplikasi/environment lain tidak diungkapkan dan menghasilkan `404`. Contoh bentuk respons conflict:
+
+```json
+{
+  "error": {
+    "code": "payment_not_cancellable",
+    "message": "Payment berstatus PAID dan tidak dapat dibatalkan."
+  },
+  "payment_id": "pay_example",
+  "order_id": "ord_example",
+  "status": "PAID",
+  "cancelled_at": null,
+  "request_id": "<REQUEST_ID>",
+  "environment": "live"
+}
+```
+
+Setelah cancel, `GET /api/v1/payments/<PAYMENT_ID>` dan endpoint checkout menampilkan status `CANCELLED`; `payment_instructions` tidak lagi ditampilkan dan `provider_checkout_ready` bernilai `false`. Ini menutup checkout Zevo Pay saja. Sesi provider tidak dicabut dan refund tidak dilakukan. API juga tidak otomatis melepas stok, membatalkan order bisnis, atau mengembalikan uang—semua itu tetap menjadi kebijakan aplikasi.
+
+Payment berlaku 30 menit sejak dibuat; Cron yang sudah ada memeriksa payment `PENDING` setiap menit. Auto-expire tetap bekerja terpisah dari cancel manual.
+
+#### Pembayaran terlambat setelah cancel
+
+Pelanggan mungkin sudah membuka halaman provider atau memindai QR sebelum aplikasi mengirim cancel. Karena sesi provider dapat tetap menerima pembayaran, callback provider `PAID` yang terautentikasi dan cocok dengan payment/reference, jumlah tertagih, serta mata uang dapat merekonsiliasi payment `CANCELLED` kembali menjadi `PAID`, meskipun `expires_at` sudah lewat. Payment yang `EXPIRED` atau `FAILED` tidak masuk aturan rekonsiliasi ini.
+
+Setelah rekonsiliasi, Zevo Pay mengantrekan callback keluar `payment.paid` seperti settlement biasa. Receiver aplikasi harus memproses `payment.paid` secara idempoten dan memeriksa status API; jangan mengabaikan event hanya karena order lokal sebelumnya ditandai batal. Jika barang/slot sudah dilepas atau tidak lagi tersedia, aplikasi harus menjalankan kebijakan bisnisnya sendiri untuk memenuhi order atau menangani kasus tersebut. Cancel Zevo Pay bukan refund dan tidak mengirim event keluar `payment.cancelled`.
+
 ## 6. Terima callback pembayaran
 
 Daftarkan URL HTTPS backend aplikasi Anda sebagai tujuan callback. Zevo Pay menandatangani raw body menggunakan `whSecret` milik aplikasi. Simpan secret itu hanya di backend; `CGS_WH_SECRET` pada contoh adalah nama variabel lingkungan pilihan Anda.

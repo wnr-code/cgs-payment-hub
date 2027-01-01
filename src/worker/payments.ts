@@ -139,7 +139,7 @@ function parseCreateInput(value: unknown, auth: AppAuth): CreateInput {
 async function loadPayment(env: Env, appId: string, paymentId: string): Promise<PaymentRow | null> {
   return env['bin-pay'].prepare(
     `SELECT p.id, p.order_id, p.app_id, p.reference_code, p.amount, p.currency, p.status,
-            p.checkout_token_hash, p.expires_at, p.created_at, p.updated_at, p.paid_at,
+            p.cancelled_at, p.checkout_token_hash, p.expires_at, p.created_at, p.updated_at, p.paid_at,
             p.provider_reference, p.instructions_json, p.requested_amount, o.description AS order_description,
             o.external_reference, o.return_url, a.name AS app_name, a.environment AS app_environment
      FROM payments p
@@ -213,7 +213,8 @@ async function responseForPayment(
     ? await deriveCheckoutToken(payment.id, env.CHECKOUT_TOKEN_SECRET || '')
     : undefined;
   const parsedInstructions = parseTrakteerInstructions(payment.instructions_json, publicSupport);
-  const paymentInstructions = publicSupport ? publicSupportPaymentInstructions(parsedInstructions) : parsedInstructions;
+  const availableInstructions = publicSupport ? publicSupportPaymentInstructions(parsedInstructions) : parsedInstructions;
+  const paymentInstructions = payment.status === 'CANCELLED' ? null : availableInstructions;
   const response: Record<string, unknown> = {
     payment_id: payment.id,
     order_id: payment.order_id,
@@ -223,11 +224,13 @@ async function responseForPayment(
     requested_amount: payment.requested_amount ?? payment.amount,
     currency: payment.currency,
     status: payment.status,
+    cancelled_at: payment.cancelled_at ?? null,
     expires_at: payment.expires_at,
     created_at: payment.created_at,
     return_url: payment.return_url ?? null,
     payment_instructions: paymentInstructions,
-    provider_checkout_ready: payment.app_environment === 'sandbox' || Boolean(paymentInstructions?.qr_string || paymentInstructions?.checkout_url),
+    provider_checkout_ready: payment.status !== 'CANCELLED' &&
+      (payment.app_environment === 'sandbox' || Boolean(paymentInstructions?.qr_string || paymentInstructions?.checkout_url)),
     environment: payment.app_environment === 'sandbox' ? 'sandbox' : 'live',
     ...(payment.app_environment === 'sandbox' ? { test_mode: true } : {}),
   };
@@ -683,6 +686,163 @@ export async function getPayment(request: Request, env: Env, paymentId: string):
   return responseForPayment(request, env, payment, 200, false);
 }
 
+function cancellationEnvironmentFields(environment: AppAuth['environment']): Record<string, unknown> {
+  return {
+    environment,
+    ...(environment === 'sandbox' ? { test_mode: true } : {}),
+  };
+}
+
+function cancellationSuccessResponse(
+  payment: PaymentRow,
+  environment: AppAuth['environment'],
+  alreadyCancelled: boolean,
+): Response {
+  return jsonResponse({
+    payment_id: payment.id,
+    order_id: payment.order_id,
+    status: 'CANCELLED',
+    cancelled_at: payment.cancelled_at ?? null,
+    already_cancelled: alreadyCancelled,
+    cancellation_scope: 'local_only',
+    provider_session_revoked: false,
+    refund_issued: false,
+    ...cancellationEnvironmentFields(environment),
+  });
+}
+
+function cancellationConflictResponse(
+  payment: PaymentRow,
+  environment: AppAuth['environment'],
+  requestId?: string,
+): Response {
+  return jsonResponse({
+    error: {
+      code: 'payment_not_cancellable',
+      message: `Payment berstatus ${payment.status} dan tidak dapat dibatalkan.`,
+    },
+    payment_id: payment.id,
+    order_id: payment.order_id,
+    status: payment.status,
+    cancelled_at: payment.cancelled_at ?? null,
+    request_id: requestId ?? null,
+    ...cancellationEnvironmentFields(environment),
+  }, 409);
+}
+
+async function expirePaymentForCancellation(
+  env: Env,
+  payment: PaymentRow,
+  auth: AppAuth,
+  now: string,
+): Promise<void> {
+  await env['bin-pay'].batch([
+    env['bin-pay'].prepare(
+      `UPDATE payments SET status = 'EXPIRED', updated_at = ?
+       WHERE id = ? AND app_id = ? AND status = 'PENDING' AND expires_at <= ?
+         AND EXISTS (
+           SELECT 1 FROM applications a
+           WHERE a.id = payments.app_id AND a.environment = ?
+         )`,
+    ).bind(now, payment.id, auth.appId, now, auth.environment),
+    env['bin-pay'].prepare(
+      `UPDATE orders SET status = 'EXPIRED', updated_at = ?
+       WHERE id = ? AND app_id = ? AND status = 'PENDING'
+         AND EXISTS (
+           SELECT 1 FROM payments p
+           JOIN applications a ON a.id = p.app_id
+           WHERE p.id = ? AND p.order_id = orders.id AND p.app_id = orders.app_id
+             AND p.status = 'EXPIRED' AND p.expires_at <= ? AND a.environment = ?
+         )`,
+    ).bind(now, payment.order_id, auth.appId, payment.id, now, auth.environment),
+  ]);
+}
+
+export async function cancelPayment(
+  request: Request,
+  env: Env,
+  paymentId: string,
+  requestId?: string,
+): Promise<Response> {
+  const auth = await authenticateApp(request, env);
+  const payment = await loadPayment(env, auth.appId, paymentId);
+  if (!payment || payment.app_environment !== auth.environment) {
+    throw new HttpError(404, 'payment_not_found', 'Payment tidak ditemukan.');
+  }
+
+  if (payment.status === 'CANCELLED' && payment.cancelled_at) {
+    return cancellationSuccessResponse(payment, auth.environment, true);
+  }
+  if (payment.status !== 'PENDING') {
+    return cancellationConflictResponse(payment, auth.environment, requestId);
+  }
+
+  const now = new Date().toISOString();
+  if (payment.expires_at <= now) {
+    await expirePaymentForCancellation(env, payment, auth, now);
+    const latest = await loadPayment(env, auth.appId, paymentId);
+    if (!latest || latest.app_environment !== auth.environment) {
+      throw new HttpError(404, 'payment_not_found', 'Payment tidak ditemukan.');
+    }
+    if (latest.status === 'CANCELLED' && latest.cancelled_at) {
+      return cancellationSuccessResponse(latest, auth.environment, true);
+    }
+    return cancellationConflictResponse(latest, auth.environment, requestId);
+  }
+
+  const cancelledAt = now;
+  const cancellationResults = await env['bin-pay'].batch([
+    env['bin-pay'].prepare(
+      `UPDATE payments SET status = 'CANCELLED', cancelled_at = ?, updated_at = ?
+       WHERE id = ? AND app_id = ? AND status = 'PENDING' AND expires_at > ?
+         AND EXISTS (
+           SELECT 1 FROM applications a
+           WHERE a.id = payments.app_id AND a.environment = ?
+         )`,
+    ).bind(cancelledAt, now, payment.id, auth.appId, now, auth.environment),
+    env['bin-pay'].prepare(
+      `UPDATE orders SET status = 'CANCELLED', updated_at = ?
+       WHERE id = ? AND app_id = ? AND status = 'PENDING'
+         AND EXISTS (
+           SELECT 1 FROM payments p
+           WHERE p.id = ? AND p.order_id = orders.id AND p.app_id = orders.app_id
+             AND p.status = 'CANCELLED' AND p.cancelled_at = ?
+         )`,
+    ).bind(now, payment.order_id, auth.appId, payment.id, cancelledAt),
+    env['bin-pay'].prepare(
+      `INSERT INTO audit_logs
+         (id, actor_admin_id, actor_type, action, target_type, target_id, metadata_json, request_id, created_at)
+       SELECT ?, NULL, 'SYSTEM', 'payment.cancelled_by_application', 'payment', ?, ?, ?, ?
+       WHERE EXISTS (
+         SELECT 1 FROM payments p
+         WHERE p.id = ? AND p.app_id = ? AND p.status = 'CANCELLED' AND p.cancelled_at = ?
+       )
+         AND NOT EXISTS (
+           SELECT 1 FROM audit_logs
+           WHERE action = 'payment.cancelled_by_application' AND target_type = 'payment' AND target_id = ?
+         )`,
+    ).bind(randomId('aud'), payment.id, JSON.stringify({
+      actor: 'application_api',
+      app_id: auth.appId,
+      credential_id: auth.credentialId,
+      environment: auth.environment,
+      cancellation_scope: 'local_only',
+      provider_session_revoked: false,
+      refund_issued: false,
+    }), requestId ?? null, now, payment.id, auth.appId, cancelledAt, payment.id),
+  ]);
+
+  const latest = await loadPayment(env, auth.appId, paymentId);
+  if (!latest || latest.app_environment !== auth.environment) {
+    throw new HttpError(404, 'payment_not_found', 'Payment tidak ditemukan.');
+  }
+  if (latest.status === 'CANCELLED' && latest.cancelled_at) {
+    const appliedByThisRequest = (cancellationResults[0]?.meta?.changes ?? 0) === 1;
+    return cancellationSuccessResponse(latest, auth.environment, !appliedByThisRequest);
+  }
+  return cancellationConflictResponse(latest, auth.environment, requestId);
+}
+
 export async function getOrderStatus(request: Request, env: Env, orderId: string): Promise<Response> {
   const auth = await authenticateApp(request, env);
   const row = await env['bin-pay'].prepare(
@@ -733,9 +893,10 @@ export async function getCheckoutInfo(env: Env, token: string): Promise<Record<s
 
   const isPublicSupportCheckout = row.application_id === PUBLIC_SUPPORT_APPLICATION_ID;
   const parsedInstructions = parseTrakteerInstructions(row.instructions_json as string | null, isPublicSupportCheckout);
-  const paymentInstructions = isPublicSupportCheckout
+  const availableInstructions = isPublicSupportCheckout
     ? publicSupportPaymentInstructions(parsedInstructions)
     : parsedInstructions;
+  const paymentInstructions = row.status === 'CANCELLED' ? null : availableInstructions;
   return {
     payment_id: row.payment_id,
     application_id: row.application_id,
@@ -757,7 +918,8 @@ export async function getCheckoutInfo(env: Env, token: string): Promise<Record<s
         typeof row.application_updated_at === 'string'
         ? `/api/v1/public/applications/${encodeURIComponent(String(row.application_id))}/icon?v=${encodeURIComponent(row.application_updated_at)}`
         : null,
-    provider_checkout_ready: row.application_environment === 'sandbox' || Boolean(paymentInstructions?.qr_string || paymentInstructions?.checkout_url),
+    provider_checkout_ready: row.status !== 'CANCELLED' &&
+      (row.application_environment === 'sandbox' || Boolean(paymentInstructions?.qr_string || paymentInstructions?.checkout_url)),
     provider: row.application_environment === 'sandbox' ? 'sandbox' : 'trakteer',
     environment: row.application_environment === 'sandbox' ? 'sandbox' : 'live',
     ...(row.application_environment === 'sandbox' ? { test_mode: true } : {}),
