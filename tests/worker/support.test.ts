@@ -300,6 +300,7 @@ describe('public Support Developers checkout', () => {
       appId: 'app_support_developers',
       appName: 'Support Developers',
       credentialId: '',
+      environment: 'live',
     });
     expect(call?.[4]).toEqual({ publicSupport: true, expectedCreatorUserId: 'q07y4nvqzmk03wkx' });
   });

@@ -1,11 +1,12 @@
 import { authenticateAdmin, getAdminSession, issueAdminSession, revokeAdminSession } from './auth';
-import { createApplication, configureTrakteerConnector, deleteApplication, getAdminOverview, getAdminSettings, getTrakteerConnector, listAdminPayments, listApplications, listAuditLogs, listPaymentEvents, listWebhookDeliveries, updateApplication } from './admin';
+import { createApplication, configureTrakteerConnector, deleteApplication, getAdminOverview, getAdminSettings, getTrakteerConnector, issueSandboxCredentials, listAdminPayments, listApplications, listAuditLogs, listPaymentEvents, listWebhookDeliveries, updateApplication, updateSandboxApplication } from './admin';
 import { HttpError } from './errors';
 import { getAssetLinks } from './assetlinks';
 import { serveApplicationIcon } from './application-icon';
 import { listPublicApplications } from './public-applications';
 import { errorResponse, jsonResponse, requestId as getRequestId, withSecurityHeaders } from './http';
 import { createPayment, getCheckoutInfo, getOrderStatus, getPayment, listAppPayments } from './payments';
+import { simulateSandboxPayment } from './sandbox';
 import { createPublicSupportPayment, getPublicSupportInfo } from './support';
 import { cleanupExpiredPublicReportRateLimits, submitPublicReport } from './reports';
 import { cleanupExpiredIdempotencyRecords, cleanupExpiredPublicSupportRateLimits, expirePendingPayments, processPendingDeliveries } from './outbox';
@@ -151,6 +152,11 @@ async function route(request: Request, env: Env, executionContext: ExecutionCont
     return serveApplicationIcon(request, env, decodePathSegment(applicationIconMatch[1]));
   }
 
+  const sandboxSimulationMatch = path.match(/^\/api\/v1\/sandbox\/checkout\/([^/]+)\/simulate$/);
+  if (sandboxSimulationMatch) {
+    return simulateSandboxPayment(request, env, decodePathSegment(sandboxSimulationMatch[1]), executionContext);
+  }
+
   const checkoutApiMatch = path.match(/^\/api\/v1\/checkout\/([^/]+)$/);
   if (checkoutApiMatch) {
     if (method !== 'GET') throw new HttpError(405, 'method_not_allowed', 'Gunakan GET.');
@@ -201,6 +207,13 @@ async function route(request: Request, env: Env, executionContext: ExecutionCont
   if (applicationVerificationMatch) {
     if (method !== 'POST') throw new HttpError(405, 'method_not_allowed', 'Gunakan POST.');
     return verifyApplicationWebhook(request, env, decodePathSegment(applicationVerificationMatch[1]), reqId);
+  }
+  const applicationSandboxMatch = path.match(/^\/api\/v1\/admin\/applications\/([^/]+)\/sandbox$/);
+  if (applicationSandboxMatch) {
+    const appId = decodePathSegment(applicationSandboxMatch[1]);
+    if (method === 'POST') return issueSandboxCredentials(request, env, appId, reqId);
+    if (method === 'PUT') return updateSandboxApplication(request, env, appId, reqId);
+    throw new HttpError(405, 'method_not_allowed', 'Gunakan POST atau PUT.');
   }
   const applicationMatch = path.match(/^\/api\/v1\/admin\/applications\/([^/]+)$/);
   if (applicationMatch) {

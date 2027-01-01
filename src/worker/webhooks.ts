@@ -278,7 +278,7 @@ async function getPaymentByReference(env: Env, providerAccountId: string, event:
      FROM payments p
      JOIN orders o ON o.id = p.order_id
      JOIN applications a ON a.id = p.app_id
-     WHERE p.provider_account_id = ? AND ${selector}
+     WHERE p.provider_account_id = ? AND a.environment = 'live' AND ${selector}
      LIMIT 1`,
   ).bind(...params).first<PaymentRow>();
 }
@@ -611,16 +611,32 @@ export async function replayWebhookDelivery(request: Request, env: Env, requestI
   const body = asRecord(value);
   const id = requiredString(body.delivery_id, 'delivery_id', 180);
   const existing = await env['bin-pay'].prepare(
-    'SELECT id, status, attempt_count FROM webhook_deliveries WHERE id = ? LIMIT 1',
+    `SELECT d.id, d.status, d.attempt_count
+     FROM webhook_deliveries d JOIN applications a ON a.id = d.app_id AND a.environment = 'live'
+     WHERE d.id = ? LIMIT 1`,
   ).bind(id).first<{ id: string; status: string; attempt_count: number }>();
   if (!existing) throw new HttpError(404, 'delivery_not_found', 'Webhook delivery tidak ditemukan.');
   if (existing.status === 'IN_FLIGHT') throw new HttpError(409, 'delivery_in_flight', 'Webhook sedang dikirim.');
   const now = new Date().toISOString();
-  await env['bin-pay'].prepare(
+  const replay = await env['bin-pay'].prepare(
     `UPDATE webhook_deliveries SET status = 'PENDING', attempt_count = 0, next_attempt_at = ?,
        lease_token = NULL, lease_until = NULL, last_error = NULL, last_http_status = NULL,
-       delivered_at = NULL, updated_at = ? WHERE id = ? AND status != 'IN_FLIGHT'`,
+       delivered_at = NULL, updated_at = ? WHERE id = ? AND status != 'IN_FLIGHT'
+       AND EXISTS (
+         SELECT 1 FROM applications a
+         WHERE a.id = webhook_deliveries.app_id AND a.environment = 'live'
+       )`,
   ).bind(now, now, id).run();
+  if ((replay.meta?.changes ?? 0) !== 1) {
+    const current = await env['bin-pay'].prepare(
+      `SELECT d.status
+       FROM webhook_deliveries d JOIN applications a ON a.id = d.app_id AND a.environment = 'live'
+       WHERE d.id = ? LIMIT 1`,
+    ).bind(id).first<{ status: string }>();
+    if (!current) throw new HttpError(404, 'delivery_not_found', 'Webhook delivery tidak ditemukan.');
+    if (current.status === 'IN_FLIGHT') throw new HttpError(409, 'delivery_in_flight', 'Webhook sedang dikirim.');
+    throw new HttpError(409, 'delivery_replay_conflict', 'Webhook delivery berubah saat replay diminta. Muat ulang status dan coba lagi.');
+  }
   await writeAudit(env, {
     actor,
     action: 'webhook.delivery_replayed',

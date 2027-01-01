@@ -21,6 +21,17 @@ CGS_WH_SECRET_PREVIOUS=cgs_whsec_SECRET_LAMA_UNTUK_GRACE_PERIOD`;
 
 const confirmApiKeyRotationExample = String.raw`curl --fail-with-body -X POST ${tutorialCgsBaseUrl}/api/v1/credentials/confirm-rotation -H "Authorization: Bearer $CGS_APP_API_KEY_NEXT"`;
 
+const sandboxPaymentExample = String.raw`curl --fail-with-body -X POST ${tutorialCgsBaseUrl}/api/v1/payments/create -H 'Authorization: Bearer $CGS_TEST_APP_API_KEY' -H 'Idempotency-Key: sandbox-try-001' -H 'Content-Type: application/json' -d '{"amount":15000,"currency":"IDR","payment_method":"qris","external_reference":"TEST-ORDER-001","description":"Pesanan uji"}'`;
+
+const sandboxPaymentResponseExample = String.raw`{
+  "payment_id": "pay_sandbox_CONTOH",
+  "order_id": "ord_sandbox_CONTOH",
+  "status": "PENDING",
+  "environment": "sandbox",
+  "test_mode": true,
+  "checkout_url": "${tutorialCgsBaseUrl}/checkout/<TOKEN>"
+}`;
+
 const paymentMethodsExample = String.raw`curl --fail-with-body ${tutorialCgsBaseUrl}/api/v1/payment-methods`;
 
 const paymentMethodsResponseExample = String.raw`{
@@ -54,7 +65,11 @@ const webhookReceiverExample = String.raw`import express from 'express';
 import { createHmac, timingSafeEqual } from 'node:crypto';
 
 const app = express();
-const webhookSecrets = [process.env.CGS_WH_SECRET, process.env.CGS_WH_SECRET_NEXT, process.env.CGS_WH_SECRET_PREVIOUS]
+const isStaging = process.env.APP_ENVIRONMENT === 'staging';
+// Staging memuat secret uji saja; production hanya memuat secret live/rotasi.
+const webhookSecrets = (isStaging
+  ? [process.env.CGS_TEST_WH_SECRET]
+  : [process.env.CGS_WH_SECRET, process.env.CGS_WH_SECRET_NEXT, process.env.CGS_WH_SECRET_PREVIOUS])
   .filter((secret) => typeof secret === 'string' && secret.length > 0); // teks UTF-8 penuh
 
 function verifyCgsSignature(rawBody, timestamp, signatureHeader) {
@@ -99,6 +114,22 @@ app.post('/webhooks/cgs', express.raw({ type: 'application/json', limit: '64kb' 
     const challenge = event.data?.challenge;
     if (typeof challenge !== 'string' || !challenge) return res.sendStatus(400);
     return res.status(200).json({ event: 'webhook.test', challenge });
+  }
+
+  if (event.data?.environment === 'sandbox' || event.data?.test_mode === true || event.data?.provider === 'sandbox') {
+    const data = event.data;
+    if (!isStaging) return res.sendStatus(204); // test secret tidak dimuat di production.
+    if (event.event !== 'payment.paid' || data.status !== 'PAID' || data.environment !== 'sandbox' ||
+        data.test_mode !== true || data.provider !== 'sandbox' ||
+        typeof data.payment_id !== 'string' || typeof data.order_id !== 'string' ||
+        typeof data.reference_code !== 'string' || !Number.isSafeInteger(data.amount) ||
+        data.amount <= 0 || data.currency !== 'IDR') return res.sendStatus(400);
+    try {
+      await processSandboxPaymentEventOnce({ eventId, deliveryId, data });
+      return res.sendStatus(204);
+    } catch {
+      return res.sendStatus(500);
+    }
   }
 
   if (event.event !== 'payment.paid' || event.data?.status !== 'PAID') {
@@ -172,9 +203,9 @@ export function Tutorial({ onCopy, copied, onNavigate }: TutorialProps) {
         <div><span className="eyebrow">PANDUAN PENDAFTARAN APLIKASI</span><h3>Panduan pendaftaran aplikasi dan webhook</h3></div>
         <GraduationCap size={20} className="tutorial-heading-icon" />
       </div>
-      <p className="panel-intro">Ikuti urutan endpoint → pendaftaran → penyimpanan kredensial → Tes webhook → pembayaran uji. Kedua host transaksi didukung: <code>https://pay.cgs.my.id</code> dan <code>https://pay.zevo.biz.id</code>; contoh kode memilih host yang sedang Anda buka. Dengan urutan ini, kesalahan umum seperti URL salah, secret tertukar, atau event tidak dideduplikasi bisa dicegah sebelum dipakai pelanggan.</p>
+      <p className="panel-intro">Daftarkan aplikasi sekali, lalu uji dulu di mode Sandbox sebelum mengaktifkan integrasi untuk transaksi nyata. Kedua host transaksi didukung: <code>https://pay.cgs.my.id</code> dan <code>https://pay.zevo.biz.id</code>; contoh kode memilih host yang sedang Anda buka. Kredensial live yang sudah ada tetap live dan tidak berubah saat mode uji diaktifkan.</p>
 
-      <div className="docs-callout tutorial-callout"><ShieldCheck size={16} /><span><strong>Penting:</strong> API key, <code>whSecret</code>, dan token ingress <code>X-Webhook-Token</code> adalah rahasia. Jangan kirim nilainya lewat chat, taruh di browser/Git/APK, atau tempel di URL.</span></div>
+      <div className="docs-callout tutorial-callout"><ShieldCheck size={16} /><span><strong>Penting:</strong> API key, <code>whSecret</code>, dan token ingress <code>X-Webhook-Token</code> adalah rahasia. Jangan kirim nilainya lewat chat, taruh di browser/Git/APK, atau tempel di URL. Kredensial <code>cgs_test_…</code> hanya untuk backend pengembangan/staging dan tidak dapat memproses uang sungguhan.</span></div>
 
       <div className="tutorial-actions">
         <button className="button button--primary" type="button" onClick={() => onNavigate('apps')}><KeyRound size={15} /> Buka daftar aplikasi</button>
@@ -184,11 +215,11 @@ export function Tutorial({ onCopy, copied, onNavigate }: TutorialProps) {
       </div>
 
       <ol className="docs-quick-steps tutorial-roadmap">
-        <li>Siapkan URL HTTPS final dan handler webhook.</li>
-        <li>Daftarkan nama, prefix unik, slug, dan URL webhook.</li>
-        <li>Simpan API key serta <code>whSecret</code> di backend.</li>
-        <li>Verifikasi challenge, lalu buat payment dari backend.</li>
-        <li>Pastikan event diproses idempoten dan delivery 2xx.</li>
+        <li>Daftarkan aplikasi; aplikasi yang sudah ada tetap live secara default.</li>
+        <li>Aktifkan Sandbox dan simpan key/secret <code>cgs_test_…</code> hanya di backend pengembangan.</li>
+        <li>Hubungkan callback ke server staging, bukan endpoint production.</li>
+        <li>Buat checkout uji dan pilih hasil simulasi berhasil/gagal/kedaluwarsa.</li>
+        <li>Setelah integrasi siap, gunakan key live di konfigurasi production.</li>
       </ol>
 
       <details className="docs-section" open>
@@ -223,6 +254,24 @@ export function Tutorial({ onCopy, copied, onNavigate }: TutorialProps) {
             <div role="listitem"><strong>Deskripsi</strong><span>Opsional · maksimal 255 karakter</span></div>
           </div>
           <div className="tutorial-example-row"><span>Contoh data form (ilustrasi)</span><code>Nama: Quran App<br />Prefix: QRA<br />Slug: quran-app<br />Situs: https://shop.example.com<br />Webhook: https://api.example.com/webhooks/cgs</code></div>
+        </div>
+      </details>
+
+      <details className="docs-section" open>
+        <summary><span><strong>Opsional — uji integrasi dengan Sandbox, tanpa transaksi nyata</strong><small>Disarankan sebelum menghubungkan pelanggan atau server production.</small></span><ChevronDown size={17} /></summary>
+        <div className="docs-section-body">
+          <div className="docs-callout docs-callout--warning"><ShieldCheck size={16} /><span>Sandbox bukan tombol untuk mengubah aplikasi live menjadi mode uji. Aplikasi live dan kredensial yang sudah ada tetap sama; Sandbox membuat kredensial serta data uji yang terpisah untuk aplikasi tersebut.</span></div>
+          <ol className="tutorial-numbered-list">
+            <li>Buka detail aplikasi pada dashboard, lalu tekan <strong>Aktifkan mode uji</strong>. Simpan API key <code>cgs_test_…</code> dan secret webhook <code>cgs_test_whsec_…</code> yang tampil satu kali sebagai <code>CGS_TEST_APP_API_KEY</code> dan <code>CGS_TEST_WH_SECRET</code>.</li>
+            <li>Pasang kedua nilai hanya di environment pengembangan/staging. Jangan menimpa <code>CGS_APP_API_KEY</code> atau <code>CGS_WH_SECRET</code> live; jangan kirim test key dari browser atau APK.</li>
+            <li>Opsional, masukkan URL callback HTTPS server staging pada kolom <strong>URL callback sandbox</strong>, simpan, lalu tes callback. Tanpa URL ini, checkout dan pemeriksaan status API tetap dapat diuji, tetapi webhook tidak dikirim. Jangan arahkan callback uji ke pemroses pesanan production.</li>
+            <li>Dari backend staging, kirim request pembayaran menggunakan <code>CGS_TEST_APP_API_KEY</code>. Base URL dan format API tetap sama. Sandbox langsung membuat intent uji—tidak memanggil Trakteer, Xendit, Midtrans, atau penyedia lain.</li>
+            <li>Buka <code>checkout_url</code>. Halaman akan bertanda <strong>MODE UJI · TANPA UANG NYATA</strong>; pilih hasil simulasi berhasil, gagal, atau kedaluwarsa untuk menguji perubahan status. Callback hanya dikirim untuk hasil berhasil (PAID); FAILED/EXPIRED hanya mengubah status.</li>
+            <li>Callback sandbox ditandatangani dengan <code>CGS_TEST_WH_SECRET</code> dan payload memuat <code>environment: "sandbox"</code> serta <code>test_mode: true</code>. Proses di staging saja—jangan tandai invoice production lunas dari event uji.</li>
+          </ol>
+          <TutorialCodeCard label="Buat checkout sandbox dari backend" language="CURL · SERVER PENGEMBANGAN" code={sandboxPaymentExample} onCopy={onCopy} copied={copied} />
+          <TutorialCodeCard label="Respons payment sandbox" language="JSON · CONTOH" code={sandboxPaymentResponseExample} onCopy={onCopy} copied={copied} />
+          <p className="docs-small-note">Order, payment, callback, dan settlement uji tersimpan sebagai environment sandbox. Angka dashboard, daftar pembayaran, webhook, dan laporan live tidak memasukkan data sandbox. Menerbitkan ulang kredensial uji mencabut key uji sebelumnya saja; kredensial live tidak berubah.</p>
         </div>
       </details>
 

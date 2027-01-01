@@ -4,7 +4,7 @@ import type { Env } from '../../src/worker/types';
 
 const tokenSecret = 'checkout-route-test-secret-long-enough-for-hmac';
 
-function checkoutEnv(withMidtransSnap = false) {
+function checkoutEnv(withMidtransSnap = false, environment: 'live' | 'sandbox' = 'live') {
   const staticFetch = vi.fn(async (_request: Request) => new Response('<main>CGS checkout shell</main>', {
     status: 200,
     headers: { 'content-type': 'text/html; charset=utf-8' },
@@ -26,7 +26,12 @@ function checkoutEnv(withMidtransSnap = false) {
               expires_at: new Date(Date.now() + 30 * 60 * 1000).toISOString(),
               created_at: new Date().toISOString(),
               paid_at: null,
-              instructions_json: JSON.stringify(withMidtransSnap ? {
+              instructions_json: JSON.stringify(environment === 'sandbox' ? {
+                provider: 'sandbox',
+                environment: 'sandbox',
+                payment_method: 'qris',
+                payment_method_label: 'QRIS',
+              } : withMidtransSnap ? {
                 provider: 'trakteer',
                 gateway: 'midtrans',
                 payment_method: 'bank_transfer',
@@ -55,6 +60,7 @@ function checkoutEnv(withMidtransSnap = false) {
               return_url: null,
               application_id: withMidtransSnap ? 'app_support_developers' : 'app_quran',
               application_name: 'Test application',
+              application_environment: environment,
             } as T;
           }
           return null;
@@ -96,6 +102,18 @@ describe('public tokenized checkout routes', () => {
     expect(staticFetch).toHaveBeenCalledOnce();
     const assetRequest = staticFetch.mock.calls[0]![0] as Request;
     expect(new URL(assetRequest.url).pathname).toBe('/checkout.html');
+  });
+
+  it('marks sandbox checkout data as a test and does not expose live payment instructions', async () => {
+    const { env } = checkoutEnv(false, 'sandbox');
+    const info = await (await import('../../src/worker/payments')).getCheckoutInfo(env, 'sandbox-test-token');
+    expect(info).toMatchObject({
+      environment: 'sandbox',
+      test_mode: true,
+      provider: 'sandbox',
+      provider_checkout_ready: true,
+      payment_instructions: null,
+    });
   });
 
   it('keeps the CGS-only content policy for a Snap checkout without loading provider scripts', async () => {

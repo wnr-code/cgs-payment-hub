@@ -37,6 +37,7 @@ interface FakePayment {
   order_description: string | null;
   external_reference: string | null;
   app_name: string;
+  app_environment: 'live' | 'sandbox';
   app_webhook_url: string | null;
   app_webhook_secret_ciphertext: string;
   paid_event_id: string | null;
@@ -64,6 +65,7 @@ function makePayment(overrides: Partial<FakePayment> = {}): FakePayment {
     order_description: 'Test payment',
     external_reference: 'ORDER-TEST-1',
     app_name: 'Quran Digital',
+    app_environment: 'live',
     app_webhook_url: 'https://quran.cgs.my.id/api/payment-webhook',
     app_webhook_secret_ciphertext: 'encrypted-app-secret',
     paid_event_id: null,
@@ -117,11 +119,12 @@ function databaseFor(ciphertext: string, payment = makePayment()) {
           }
           if (sql.includes('FROM payments p')) {
             const matchesProvider = bindings[0] === state.payment.provider_account_id;
+            const matchesEnvironment = !sql.includes("a.environment = 'live'") || state.payment.app_environment === 'live';
             const hasPaymentId = sql.includes('p.id = ? AND p.reference_code = ?');
             const matchesPaymentId = !hasPaymentId || bindings[1] === state.payment.id;
             const referenceBinding = hasPaymentId ? bindings[2] : bindings[1];
             const matchesReference = referenceBinding === state.payment.reference_code;
-            return (matchesProvider && matchesPaymentId && matchesReference ? state.payment : null) as T | null;
+            return (matchesProvider && matchesEnvironment && matchesPaymentId && matchesReference ? state.payment : null) as T | null;
           }
           return null;
         },
@@ -538,6 +541,20 @@ describe('Trakteer webhook authentication and settlement policy', () => {
     expect(response.status).toBe(200);
     expect(await response.json()).toMatchObject({ accepted: false, disposition: 'PAYMENT_NOT_FOUND' });
     expect(state.payment.status).toBe('PENDING');
+  });
+
+  it('never matches a sandbox payment in the live Trakteer receiver', async () => {
+    const { database, state, queries } = databaseFor('unused', makePayment({ app_environment: 'sandbox' }));
+    const env = { 'bin-pay': database, TRAKTEER_WEBHOOK_TOKEN: nativeToken } as unknown as Env;
+
+    const response = await handleTrakteerWebhook(
+      nativeTestRequest(nativeToken), env, executionContext().context, 'req_sandbox_not_live',
+    );
+
+    expect(response.status).toBe(200);
+    expect(await response.json()).toMatchObject({ accepted: false, disposition: 'PAYMENT_NOT_FOUND' });
+    expect(state.payment.status).toBe('PENDING');
+    expect(queries.find(({ sql }) => sql.includes('FROM payments p'))?.sql).toContain("a.environment = 'live'");
   });
 
   it('rejects non-success status, currency mismatches, and expired pending payments', async () => {

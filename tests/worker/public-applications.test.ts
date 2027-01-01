@@ -29,6 +29,7 @@ describe('public registered applications', () => {
     const query = prepare.mock.calls[0]?.[0] ?? '';
     expect(query).toMatch(/SELECT\s+a\.name\s+FROM/i);
     expect(query).toContain("a.status = 'ACTIVE'");
+    expect(query).toContain("a.environment = 'live'");
     expect(query).toContain('a.webhook_url IS NOT NULL');
     expect(query).toContain('length(trim(a.webhook_url)) > 0');
     expect(query).not.toMatch(/SELECT[^]*\b(?:id|slug|description|website_url|prefix|updated_at|webhook_secret|webhook_verification_status|credentials|order_count)\b/i);

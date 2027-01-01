@@ -182,6 +182,19 @@ interface Application {
   order_count: number;
   payment_count: number;
   delivery_count: number;
+  sandbox_enabled: boolean;
+  sandbox_application_id: string | null;
+  sandbox_webhook_url: string | null;
+  sandbox_webhook_verification_status: 'UNVERIFIED' | 'VERIFIED' | 'FAILED';
+  sandbox_webhook_last_tested_at: string | null;
+  sandbox_webhook_verified_at: string | null;
+  sandbox_webhook_last_test_http_status: number | null;
+  sandbox_webhook_last_test_latency_ms: number | null;
+  sandbox_webhook_last_test_error: string | null;
+  sandbox_active_credentials: number;
+  sandbox_order_count: number;
+  sandbox_payment_count: number;
+  sandbox_delivery_count: number;
 }
 
 interface ApplicationCredentials {
@@ -189,6 +202,8 @@ interface ApplicationCredentials {
   applicationName: string;
   title?: string;
   api_key_environment_variable?: string;
+  webhook_secret_environment_variable?: string;
+  sandbox?: boolean;
   api_key?: string;
   webhook_secret?: string;
 }
@@ -304,7 +319,8 @@ function formatDate(value?: string | null): string {
 }
 
 function applicationHasHistory(application: Application): boolean {
-  return application.order_count > 0 || application.payment_count > 0 || application.delivery_count > 0;
+  return application.order_count > 0 || application.payment_count > 0 || application.delivery_count > 0 ||
+    application.sandbox_order_count > 0 || application.sandbox_payment_count > 0 || application.sandbox_delivery_count > 0;
 }
 
 function statusClass(status: string): string {
@@ -376,6 +392,10 @@ function App() {
   const [savingApplication, setSavingApplication] = useState(false);
   const [checkingWebhook, setCheckingWebhook] = useState(false);
   const [rotatingApiKey, setRotatingApiKey] = useState(false);
+  const [issuingSandboxCredentials, setIssuingSandboxCredentials] = useState(false);
+  const [savingSandboxWebhook, setSavingSandboxWebhook] = useState(false);
+  const [checkingSandboxWebhook, setCheckingSandboxWebhook] = useState(false);
+  const [sandboxWebhookUrl, setSandboxWebhookUrl] = useState('');
   const [refreshingAppStatus, setRefreshingAppStatus] = useState(false);
   const [rotatingWebhookSecret, setRotatingWebhookSecret] = useState(false);
   const [confirmingWebhookSecretRotation, setConfirmingWebhookSecretRotation] = useState(false);
@@ -522,6 +542,7 @@ function App() {
 
   useEffect(() => {
     if (!selectedApplication) {
+      setSandboxWebhookUrl('');
       setApplicationDraft({
         prefix: '', name: '', description: '', website_url: '', webhook_url: '', status: 'ACTIVE',
         trakteer_settings_enabled: false,
@@ -535,6 +556,7 @@ function App() {
       });
       return;
     }
+    setSandboxWebhookUrl(selectedApplication.sandbox_webhook_url ?? '');
     setApplicationDraft({
       prefix: selectedApplication.prefix ?? '',
       name: selectedApplication.name,
@@ -558,6 +580,8 @@ function App() {
     selectedApplication?.description,
     selectedApplication?.website_url,
     selectedApplication?.webhook_url,
+    selectedApplication?.sandbox_webhook_url,
+    selectedApplication?.sandbox_enabled,
     selectedApplication?.status,
     selectedApplication?.trakteer_settings_enabled,
     selectedApplication?.trakteer_is_anonym,
@@ -652,6 +676,19 @@ function App() {
           trakteer_support_message_template: string;
           trakteer_random_name_enabled: boolean;
           trakteer_random_message_enabled: boolean;
+          sandbox_enabled: boolean;
+          sandbox_application_id: string | null;
+          sandbox_webhook_url: string | null;
+          sandbox_webhook_verification_status: 'UNVERIFIED';
+          sandbox_webhook_last_tested_at: null;
+          sandbox_webhook_verified_at: null;
+          sandbox_webhook_last_test_http_status: null;
+          sandbox_webhook_last_test_latency_ms: null;
+          sandbox_webhook_last_test_error: null;
+          sandbox_active_credentials: number;
+          sandbox_order_count: number;
+          sandbox_payment_count: number;
+          sandbox_delivery_count: number;
           webhook_verification_status: 'UNVERIFIED';
           webhook_last_tested_at: null;
           webhook_verified_at: null;
@@ -760,6 +797,111 @@ function App() {
   const confirmCredentialRevealReplacement = (): boolean => {
     if (!createdCredentials) return true;
     return window.confirm(`Masih ada kredensial sekali tampil untuk ${createdCredentials.applicationName}. Salin dan simpan nilai yang dibutuhkan sebelum menerbitkan kredensial lain; tindakan lanjut akan mengganti tampilan ini dan nilainya tidak dapat diminta ulang. Lanjutkan?`);
+  };
+
+  const issueSandboxCredentials = async () => {
+    if (!selectedApplication || !confirmCredentialRevealReplacement()) return;
+    if (selectedApplication.sandbox_enabled && !window.confirm('Terbitkan kredensial uji baru? Semua API key sandbox lama akan langsung dicabut. Kredensial live tidak akan berubah.')) return;
+    setIssuingSandboxCredentials(true);
+    setError('');
+    try {
+      const result = await apiRequest<{
+        sandbox_application: { id: string; name: string; prefix: string; status: AppStatus; webhook_url: string | null };
+        credentials: { api_key: string; webhook_secret: string };
+      }>(`/api/v1/admin/applications/${encodeURIComponent(selectedApplication.id)}/sandbox`, adminKey, { method: 'POST' });
+      setApplications((current) => current.map((application) => application.id === selectedApplication.id
+        ? {
+          ...application,
+          sandbox_enabled: true,
+          sandbox_application_id: result.sandbox_application.id,
+          sandbox_webhook_url: result.sandbox_application.webhook_url,
+          sandbox_webhook_verification_status: 'UNVERIFIED',
+          sandbox_webhook_last_tested_at: null,
+          sandbox_webhook_verified_at: null,
+          sandbox_webhook_last_test_http_status: null,
+          sandbox_webhook_last_test_latency_ms: null,
+          sandbox_webhook_last_test_error: null,
+          sandbox_active_credentials: 1,
+        }
+        : application));
+      setSandboxWebhookUrl(result.sandbox_application.webhook_url ?? '');
+      setCreatedCredentials({
+        applicationId: selectedApplication.id,
+        applicationName: selectedApplication.name,
+        title: 'Simpan kredensial sandbox (uji) ini',
+        api_key_environment_variable: 'CGS_TEST_APP_API_KEY',
+        webhook_secret_environment_variable: 'CGS_TEST_WH_SECRET',
+        sandbox: true,
+        api_key: result.credentials.api_key,
+        webhook_secret: result.credentials.webhook_secret,
+      });
+      setNotice('Mode uji siap. Kredensial live aplikasi tidak berubah.');
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Mode uji tidak dapat diaktifkan.');
+    } finally {
+      setIssuingSandboxCredentials(false);
+    }
+  };
+
+  const saveSandboxWebhook = async (event: React.FormEvent<HTMLFormElement>) => {
+    event.preventDefault();
+    if (!selectedApplication || !selectedApplication.sandbox_enabled) return;
+    setSavingSandboxWebhook(true);
+    setError('');
+    try {
+      const result = await apiRequest<{
+        sandbox_application: {
+          id: string;
+          webhook_url: string | null;
+          webhook_verification_status: 'UNVERIFIED' | 'VERIFIED' | 'FAILED';
+          webhook_last_tested_at: string | null;
+          webhook_verified_at: string | null;
+          webhook_last_test_http_status: number | null;
+          webhook_last_test_latency_ms: number | null;
+          webhook_last_test_error: string | null;
+        };
+      }>(`/api/v1/admin/applications/${encodeURIComponent(selectedApplication.id)}/sandbox`, adminKey, {
+        method: 'PUT',
+        body: JSON.stringify({ webhook_url: sandboxWebhookUrl.trim() || null }),
+      });
+      const sandbox = result.sandbox_application;
+      setApplications((current) => current.map((application) => application.id === selectedApplication.id
+        ? {
+          ...application,
+          sandbox_webhook_url: sandbox.webhook_url,
+          sandbox_webhook_verification_status: sandbox.webhook_verification_status,
+          sandbox_webhook_last_tested_at: sandbox.webhook_last_tested_at,
+          sandbox_webhook_verified_at: sandbox.webhook_verified_at,
+          sandbox_webhook_last_test_http_status: sandbox.webhook_last_test_http_status,
+          sandbox_webhook_last_test_latency_ms: sandbox.webhook_last_test_latency_ms,
+          sandbox_webhook_last_test_error: sandbox.webhook_last_test_error,
+        }
+        : application));
+      setSandboxWebhookUrl(sandbox.webhook_url ?? '');
+      setNotice(sandbox.webhook_url ? 'URL webhook sandbox disimpan.' : 'URL dikosongkan; sandbox tidak akan mengirim callback.');
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'URL webhook sandbox gagal disimpan.');
+    } finally {
+      setSavingSandboxWebhook(false);
+    }
+  };
+
+  const verifySandboxWebhook = async () => {
+    if (!selectedApplication?.sandbox_application_id || !sandboxWebhookUrl.trim()) return;
+    setCheckingSandboxWebhook(true);
+    setError('');
+    try {
+      const result = await apiRequest<{
+        verification: { status: 'VERIFIED' | 'FAILED'; tested_at: string; verified_at: string | null; http_status: number | null; latency_ms: number; error: string | null };
+      }>(`/api/v1/admin/applications/${encodeURIComponent(selectedApplication.sandbox_application_id)}/webhook-verification`, adminKey, { method: 'POST' });
+      const refreshed = await apiRequest<{ applications: Application[] }>('/api/v1/admin/applications?limit=100', adminKey);
+      setApplications(refreshed.applications);
+      setNotice(result.verification.status === 'VERIFIED' ? 'Callback sandbox berhasil diuji.' : 'Tes callback sandbox gagal. Periksa URL dan secret test.');
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Tes callback sandbox gagal dijalankan.');
+    } finally {
+      setCheckingSandboxWebhook(false);
+    }
   };
 
   const refreshSelectedApplicationStatus = async () => {
@@ -1251,19 +1393,58 @@ function App() {
         <p className="panel-intro">Detail dan konfigurasi webhook keluar untuk <code>/{selectedApplication.slug}</code>.</p>
         {createdCredentials?.applicationId === selectedApplication.id && <div className="credential-reveal">
           <div className="credential-reveal-heading"><div><span className="eyebrow">KREDENSIAL SEKALI TAMPIL</span><strong>{createdCredentials.title || `Simpan kredensial untuk ${createdCredentials.applicationName}`}</strong></div><button className="button button--icon" onClick={() => setCreatedCredentials(null)} aria-label="Tutup kredensial sekali tampil"><X size={15} /></button></div>
-          <p>Nilai ini hanya berada sementara di memori tab dan tidak dapat ditampilkan ulang. Simpan di secret manager backend, bukan browser, repository, URL, atau chat. API key mengautentikasi backend ke API Zevo Pay; <code>whSecret</code> memverifikasi relay <code>X-CGS-Signature</code>. Keduanya berbeda dari token ingress Trakteer <code>X-Webhook-Token</code>.</p>
+          <p>{createdCredentials.sandbox
+            ? <>Kredensial uji ini hanya ditampilkan sekali. Simpan di backend pengembangan, bukan browser atau repository. API key <code>cgs_test_…</code> hanya membuat simulasi; tidak ada transaksi uang sungguhan. Secret di bawah hanya untuk verifikasi callback sandbox.</>
+            : <>Nilai ini hanya berada sementara di memori tab dan tidak dapat ditampilkan ulang. Simpan di secret manager backend, bukan browser, repository, URL, atau chat. API key mengautentikasi backend ke API Zevo Pay; <code>whSecret</code> memverifikasi relay <code>X-CGS-Signature</code>. Keduanya berbeda dari token ingress Trakteer <code>X-Webhook-Token</code>.</>}</p>
           {createdCredentials.api_key && <>
             <div className="credential-row"><span><small>APP API KEY · {createdCredentials.api_key_environment_variable || 'CGS_APP_API_KEY'}</small><code>{createdCredentials.api_key}</code></span><button className="button button--secondary" onClick={() => void copy('new-app-api-key', createdCredentials.api_key!)}>{copied === 'new-app-api-key' ? <CheckCircle2 size={14} /> : <Copy size={14} />}{copied === 'new-app-api-key' ? 'Tersalin' : 'Salin'}</button></div>
-            <p>Pasang key baru di backend dan kirim sebagai <code>Authorization: Bearer &lt;key baru&gt;</code>. Setelah request uji sukses memakai key baru, panggil <code>POST /api/v1/credentials/confirm-rotation</code> dari backend dengan key yang sama. Baru setelah konfirmasi key lama dicabut. Jika tes gagal, jangan konfirmasi; key lama tetap dapat dipakai.</p>
+            {createdCredentials.sandbox
+              ? <p>Pasang sebagai <code>CGS_TEST_APP_API_KEY</code> di backend pengembangan. Gunakan base URL API yang sama seperti live; format request tidak berubah. Jangan gunakan key ini di production. Untuk kembali ke transaksi live, ganti konfigurasi server ke API key live aplikasi.</p>
+              : <p>Pasang key baru di backend dan kirim sebagai <code>Authorization: Bearer &lt;key baru&gt;</code>. Setelah request uji sukses memakai key baru, panggil <code>POST /api/v1/credentials/confirm-rotation</code> dari backend dengan key yang sama. Baru setelah konfirmasi key lama dicabut. Jika tes gagal, jangan konfirmasi; key lama tetap dapat dipakai.</p>}
           </>}
           {createdCredentials.webhook_secret && <>
-            <div className="credential-row"><span><small>OUTGOING whSecret · CGS_WH_SECRET_NEXT</small><code>{createdCredentials.webhook_secret}</code></span><button className="button button--secondary" onClick={() => void copy('new-app-whsecret', createdCredentials.webhook_secret!)}>{copied === 'new-app-whsecret' ? <CheckCircle2 size={14} /> : <Copy size={14} />}{copied === 'new-app-whsecret' ? 'Tersalin' : 'Salin'}</button></div>
-            <p>Tambahkan sebagai <code>CGS_WH_SECRET_NEXT</code>; receiver harus mencoba verifikasi dengan secret aktif dan kandidat. Jalankan “Tes kandidat whSecret”; setelah lolos, konfirmasi di dashboard, jadikan nilai baru sebagai <code>CGS_WH_SECRET</code>, simpan nilai lama sementara sebagai <code>CGS_WH_SECRET_PREVIOUS</code>, lalu hapus PREVIOUS setelah delivery stabil.</p>
+            <div className="credential-row"><span><small>{createdCredentials.sandbox ? 'SANDBOX WEBHOOK SECRET · ' : 'OUTGOING whSecret · '}{createdCredentials.webhook_secret_environment_variable || 'CGS_WH_SECRET_NEXT'}</small><code>{createdCredentials.webhook_secret}</code></span><button className="button button--secondary" onClick={() => void copy('new-app-whsecret', createdCredentials.webhook_secret!)}>{copied === 'new-app-whsecret' ? <CheckCircle2 size={14} /> : <Copy size={14} />}{copied === 'new-app-whsecret' ? 'Tersalin' : 'Salin'}</button></div>
+            {createdCredentials.sandbox
+              ? <p>Pasang sebagai <code>CGS_TEST_WH_SECRET</code> pada backend pengembangan untuk memverifikasi signature callback sandbox. Event pembayaran uji menyertakan <code>environment: "sandbox"</code>; jangan tandai order live sebagai lunas dari event tersebut.</p>
+              : <p>Tambahkan sebagai <code>CGS_WH_SECRET_NEXT</code>; receiver harus mencoba verifikasi dengan secret aktif dan kandidat. Jalankan “Tes kandidat whSecret”; setelah lolos, konfirmasi di dashboard, jadikan nilai baru sebagai <code>CGS_WH_SECRET</code>, simpan nilai lama sementara sebagai <code>CGS_WH_SECRET_PREVIOUS</code>, lalu hapus PREVIOUS setelah delivery stabil.</p>}
           </>}
         </div>}
-        <div className="application-metrics"><div><small>PEMBAYARAN</small><strong className="mono">{selectedApplication.payment_count}</strong></div><div><small>KREDENSIAL AKTIF</small><strong className="mono">{selectedApplication.active_credentials}</strong></div><div><small>DIBUAT</small><strong>{formatDate(selectedApplication.created_at)}</strong></div></div>
+        <div className="application-metrics"><div><small>PEMBAYARAN LIVE</small><strong className="mono">{selectedApplication.payment_count}</strong></div><div><small>KREDENSIAL AKTIF</small><strong className="mono">{selectedApplication.active_credentials}</strong></div><div><small>DIBUAT</small><strong>{formatDate(selectedApplication.created_at)}</strong></div></div>
+        <section className="sandbox-card" aria-labelledby="sandbox-title">
+          <div className="sandbox-card-heading">
+            <div><span className="eyebrow">PENGEMBANGAN TANPA UANG SUNGGUHAN</span><strong id="sandbox-title">Mode uji (Sandbox)</strong></div>
+            <span className={statusClass(selectedApplication.sandbox_enabled ? 'ACTIVE' : 'PENDING')}>{selectedApplication.sandbox_enabled ? 'SIAP DIGUNAKAN' : 'BELUM DIAKTIFKAN'}</span>
+          </div>
+          <p>Gunakan kredensial uji untuk membuat pembayaran simulasi. Alur ini tidak menghubungi Trakteer atau gateway dan tidak mengubah transaksi live aplikasi.</p>
+          {selectedApplication.sandbox_enabled && <>
+            <div className="sandbox-safe-note"><ShieldCheck size={16} /><span><strong>Transaksi uji saja.</strong> Di checkout, pilih hasil simulasi seperti berhasil atau gagal. Data sandbox tersimpan terpisah dari pembayaran live.</span></div>
+            <div className="sandbox-metrics"><span><small>PEMBAYARAN UJI</small><strong>{selectedApplication.sandbox_payment_count}</strong></span><span><small>CALLBACK UJI</small><strong>{selectedApplication.sandbox_delivery_count}</strong></span></div>
+            <form className="sandbox-webhook-form" onSubmit={saveSandboxWebhook}>
+              <label>URL callback sandbox <small>Opsional · HTTPS publik · gunakan server staging/pengembangan, bukan endpoint live.</small>
+                <input value={sandboxWebhookUrl} onChange={(event) => setSandboxWebhookUrl(event.target.value)} type="url" maxLength={2048} placeholder="https://staging.example.com/webhooks/cgs" />
+              </label>
+              <div className="sandbox-webhook-status">
+                <span className={statusClass(selectedApplication.sandbox_webhook_verification_status)}>{selectedApplication.sandbox_webhook_verification_status === 'VERIFIED' ? 'CALLBACK TERVERIFIKASI' : selectedApplication.sandbox_webhook_verification_status === 'FAILED' ? 'TES CALLBACK GAGAL' : 'CALLBACK BELUM DITES'}</span>
+                {selectedApplication.sandbox_webhook_last_tested_at && <small>HTTP {selectedApplication.sandbox_webhook_last_test_http_status ?? '—'} · {selectedApplication.sandbox_webhook_last_test_latency_ms ?? '—'} ms</small>}
+              </div>
+              {selectedApplication.sandbox_webhook_last_test_error && <p className="sandbox-webhook-error" role="alert">{selectedApplication.sandbox_webhook_last_test_error}</p>}
+              <div className="sandbox-actions">
+                <button className="button button--secondary" type="submit" disabled={!connected || savingSandboxWebhook || issuingSandboxCredentials || checkingSandboxWebhook}>{savingSandboxWebhook ? <RefreshCw size={14} className="spin" /> : <Save size={14} />}{savingSandboxWebhook ? 'Menyimpan…' : 'Simpan URL uji'}</button>
+                <button className="button button--ghost" type="button" onClick={() => void verifySandboxWebhook()} disabled={!connected || !selectedApplication.sandbox_webhook_url || sandboxWebhookUrl.trim() !== selectedApplication.sandbox_webhook_url || savingSandboxWebhook || checkingSandboxWebhook || issuingSandboxCredentials}>{checkingSandboxWebhook ? <RefreshCw size={14} className="spin" /> : <Webhook size={14} />}{checkingSandboxWebhook ? 'Menguji…' : 'Tes callback'}</button>
+              </div>
+              {!selectedApplication.sandbox_webhook_url && <p className="sandbox-help">Tanpa URL callback, Anda tetap dapat mencoba checkout dan membaca status melalui API, tetapi webhook tidak dikirim. Untuk server lokal, gunakan tunnel HTTPS publik; alamat <code>localhost</code> tidak dapat dijangkau Zevo Pay.</p>}
+            </form>
+          </>}
+          <div className="sandbox-actions sandbox-actions--footer">
+            <button className="button button--primary" type="button" onClick={() => void issueSandboxCredentials()} disabled={!connected || issuingSandboxCredentials || savingApplication || deletingApplication || checkingWebhook || checkingSandboxWebhook}>
+              {issuingSandboxCredentials ? <RefreshCw size={15} className="spin" /> : <KeyRound size={15} />}
+              {issuingSandboxCredentials ? 'Menyiapkan…' : selectedApplication.sandbox_enabled ? 'Terbitkan ulang kredensial uji' : 'Aktifkan mode uji'}
+            </button>
+            {selectedApplication.sandbox_enabled && <small>Kredensial uji terpisah; penerbitan ulang mencabut API key uji lama. Kredensial live tidak berubah.</small>}
+          </div>
+        </section>
         <div className="credential-management-card">
-          <div className="credential-management-heading"><div><span className="eyebrow">AUTENTIKASI APLIKASI</span><strong>API key backend</strong></div><span className={statusClass(selectedApplication.api_key_rotation_pending ? 'PENDING' : 'ACTIVE')}>{selectedApplication.api_key_rotation_pending ? 'ROTASI MENUNGGU KONFIRMASI' : 'AKTIF'}</span></div>
+          <div className="credential-management-heading"><div><span className="eyebrow">AUTENTIKASI APLIKASI LIVE</span><strong>API key backend</strong></div><span className={statusClass(selectedApplication.api_key_rotation_pending ? 'PENDING' : 'ACTIVE')}>{selectedApplication.api_key_rotation_pending ? 'ROTASI MENUNGGU KONFIRMASI' : 'AKTIF'}</span></div>
           <p>API key lama tidak dapat dibaca kembali. Terbitkan pengganti kapan saja, termasuk untuk aplikasi yang sudah memiliki pesanan, pembayaran <code>PENDING</code>, atau riwayat webhook keluar. Key lama tetap diterima sampai backend memakai key baru dan memanggil endpoint konfirmasi.</p>
           {selectedApplication.api_key_rotation_pending && <>
             <p className="credential-pending-note">Key pengganti sudah diterbitkan. Setelah backend menguji key tersebut, konfirmasi dari server pelanggan dengan <code>POST /api/v1/credentials/confirm-rotation</code>. Key lama tetap aktif hingga konfirmasi tersebut sukses.{selectedApplication.status === 'SUSPENDED' && <> Aplikasi suspended tetap menolak endpoint merchant lainnya sampai statusnya diaktifkan.</>}</p>
@@ -1278,7 +1459,7 @@ function App() {
           <label>Nama aplikasi<input value={applicationDraft.name} onChange={(event) => setApplicationDraft((draft) => ({ ...draft, name: event.target.value }))} maxLength={120} required /></label>
           <label>Deskripsi<input value={applicationDraft.description} onChange={(event) => setApplicationDraft((draft) => ({ ...draft, description: event.target.value }))} maxLength={255} placeholder="Deskripsi singkat" /></label>
           <label>Situs publik untuk ikon checkout <small>Opsional; ikon dicari otomatis dari situs HTTPS. Kosongkan untuk memakai inisial aplikasi.</small><input value={applicationDraft.website_url} onChange={(event) => setApplicationDraft((draft) => ({ ...draft, website_url: event.target.value }))} maxLength={2048} type="url" placeholder="https://app.example.com" autoComplete="url" /></label>
-          <label>Webhook URL<input value={applicationDraft.webhook_url} onChange={(event) => setApplicationDraft((draft) => ({ ...draft, webhook_url: event.target.value }))} maxLength={2048} type="url" placeholder="https://app.example.com/webhooks/cgs" required /></label>
+          <label>Webhook URL LIVE<input value={applicationDraft.webhook_url} onChange={(event) => setApplicationDraft((draft) => ({ ...draft, webhook_url: event.target.value }))} maxLength={2048} type="url" placeholder="https://app.example.com/webhooks/cgs" required /></label>
           <fieldset className="trakteer-settings-block">
             <legend>Pengaturan Trakteer per aplikasi</legend>
             <p className="trakteer-settings-intro">Default-nya mati agar perilaku aplikasi lama tidak berubah. Saat aktif, pilihan di bawah hanya berlaku untuk payment baru dari aplikasi ini.</p>
@@ -1388,7 +1569,7 @@ function App() {
           <div className="application-danger-copy"><strong>Hapus aplikasi</strong><p>{selectedApplication.status !== 'SUSPENDED'
             ? 'Tangguhkan aplikasi dan simpan perubahan terlebih dahulu sebelum menghapusnya.'
             : applicationHasHistory(selectedApplication)
-              ? `Aplikasi memiliki ${selectedApplication.order_count} pesanan, ${selectedApplication.payment_count} pembayaran, dan ${selectedApplication.delivery_count} webhook keluar. Riwayat transaksi dipertahankan; aplikasi hanya dapat ditangguhkan.`
+              ? 'Aplikasi memiliki riwayat transaksi atau webhook live/sandbox. Data dipertahankan; aplikasi hanya dapat ditangguhkan.'
               : 'Aplikasi ini belum memiliki riwayat pesanan, pembayaran, atau webhook keluar. Penghapusan permanen juga mencabut kredensial aktif.'}</p></div>
           <button className="button button--danger" type="button" onClick={() => void deleteSelectedApplication()} disabled={!connected || deletingApplication || savingApplication || checkingWebhook || selectedApplication.status !== 'SUSPENDED' || applicationHasHistory(selectedApplication)}>
             {deletingApplication ? <RefreshCw className="spin" size={15} /> : <Trash2 size={15} />}{deletingApplication ? 'Menghapus…' : 'Hapus aplikasi'}

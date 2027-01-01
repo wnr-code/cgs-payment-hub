@@ -10,6 +10,7 @@ export async function listPublicApplications(env: Env): Promise<Response> {
     `SELECT a.name
      FROM applications a
      WHERE a.status = 'ACTIVE'
+       AND a.environment = 'live'
        AND a.webhook_url IS NOT NULL
        AND length(trim(a.webhook_url)) > 0
      ORDER BY a.name COLLATE NOCASE ASC

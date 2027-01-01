@@ -69,7 +69,7 @@ async function authenticateApplicationCredential(request: Request, env: Env, act
   const statusFilter = activeOnly ? " AND a.status = 'ACTIVE'" : '';
   const row = await env['bin-pay'].prepare(
     `SELECT c.id AS credential_id, c.rotation_pending, c.rotation_confirmed_at,
-            a.id AS app_id, a.name AS app_name
+            a.id AS app_id, a.name AS app_name, a.environment AS app_environment
      FROM application_credentials c
      JOIN applications a ON a.id = c.app_id
      WHERE c.secret_hash = ? AND c.revoked_at IS NULL${statusFilter}
@@ -78,10 +78,14 @@ async function authenticateApplicationCredential(request: Request, env: Env, act
     credential_id: string;
     app_id: string;
     app_name: string;
+    app_environment: 'live' | 'sandbox';
     rotation_pending: number;
     rotation_confirmed_at: string | null;
   }>();
   if (!row) throw new HttpError(401, 'unauthorized', 'API key aplikasi tidak valid atau telah dicabut.');
+  if (row.app_environment !== 'live' && row.app_environment !== 'sandbox') {
+    throw new HttpError(503, 'application_environment_invalid', 'Environment aplikasi tidak valid; operasi pembayaran ditolak.');
+  }
 
   const now = new Date().toISOString();
   await env['bin-pay'].prepare('UPDATE application_credentials SET last_used_at = ? WHERE id = ?')
@@ -90,6 +94,7 @@ async function authenticateApplicationCredential(request: Request, env: Env, act
     appId: row.app_id,
     appName: row.app_name,
     credentialId: row.credential_id,
+    environment: row.app_environment,
     rotationPending: row.rotation_pending === 1,
     rotationConfirmedAt: row.rotation_confirmed_at,
   };

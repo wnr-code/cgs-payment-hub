@@ -19,6 +19,29 @@ Aplikasi klien membuka `checkout_url` yang dikembalikan API.
 
 Kunci API dan secret callback hanya digunakan di backend aplikasi. Jangan menaruhnya pada JavaScript browser, PWA, APK, atau aplikasi mobile.
 
+## Mode uji (Sandbox) tanpa transaksi uang nyata
+
+Setiap aplikasi baru dan aplikasi yang sudah terdaftar tetap berada di environment **live** secara default. Untuk menguji integrasi, buka detail aplikasi pada dashboard dan pilih **Aktifkan mode uji**. Ini membuat record aplikasi sandbox serta kredensial terpisah; bukan toggle yang mengubah kredensial live.
+
+- API key uji berawalan `cgs_test_` dan secret callback uji `cgs_test_whsec_`. Simpan sebagai `CGS_TEST_APP_API_KEY` dan `CGS_TEST_WH_SECRET` di backend pengembangan/staging saja. Penerbitan ulang mencabut API key sandbox lama, tetapi tidak mengubah kredensial live.
+- Gunakan base URL serta format API yang sama. `POST /api/v1/payments/create` membuat intent simulator; jalur tersebut tidak meminta sesi ke Trakteer, Xendit, Midtrans, atau gateway lain.
+- Checkout menampilkan **MODE UJI — TANPA UANG NYATA**. Dari halaman itu pilih simulasi berhasil, gagal, atau kedaluwarsa untuk menguji pembaruan status.
+- Callback opsional hanya dikirim untuk hasil simulasi **berhasil (PAID)**, ke URL sandbox tersendiri yang diatur pada detail aplikasi. Hasil FAILED/EXPIRED hanya memperbarui status. Gunakan endpoint HTTPS staging, bukan pemroses invoice live. Signature menggunakan `CGS_TEST_WH_SECRET`; event pembayaran sandbox membawa `environment: "sandbox"` dan `test_mode: true`.
+- Arahkan callback uji hanya ke staging dengan database uji terpisah. Jangan pasang `CGS_TEST_WH_SECRET` pada production; receiver production tidak akan menerima callback uji, dan tidak boleh menandai pesanan live lunas dari event berlabel Sandbox.
+- Order, pembayaran, event, dan delivery sandbox tetap terpisah. Ringkasan, daftar pembayaran, laporan, dan pemantauan webhook live hanya memuat environment live.
+
+Contoh membuat checkout uji dari backend:
+
+```bash
+curl --fail-with-body -X POST https://pay.cgs.my.id/api/v1/payments/create \
+  -H 'Authorization: Bearer $CGS_TEST_APP_API_KEY' \
+  -H 'Idempotency-Key: sandbox-try-001' \
+  -H 'Content-Type: application/json' \
+  -d '{"amount":15000,"currency":"IDR","payment_method":"qris","external_reference":"TEST-ORDER-001","description":"Pesanan uji"}'
+```
+
+Respons sandbox menandai `environment: "sandbox"` dan `test_mode: true`; simpan ID transaksi dan `checkout_url` pada backend seperti biasa, lalu gunakan tombol simulasi pada checkout untuk memilih hasil.
+
 ## 1. Persiapan
 
 1. Daftarkan aplikasi melalui pengelola Zevo Pay dan dapatkan kredensial untuk aplikasi tersebut.

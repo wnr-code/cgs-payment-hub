@@ -59,8 +59,10 @@ describe('admin webhook delivery monitor', () => {
       summary: { total: 9, pending: 1, in_flight: 2, delivered: 5, dead: 1 },
     });
     expect(queries).toHaveLength(2);
+    expect(queries[0]?.sql).toContain("a.environment = 'live'");
     expect(queries[0]?.sql).toContain('d.status = ? AND d.app_id = ?');
     expect(queries[0]?.sql).toContain("json_extract(d.payload_json, '$.id') AS event_id");
+    expect(queries[1]?.sql).toContain("a.environment = 'live'");
     expect(queries[0]?.bindings).toEqual(['DELIVERED', 'app_123', 10]);
     expect(queries[1]?.bindings).toEqual(['app_123', 'app_123']);
   });

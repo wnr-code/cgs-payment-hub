@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { createApplication, deleteApplication, updateApplication } from '../../src/worker/admin';
+import { createApplication, deleteApplication, issueSandboxCredentials, updateApplication, updateSandboxApplication } from '../../src/worker/admin';
 import { hmacHex } from '../../src/worker/crypto';
 import type { Env } from '../../src/worker/types';
 
@@ -15,6 +15,8 @@ function applicationEnv(options: {
   existingWebhookUrl?: string | null;
   webhookVerificationStatus?: string;
   history?: { order_count?: number; payment_count?: number; delivery_count?: number };
+  existingSandbox?: boolean;
+  sandboxWebhookUrl?: string | null;
   deleteChanges?: number;
 } = {}) {
   const queries: Array<{ sql: string; bindings: unknown[] }> = [];
@@ -33,6 +35,25 @@ function applicationEnv(options: {
             queries.push({ sql, bindings });
             if (sql.includes('SELECT id, display_name, status FROM admin_users')) {
               return { id: 'adm_test', display_name: 'CGS Admin', status: 'ACTIVE' } as T;
+            }
+            if (sql.includes('SELECT id, slug, name FROM applications WHERE id = ? AND environment = \'live\'')) {
+              return { id: 'app_test', slug: 'quran-digital', name: 'Quran Digital' } as T;
+            }
+            if (sql.includes('SELECT id FROM applications WHERE id = ? AND environment = \'live\'')) {
+              return { id: 'app_test' } as T;
+            }
+            if (sql.includes('FROM applications') && sql.includes('parent_application_id') && sql.includes("environment = 'sandbox'")) {
+              return options.existingSandbox ? {
+                id: 'app_sandbox_test',
+                prefix: 'T9A01',
+                webhook_url: options.sandboxWebhookUrl === undefined ? null : options.sandboxWebhookUrl,
+                webhook_verification_status: 'UNVERIFIED',
+                webhook_last_tested_at: null,
+                webhook_verified_at: null,
+                webhook_last_test_http_status: null,
+                webhook_last_test_latency_ms: null,
+                webhook_last_test_error: null,
+              } as T : null;
             }
             if (sql.includes('SELECT id, prefix, name, description, website_url, webhook_url, status')) {
               return options.existingApplication ? {
@@ -60,7 +81,7 @@ function applicationEnv(options: {
                 status: options.existingStatus ?? 'ACTIVE',
               } as T : null;
             }
-            if (sql.includes('SELECT (SELECT COUNT(*) FROM orders WHERE app_id = ?)')) {
+            if (sql.includes('SELECT (SELECT COUNT(*) FROM orders WHERE app_id = ? OR app_id IN')) {
               return {
                 order_count: options.history?.order_count ?? 0,
                 payment_count: options.history?.payment_count ?? 0,
@@ -111,13 +132,15 @@ describe('application registration', () => {
       env,
       'req_create_app',
     );
-    const payload = await response.json() as { application: { prefix: string; website_url: string | null; webhook_url: string; webhook_secret_fingerprint: string }; credentials: { api_key: string; webhook_secret: string } };
+    const payload = await response.json() as { application: { prefix: string; website_url: string | null; webhook_url: string; webhook_secret_fingerprint: string; sandbox_enabled: boolean; sandbox_application_id: string | null }; credentials: { api_key: string; webhook_secret: string } };
 
     expect(response.status).toBe(201);
     expect(payload.application).toMatchObject({
       prefix: 'QRN',
       website_url: 'https://quran.cgs.my.id',
       webhook_url: 'https://quran.cgs.my.id/api/payment-webhook',
+      sandbox_enabled: false,
+      sandbox_application_id: null,
     });
     expect(payload.credentials.api_key).toMatch(/^cgs_live_/);
     expect(payload.credentials.webhook_secret).toMatch(/^cgs_whsec_/);
@@ -320,6 +343,76 @@ describe('application registration', () => {
     expect(update?.bindings[6]).toBe('VERIFIED');
   });
 
+  it('issues separate one-time sandbox credentials without changing the live application key', async () => {
+    const { env, queries } = applicationEnv();
+    const response = await issueSandboxCredentials(
+      new Request('https://pay.cgs.my.id/api/v1/admin/applications/app_test/sandbox', {
+        method: 'POST',
+        headers: { 'x-admin-key': adminKey },
+      }),
+      env,
+      'app_test',
+      'req_issue_sandbox',
+    );
+    const payload = await response.json() as {
+      sandbox_application: { id: string; webhook_url: string | null };
+      credentials: { api_key: string; webhook_secret: string };
+      installation: { api_key_environment_variable: string; webhook_secret_environment_variable: string };
+    };
+
+    expect(response.status).toBe(201);
+    expect(payload.credentials.api_key).toMatch(/^cgs_test_/);
+    expect(payload.credentials.webhook_secret).toMatch(/^cgs_test_whsec_/);
+    expect(payload.installation).toMatchObject({
+      api_key_environment_variable: 'CGS_TEST_APP_API_KEY',
+      webhook_secret_environment_variable: 'CGS_TEST_WH_SECRET',
+      request_header: 'Authorization: Bearer <CGS_TEST_APP_API_KEY>',
+      base_url: 'https://pay.cgs.my.id',
+    });
+    expect(queries.some(({ sql, bindings }) => sql.includes('INSERT INTO applications') &&
+      sql.includes("'sandbox'") && bindings.includes('app_test'))).toBe(true);
+    expect(queries.some(({ sql, bindings }) => sql.includes('INSERT INTO application_credentials') &&
+      bindings.includes(payload.sandbox_application.id))).toBe(true);
+    expect(queries.some(({ sql }) => sql.includes('UPDATE application_credentials'))).toBe(false);
+  });
+
+  it('reissues only sandbox credentials and stores an optional HTTPS sandbox webhook', async () => {
+    const { env, queries } = applicationEnv({ existingSandbox: true, sandboxWebhookUrl: 'https://staging.example.com/cgs' });
+    const issue = await issueSandboxCredentials(
+      new Request('https://pay.cgs.my.id/api/v1/admin/applications/app_test/sandbox', {
+        method: 'POST', headers: { 'x-admin-key': adminKey },
+      }), env, 'app_test', 'req_reissue_sandbox',
+    );
+    const issued = await issue.json() as { sandbox_application: { id: string }; credentials: { api_key: string } };
+    expect(issue.status).toBe(201);
+    expect(queries.some(({ sql, bindings }) => sql.includes('UPDATE application_credentials SET revoked_at') &&
+      bindings.includes('app_sandbox_test'))).toBe(true);
+    expect(queries.some(({ sql, bindings }) => sql.includes("environment = 'sandbox'") &&
+      bindings.includes('app_sandbox_test') && bindings.includes('app_test'))).toBe(true);
+    const sandboxSecretReset = queries.find(({ sql }) => sql.includes('SET webhook_secret_ciphertext = ?'))?.sql ?? '';
+    expect(sandboxSecretReset).toContain('webhook_secret_pending_ciphertext = NULL');
+    expect(sandboxSecretReset).toContain('webhook_secret_pending_verified_at = NULL');
+
+    const saved = await updateSandboxApplication(
+      new Request('https://pay.cgs.my.id/api/v1/admin/applications/app_test/sandbox', {
+        method: 'PUT',
+        headers: { 'x-admin-key': adminKey, 'content-type': 'application/json' },
+        body: JSON.stringify({ webhook_url: 'https://staging.example.com/new-callback' }),
+      }), env, 'app_test', 'req_save_sandbox_webhook',
+    );
+    expect(saved.status).toBe(200);
+    expect(await saved.json()).toMatchObject({
+      sandbox_application: {
+        id: 'app_sandbox_test',
+        webhook_url: 'https://staging.example.com/new-callback',
+        webhook_verification_status: 'UNVERIFIED',
+      },
+    });
+    expect(queries.some(({ sql, bindings }) => sql.includes("SET webhook_url = ?, webhook_verification_status = ?") &&
+      bindings.includes('https://staging.example.com/new-callback') && bindings.includes('app_sandbox_test'))).toBe(true);
+    expect(issued.credentials.api_key).toMatch(/^cgs_test_/);
+  });
+
   it('deletes a suspended unused application and audits the action', async () => {
     const { env, queries } = applicationEnv({ existingApplication: true, existingStatus: 'SUSPENDED' });
     const response = await deleteApplication(
@@ -338,7 +431,8 @@ describe('application registration', () => {
       application: { id: 'app_test', slug: 'quran-digital', name: 'Quran Digital' },
     });
     expect(queries.some(({ sql, bindings }) => sql.includes('DELETE FROM applications') &&
-      sql.includes('NOT EXISTS (SELECT 1 FROM orders') && bindings.length === 4)).toBe(true);
+      sql.includes('environment = \'live\'') &&
+      sql.includes('app_id IN (SELECT id FROM applications WHERE parent_application_id = ?)') && bindings.length === 7)).toBe(true);
     expect(queries.some(({ sql, bindings }) => sql.includes('INSERT INTO audit_logs') &&
       bindings.includes('application.deleted'))).toBe(true);
   });

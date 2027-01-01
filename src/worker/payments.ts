@@ -141,7 +141,7 @@ async function loadPayment(env: Env, appId: string, paymentId: string): Promise<
     `SELECT p.id, p.order_id, p.app_id, p.reference_code, p.amount, p.currency, p.status,
             p.checkout_token_hash, p.expires_at, p.created_at, p.updated_at, p.paid_at,
             p.provider_reference, p.instructions_json, p.requested_amount, o.description AS order_description,
-            o.external_reference, o.return_url, a.name AS app_name
+            o.external_reference, o.return_url, a.name AS app_name, a.environment AS app_environment
      FROM payments p
      JOIN orders o ON o.id = p.order_id
      JOIN applications a ON a.id = p.app_id
@@ -227,7 +227,9 @@ async function responseForPayment(
     created_at: payment.created_at,
     return_url: payment.return_url ?? null,
     payment_instructions: paymentInstructions,
-    provider_checkout_ready: Boolean(paymentInstructions?.qr_string || paymentInstructions?.checkout_url),
+    provider_checkout_ready: payment.app_environment === 'sandbox' || Boolean(paymentInstructions?.qr_string || paymentInstructions?.checkout_url),
+    environment: payment.app_environment === 'sandbox' ? 'sandbox' : 'live',
+    ...(payment.app_environment === 'sandbox' ? { test_mode: true } : {}),
   };
   if (checkoutToken) {
     response.checkout_token = checkoutToken;
@@ -239,6 +241,124 @@ async function responseForPayment(
 export async function createPayment(request: Request, env: Env, requestId?: string): Promise<Response> {
   const auth = await authenticateApp(request, env);
   return createPaymentForApp(request, env, auth, requestId);
+}
+
+const SANDBOX_PROVIDER_ACCOUNT_ID = 'prv_cgs_sandbox';
+
+async function createSandboxPaymentForApp(
+  request: Request,
+  env: Env,
+  auth: AppAuth,
+  input: CreateInput,
+  idemKey: string,
+): Promise<Response> {
+  const application = await env['bin-pay'].prepare(
+    `SELECT id, prefix, name FROM applications
+     WHERE id = ? AND environment = 'sandbox' AND status = 'ACTIVE' LIMIT 1`,
+  ).bind(auth.appId).first<{ id: string; prefix: string | null; name: string }>();
+  if (!application || !application.prefix) {
+    throw new HttpError(401, 'sandbox_key_inactive', 'Kredensial sandbox tidak aktif. Periksa status aplikasi pada dashboard.');
+  }
+
+  const [phoneFingerprint, cashtagFingerprint] = await Promise.all([
+    input.phone ? hmacHex(env.CHECKOUT_TOKEN_SECRET || '', `sandbox-phone:${input.phone}`) : Promise.resolve(null),
+    input.cashtag ? hmacHex(env.CHECKOUT_TOKEN_SECRET || '', `sandbox-cashtag:${input.cashtag}`) : Promise.resolve(null),
+  ]);
+  const requestHashPayload: Record<string, unknown> = {
+    environment: 'sandbox',
+    app_id: auth.appId,
+    amount: input.amount,
+    currency: input.currency,
+    description: input.description,
+    external_reference: input.externalReference,
+    return_url: input.returnUrl,
+    metadata: input.metadata,
+    payment_method: input.paymentMethod,
+    rounding: input.rounding,
+    phone_fingerprint: phoneFingerprint,
+    cashtag_fingerprint: cashtagFingerprint,
+  };
+  if (input.supportMessage !== null) requestHashPayload.support_message = input.supportMessage;
+  const requestHash = await sha256Hex(JSON.stringify(canonicalize(requestHashPayload)));
+  const checkedAt = new Date().toISOString();
+  const prior = await env['bin-pay'].prepare(
+    `SELECT request_hash, payment_id FROM idempotency_records
+     WHERE app_id = ? AND idempotency_key = ? AND expires_at > ? LIMIT 1`,
+  ).bind(auth.appId, idemKey, checkedAt).first<{ request_hash: string; payment_id: string }>();
+  if (prior) {
+    if (prior.request_hash !== requestHash) {
+      throw new HttpError(409, 'idempotency_conflict', 'Idempotency-Key ini sudah digunakan untuk payload sandbox yang berbeda.');
+    }
+    const existing = await loadPayment(env, auth.appId, prior.payment_id);
+    if (!existing) throw new HttpError(500, 'idempotency_incomplete', 'Data idempotensi sandbox tidak lengkap; hubungi administrator.');
+    return responseForPayment(request, env, existing, 200, true);
+  }
+
+  if (input.externalReference) {
+    const existingReference = await env['bin-pay'].prepare(
+      'SELECT id FROM orders WHERE app_id = ? AND external_reference = ? LIMIT 1',
+    ).bind(auth.appId, input.externalReference).first<{ id: string }>();
+    if (existingReference) throw new HttpError(409, 'external_reference_conflict', 'external_reference tersebut sudah pernah dipakai dalam sandbox aplikasi ini.');
+  }
+
+  const orderId = randomId('ord_sandbox');
+  const paymentId = randomId('pay_sandbox');
+  const referenceCode = `${application.prefix}-${crypto.randomUUID().replace(/-/g, '').slice(0, 10).toUpperCase()}`;
+  const checkoutToken = await deriveCheckoutToken(paymentId, env.CHECKOUT_TOKEN_SECRET || '');
+  const checkoutTokenHash = await sha256Hex(checkoutToken);
+  const now = new Date();
+  const nowIso = now.toISOString();
+  const expiresAt = new Date(now.getTime() + 30 * 60 * 1000).toISOString();
+  const idempotencyExpiresAt = new Date(now.getTime() + IDEMPOTENCY_RETENTION_MS).toISOString();
+  const metadataJson = input.metadata ? JSON.stringify(input.metadata) : null;
+  const instructionsJson = JSON.stringify({
+    provider: 'sandbox',
+    environment: 'sandbox',
+    payment_method: input.paymentMethod,
+    payment_method_label: input.paymentMethod.toUpperCase(),
+  });
+
+  await env['bin-pay'].batch([
+    env['bin-pay'].prepare(
+      `INSERT INTO idempotency_records (app_id, idempotency_key, request_hash, order_id, payment_id, created_at, expires_at)
+       VALUES (?, ?, ?, ?, ?, ?, ?)
+       ON CONFLICT(app_id, idempotency_key) DO UPDATE SET
+         request_hash = excluded.request_hash, order_id = excluded.order_id,
+         payment_id = excluded.payment_id, created_at = excluded.created_at,
+         expires_at = excluded.expires_at
+       WHERE idempotency_records.expires_at <= excluded.created_at`,
+    ).bind(auth.appId, idemKey, requestHash, orderId, paymentId, nowIso, idempotencyExpiresAt),
+    env['bin-pay'].prepare(
+      `INSERT INTO orders
+         (id, app_id, external_reference, reference_code, amount, currency, description, metadata_json, return_url, status, created_at, updated_at)
+       SELECT ?, ?, ?, ?, ?, ?, ?, ?, ?, 'PENDING', ?, ?
+       WHERE EXISTS (
+         SELECT 1 FROM idempotency_records
+         WHERE app_id = ? AND idempotency_key = ? AND request_hash = ? AND payment_id = ?
+       )`,
+    ).bind(orderId, auth.appId, input.externalReference, referenceCode, input.amount, input.currency,
+      input.description, metadataJson, input.returnUrl, nowIso, nowIso, auth.appId, idemKey, requestHash, paymentId),
+    env['bin-pay'].prepare(
+      `INSERT INTO payments
+         (id, order_id, app_id, reference_code, amount, requested_amount, currency, status,
+          checkout_token_hash, provider_account_id, instructions_json, expires_at, created_at, updated_at)
+       SELECT ?, ?, ?, ?, ?, ?, ?, 'PENDING', ?, ?, ?, ?, ?, ?
+       WHERE EXISTS (SELECT 1 FROM orders WHERE id = ? AND app_id = ?)`,
+    ).bind(paymentId, orderId, auth.appId, referenceCode, input.amount, input.amount, input.currency,
+      checkoutTokenHash, SANDBOX_PROVIDER_ACCOUNT_ID, instructionsJson, expiresAt, nowIso, nowIso, orderId, auth.appId),
+  ]);
+
+  const committed = await env['bin-pay'].prepare(
+    `SELECT request_hash, payment_id FROM idempotency_records WHERE app_id = ? AND idempotency_key = ? LIMIT 1`,
+  ).bind(auth.appId, idemKey).first<{ request_hash: string; payment_id: string }>();
+  if (!committed) throw new HttpError(500, 'sandbox_payment_create_failed', 'Payment sandbox tidak berhasil dibuat.');
+  if (committed.request_hash !== requestHash) {
+    throw new HttpError(409, 'idempotency_conflict', 'Idempotency-Key ini sudah dipakai untuk payload sandbox yang berbeda.');
+  }
+  const createdHere = committed.payment_id === paymentId;
+  const payment = await loadPayment(env, auth.appId, committed.payment_id);
+  if (!payment) throw new HttpError(500, 'idempotency_incomplete', 'Data payment sandbox tidak lengkap; hubungi administrator.');
+  return responseForPayment(request, env, payment, createdHere ? 201 : 200, true);
 }
 
 export interface CreatePaymentOptions {
@@ -271,6 +391,15 @@ export async function createPaymentForApp(
     }
   }
   const input = parseCreateInput(value, auth);
+  if (auth.environment === 'sandbox') {
+    if (options.publicSupport) {
+      throw new HttpError(403, 'sandbox_public_support_not_allowed', 'Sandbox tidak dapat membuat checkout Support Developers.');
+    }
+    return createSandboxPaymentForApp(request, env, auth, input, idemKey);
+  }
+  if (auth.environment !== 'live') {
+    throw new HttpError(401, 'application_environment_invalid', 'Environment kredensial aplikasi tidak valid.');
+  }
   const [phoneFingerprint, cashtagFingerprint] = await Promise.all([
     input.phone ? hmacHex(env.CHECKOUT_TOKEN_SECRET, `trakteer-phone:${input.phone}`) : Promise.resolve(null),
     input.cashtag ? hmacHex(env.CHECKOUT_TOKEN_SECRET, `trakteer-cashtag:${input.cashtag}`) : Promise.resolve(null),
@@ -304,7 +433,7 @@ export async function createPaymentForApp(
     }
     const payment = await loadPayment(env, auth.appId, prior.payment_id);
     if (!payment) throw new HttpError(500, 'idempotency_incomplete', 'Data idempotensi tidak lengkap; hubungi administrator.');
-    const stillCreating = payment.status === 'PENDING' && !parseTrakteerInstructions(payment.instructions_json);
+    const stillCreating = payment.app_environment !== 'sandbox' && payment.status === 'PENDING' && !parseTrakteerInstructions(payment.instructions_json);
     return responseForPayment(request, env, payment, stillCreating ? 202 : 200, true, Boolean(options.publicSupport));
   }
 
@@ -324,7 +453,7 @@ export async function createPaymentForApp(
             a.trakteer_support_message_template, a.trakteer_random_name_enabled,
             a.trakteer_random_message_enabled
      FROM provider_accounts p
-     JOIN applications a ON a.id = ?
+     JOIN applications a ON a.id = ? AND a.environment = 'live'
      WHERE p.provider = 'trakteer' AND p.account_key = 'primary' AND p.is_active = 1 LIMIT 1`,
   ).bind(auth.appId).first<{
     id: string;
@@ -464,7 +593,7 @@ export async function createPaymentForApp(
   if (!createdHere) {
     const existing = await loadPayment(env, auth.appId, committed.payment_id);
     if (!existing) throw new HttpError(500, 'idempotency_incomplete', 'Data idempotensi tidak lengkap; hubungi administrator.');
-    const stillCreating = existing.status === 'PENDING' && !parseTrakteerInstructions(existing.instructions_json);
+    const stillCreating = existing.app_environment !== 'sandbox' && existing.status === 'PENDING' && !parseTrakteerInstructions(existing.instructions_json);
     return responseForPayment(request, env, existing, stillCreating ? 202 : 200, true, Boolean(options.publicSupport));
   }
 
@@ -558,12 +687,14 @@ export async function getOrderStatus(request: Request, env: Env, orderId: string
   const auth = await authenticateApp(request, env);
   const row = await env['bin-pay'].prepare(
     `SELECT o.id AS order_id, o.status, o.amount, o.currency, o.reference_code, o.created_at, o.paid_at, o.return_url,
-            p.id AS payment_id, p.requested_amount, p.expires_at
+            p.id AS payment_id, p.requested_amount, p.expires_at, a.environment
      FROM orders o JOIN payments p ON p.order_id = o.id
+     JOIN applications a ON a.id = o.app_id
      WHERE o.id = ? AND o.app_id = ? LIMIT 1`,
   ).bind(orderId, auth.appId).first<Record<string, unknown>>();
   if (!row) throw new HttpError(404, 'order_not_found', 'Order tidak ditemukan.');
-  return jsonResponse(row);
+  const environment = row.environment === 'sandbox' ? 'sandbox' : 'live';
+  return jsonResponse({ ...row, environment, ...(environment === 'sandbox' ? { test_mode: true } : {}) });
 }
 
 export async function getCheckoutInfo(env: Env, token: string): Promise<Record<string, unknown>> {
@@ -575,7 +706,8 @@ export async function getCheckoutInfo(env: Env, token: string): Promise<Record<s
     `SELECT p.id AS payment_id, p.order_id, p.reference_code, p.amount, p.requested_amount, p.currency, p.status,
             p.expires_at, p.created_at, p.paid_at, p.instructions_json, o.description, o.return_url,
             a.id AS application_id, a.website_url AS application_website_url,
-            a.updated_at AS application_updated_at, a.name AS application_name
+            a.updated_at AS application_updated_at, a.name AS application_name,
+            a.environment AS application_environment
      FROM payments p
      JOIN orders o ON o.id = p.order_id
      JOIN applications a ON a.id = p.app_id
@@ -625,8 +757,10 @@ export async function getCheckoutInfo(env: Env, token: string): Promise<Record<s
         typeof row.application_updated_at === 'string'
         ? `/api/v1/public/applications/${encodeURIComponent(String(row.application_id))}/icon?v=${encodeURIComponent(row.application_updated_at)}`
         : null,
-    provider_checkout_ready: Boolean(paymentInstructions?.qr_string || paymentInstructions?.checkout_url),
-    provider: 'trakteer',
+    provider_checkout_ready: row.application_environment === 'sandbox' || Boolean(paymentInstructions?.qr_string || paymentInstructions?.checkout_url),
+    provider: row.application_environment === 'sandbox' ? 'sandbox' : 'trakteer',
+    environment: row.application_environment === 'sandbox' ? 'sandbox' : 'live',
+    ...(row.application_environment === 'sandbox' ? { test_mode: true } : {}),
   };
 }
 
@@ -641,12 +775,18 @@ export async function listAppPayments(request: Request, env: Env): Promise<Respo
   if (status && !['PENDING', 'PAID', 'EXPIRED', 'CANCELLED', 'FAILED'].includes(status)) {
     throw new HttpError(400, 'invalid_status', 'Filter status tidak valid.');
   }
+  const environment = auth.environment === 'sandbox' ? 'sandbox' : 'live';
   const rows = await env['bin-pay'].prepare(
     `SELECT p.id AS payment_id, p.order_id, p.reference_code, p.amount, p.requested_amount, p.currency, p.status,
             p.provider_reference, p.expires_at, p.created_at, p.paid_at, o.description, o.external_reference
      FROM payments p JOIN orders o ON o.id = p.order_id
+     JOIN applications a ON a.id = p.app_id AND a.environment = ?
      WHERE p.app_id = ? AND (? IS NULL OR p.status = ?)
      ORDER BY p.created_at DESC LIMIT ?`,
-  ).bind(auth.appId, status, status, limit).all<Record<string, unknown>>();
-  return jsonResponse({ payments: rows.results ?? [] });
+  ).bind(environment, auth.appId, status, status, limit).all<Record<string, unknown>>();
+  return jsonResponse({ payments: (rows.results ?? []).map((payment) => ({
+    ...payment,
+    environment,
+    ...(environment === 'sandbox' ? { test_mode: true } : {}),
+  })) });
 }

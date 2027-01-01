@@ -90,6 +90,14 @@ describe('admin application webhook-secret fingerprints', () => {
     expect(JSON.stringify(body)).not.toContain(pendingWebhookSecret);
     expect(JSON.stringify(body)).not.toContain('v1:');
     expect(queries.some((sql) => sql.includes('webhook_secret_pending_ciphertext'))).toBe(true);
+    const applicationsQuery = queries.find((sql) => sql.includes('FROM applications a')) ?? '';
+    expect(applicationsQuery).toContain("WHERE a.environment = 'live'");
+    expect(body.applications[0]).toMatchObject({
+      sandbox_enabled: false,
+      sandbox_application_id: null,
+      sandbox_payment_count: 0,
+      sandbox_delivery_count: 0,
+    });
   });
 
   it('returns null when the encrypted secret cannot be read', async () => {

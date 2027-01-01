@@ -18,7 +18,7 @@ export async function rotateApplicationApiKey(
 ): Promise<Response> {
   const actor = await authenticateAdmin(request, env);
   const application = await env['bin-pay'].prepare(
-    'SELECT id FROM applications WHERE id = ? LIMIT 1',
+    "SELECT id FROM applications WHERE id = ? AND environment = 'live' LIMIT 1",
   ).bind(appId).first<{ id: string }>();
   if (!application) throw new HttpError(404, 'application_not_found', 'Aplikasi tidak ditemukan.');
 
@@ -63,6 +63,9 @@ export async function rotateApplicationApiKey(
 
 export async function confirmApplicationApiKeyRotation(request: Request, env: Env, requestId: string): Promise<Response> {
   const auth = await authenticateAppForRotationConfirmation(request, env);
+  if (auth.environment === 'sandbox') {
+    throw new HttpError(409, 'sandbox_key_rotation_unsupported', 'Kredensial Sandbox diterbitkan ulang melalui dashboard Sandbox agar key dan secret uji tetap berpasangan.');
+  }
   if (!auth.rotationPending) {
     if (auth.rotationConfirmedAt) {
       return jsonResponse({
@@ -125,7 +128,7 @@ export async function rotateApplicationWebhookSecret(
     throw new HttpError(503, 'encryption_not_configured', 'CREDENTIALS_ENCRYPTION_KEY belum dikonfigurasi; whSecret baru tidak dapat disimpan dengan aman.');
   }
   const application = await env['bin-pay'].prepare(
-    `SELECT id, webhook_secret_pending_ciphertext FROM applications WHERE id = ? LIMIT 1`,
+    `SELECT id, webhook_secret_pending_ciphertext FROM applications WHERE id = ? AND environment = 'live' LIMIT 1`,
   ).bind(appId).first<{ id: string; webhook_secret_pending_ciphertext: string | null }>();
   if (!application) throw new HttpError(404, 'application_not_found', 'Aplikasi tidak ditemukan.');
 
@@ -179,7 +182,7 @@ export async function confirmApplicationWebhookSecretRotation(
   const application = await env['bin-pay'].prepare(
     `SELECT webhook_secret_pending_ciphertext, webhook_secret_pending_verified_at,
             webhook_secret_pending_last_tested_at, webhook_url
-     FROM applications WHERE id = ? LIMIT 1`,
+     FROM applications WHERE id = ? AND environment = 'live' LIMIT 1`,
   ).bind(appId).first<{
     webhook_secret_pending_ciphertext: string | null;
     webhook_secret_pending_verified_at: string | null;

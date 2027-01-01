@@ -65,6 +65,7 @@ function DocCodeBlock({
 export function IntegrationGuide({ onCopy, copied }: IntegrationGuideProps) {
   const baseUrl = currentCgsOrigin();
   const methodsExample = String.raw`curl --fail-with-body ${baseUrl}/api/v1/payment-methods`;
+  const sandboxPaymentExample = String.raw`curl --fail-with-body -X POST ${baseUrl}/api/v1/payments/create -H 'Authorization: Bearer $CGS_TEST_APP_API_KEY' -H 'Idempotency-Key: sandbox-try-001' -H 'Content-Type: application/json' -d '{"amount":15000,"currency":"IDR","payment_method":"qris","external_reference":"TEST-ORDER-001","description":"Pesanan uji"}'`;
   const createPaymentExample = String.raw`curl --fail-with-body -X POST ${baseUrl}/api/v1/payments/create \
   -H 'Authorization: Bearer <CGS_APP_API_KEY>' \
   -H 'Idempotency-Key: attempt-INV-2026-0042' \
@@ -255,7 +256,9 @@ await launchUrl(checkout, mode: LaunchMode.externalApplication);`;
 import { createHmac, timingSafeEqual } from 'node:crypto';
 
 const app = express();
-const secret = process.env.CGS_WH_SECRET;
+const isStaging = process.env.APP_ENVIRONMENT === 'staging';
+// Staging accepts only the test secret; production never loads it.
+const secret = isStaging ? process.env.CGS_TEST_WH_SECRET : process.env.CGS_WH_SECRET;
 
 function verifySignature(rawBody, timestamp, signatureHeader) {
   if (!secret || !/^\d{10}$/.test(timestamp || '')) return false;
@@ -286,6 +289,21 @@ app.post('/webhooks/cgs', express.raw({ type: 'application/json', limit: '64kb' 
     const challenge = event.data?.challenge;
     if (typeof challenge !== 'string' || !challenge) return res.sendStatus(400);
     return res.status(200).json({ event: 'webhook.test', challenge });
+  }
+  if (event.data?.environment === 'sandbox' || event.data?.test_mode === true || event.data?.provider === 'sandbox') {
+    const data = event.data;
+    if (!isStaging) return res.sendStatus(204); // test secret tidak dimuat di production.
+    if (event.event !== 'payment.paid' || data.status !== 'PAID' || data.environment !== 'sandbox' ||
+        data.test_mode !== true || data.provider !== 'sandbox' ||
+        typeof data.payment_id !== 'string' || typeof data.order_id !== 'string' ||
+        typeof data.reference_code !== 'string' || !Number.isSafeInteger(data.amount) ||
+        data.amount <= 0 || data.currency !== 'IDR') return res.sendStatus(400);
+    try {
+      await processSandboxPaymentEventOnce(eventId, data); // deduplikasi dan database staging saja.
+      return res.sendStatus(204);
+    } catch {
+      return res.sendStatus(500);
+    }
   }
   if (event.event !== 'payment.paid' || event.data?.status !== 'PAID') return res.sendStatus(400);
 
@@ -352,6 +370,21 @@ bubblewrap build`;
       <p className="panel-intro">Hubungkan aplikasi yang terdaftar melalui backend aplikasi Anda. Zevo Pay dapat digunakan dari website, PWA, Android APK, TWA, atau aplikasi lintas platform. Base URL transaksi yang didukung: <code>https://pay.cgs.my.id</code> dan <code>https://pay.zevo.biz.id</code>; pilih salah satu. Checkout yang dikembalikan API mengikuti host request. Kunci API hanya dipakai oleh backend—jangan ditanam di browser atau paket aplikasi.</p>
 
       <details className="docs-section" open>
+        <summary><span><strong>Mode uji (Sandbox) — tanpa transaksi uang nyata</strong><small>Gunakan sebelum go-live; aplikasi dan kredensial live yang sudah ada tidak berubah.</small></span><ChevronDown size={17} /></summary>
+        <div className="docs-section-body">
+          <div className="docs-callout docs-callout--warning"><ShieldCheck size={16} /><span>Di dashboard, buka detail aplikasi lalu pilih <strong>Aktifkan mode uji</strong>. Ini membuat key <code>cgs_test_…</code> dan webhook secret terpisah; bukan toggle yang mengubah key live. Simpan <code>CGS_TEST_APP_API_KEY</code> dan <code>CGS_TEST_WH_SECRET</code> hanya di backend pengembangan/staging.</span></div>
+          <ol className="docs-install-guide">
+            <li>Opsional, arahkan URL callback sandbox ke endpoint HTTPS staging yang terpisah dari production. Tanpa URL, create checkout dan status API tetap dapat diuji, tetapi callback tidak dikirim.</li>
+            <li>Gunakan key uji dengan endpoint dan format request yang sama. Simulator tidak memanggil penyedia atau gateway pembayaran live.</li>
+            <li>Buka <code>checkout_url</code> bertanda <strong>MODE UJI</strong>, lalu pilih simulasi berhasil, gagal, atau kedaluwarsa. Tidak ada penagihan uang nyata.</li>
+            <li>Callback uji menggunakan secret <code>CGS_TEST_WH_SECRET</code> dan membawa <code>environment: "sandbox"</code>, <code>test_mode: true</code>. Arahkan hanya ke staging: receiver staging memakai database uji terpisah, sedangkan production tidak memuat test secret dan tidak dapat menerima callback uji. Jangan tandai order live lunas.</li>
+            <li>Data uji dan hitungannya terpisah dari ledger, ringkasan, dan webhook live. Setelah siap, konfigurasi production tetap memakai <code>CGS_APP_API_KEY</code> dan <code>CGS_WH_SECRET</code>.</li>
+          </ol>
+          <DocCodeBlock label="Buat checkout sandbox" language="CURL · BACKEND PENGEMBANGAN" code={sandboxPaymentExample} onCopy={onCopy} copied={copied} />
+        </div>
+      </details>
+
+      <details className="docs-section" open>
         <summary><span><strong>Alur integrasi</strong><small>Backend aplikasi menjadi penghubung yang aman</small></span><ChevronDown size={17} /></summary>
         <div className="docs-section-body">
           <ol className="docs-quick-steps">
@@ -394,7 +427,7 @@ bubblewrap build`;
           <p className="docs-small-note">Respons memuat field seperti <code>id</code>, <code>label</code>, <code>status</code>, <code>description</code>, <code>group_label</code>, <code>gateway</code>, <code>min_price</code>, <code>max_price</code>, <code>fee</code>, dan <code>fee_percent</code>. Gunakan metode <code>available</code>; <code>?include_unavailable=true</code> juga menampilkan yang berstatus <code>disabled</code>. Hindari menyimpan daftar metode statis terlalu lama.</p>
           <DocBlock method="POST" path="/api/v1/payments/create" note="Buat pembayaran. Idempotency-Key wajib: 8–128 karakter ASCII tanpa spasi. Gunakan key yang sama hanya untuk retry dengan body yang sama." code={createPaymentExample} onCopy={onCopy} copied={copied} />
           <p className="docs-small-note">Nominal contoh harus cocok dengan kelipatan unit aktif aplikasi. Jika mendapat <code>amount_requires_rounding</code>, minta persetujuan pelanggan sebelum memakai <code>rounding: "up"</code>; body berbeda harus memakai key baru. Jangan membulatkan diam-diam.</p>
-          <p className="docs-small-note">Respons sukses berisi <code>payment_id</code>, <code>order_id</code>, <code>amount</code>, <code>requested_amount</code>, <code>status</code>, dan <code>checkout_url</code>. Buka <code>checkout_url</code> yang dikembalikan API; jangan membentuk URL checkout sendiri. <code>payment_instructions.total_price</code> dan <code>estimated_fee</code> hanya perkiraan; ikuti jumlah akhir pada QR/halaman penyedia.</p>
+          <p className="docs-small-note">Respons sukses berisi <code>payment_id</code>, <code>order_id</code>, <code>amount</code>, <code>requested_amount</code>, <code>status</code>, dan <code>checkout_url</code>. Respons sandbox juga menandai <code>environment: "sandbox"</code> dan <code>test_mode: true</code>; respons live menandai <code>environment: "live"</code>. Buka <code>checkout_url</code> yang dikembalikan API; jangan membentuk URL checkout sendiri. <code>payment_instructions.total_price</code> dan <code>estimated_fee</code> hanya perkiraan; ikuti jumlah akhir pada QR/halaman penyedia.</p>
           <DocCodeBlock label="Contoh respons pembayaran" language="JSON" code={String.raw`{
   "payment_id": "pay_example",
   "order_id": "ord_example",
