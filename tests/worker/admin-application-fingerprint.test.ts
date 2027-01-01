@@ -75,6 +75,14 @@ describe('admin application webhook-secret fingerprints', () => {
       webhook_secret_pending_fingerprint: (await hmacHex(pendingWebhookSecret, 'quranku-cgs-webhook')).slice(0, 8),
       webhook_secret_rotation_pending: true,
       api_key_rotation_pending: true,
+      trakteer_settings_enabled: false,
+      trakteer_is_anonym: true,
+      trakteer_is_private: true,
+      trakteer_is_showing_email: false,
+      trakteer_support_message_enabled: false,
+      trakteer_support_message_template: '',
+      trakteer_random_name_enabled: false,
+      trakteer_random_message_enabled: false,
     });
     expect(body.applications[0]).not.toHaveProperty('webhook_secret_ciphertext');
     expect(body.applications[0]).not.toHaveProperty('webhook_secret_pending_ciphertext');

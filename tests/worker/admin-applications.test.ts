@@ -204,6 +204,76 @@ describe('application registration', () => {
     expect(update?.bindings[3]).toBeNull();
   });
 
+  it('stores opt-in Trakteer controls and custom text per application without placing text in the audit log', async () => {
+    const { env, queries } = applicationEnv({ existingApplication: true });
+    const response = await updateApplication(
+      new Request('https://pay.cgs.my.id/api/v1/admin/applications/app_test', {
+        method: 'PUT',
+        headers: { 'x-admin-key': adminKey, 'content-type': 'application/json' },
+        body: JSON.stringify({
+          trakteer_settings_enabled: true,
+          trakteer_is_anonym: false,
+          trakteer_is_private: false,
+          trakteer_is_showing_email: true,
+          trakteer_support_message_enabled: true,
+          trakteer_support_message_template: '  Terima kasih mendukung QuranKu.  ',
+          trakteer_random_name_enabled: true,
+          trakteer_random_message_enabled: false,
+        }),
+      }),
+      env,
+      'app_test',
+      'req_update_trakteer_settings',
+    );
+    const payload = await response.json() as { application: Record<string, unknown> };
+    const update = queries.find(({ sql }) => sql.includes('UPDATE applications'));
+    const audit = queries.find(({ sql }) => sql.includes('INSERT INTO audit_logs'));
+
+    expect(payload.application).toMatchObject({
+      trakteer_settings_enabled: true,
+      trakteer_is_anonym: false,
+      trakteer_is_private: false,
+      trakteer_is_showing_email: true,
+      trakteer_support_message_enabled: true,
+      trakteer_support_message_template: 'Terima kasih mendukung QuranKu.',
+      trakteer_random_name_enabled: true,
+      trakteer_random_message_enabled: false,
+    });
+    expect(update?.bindings.slice(12, 20)).toEqual([
+      1, 0, 0, 1, 1, 'Terima kasih mendukung QuranKu.', 1, 0,
+    ]);
+    expect(JSON.stringify(audit?.bindings)).not.toContain('Terima kasih mendukung QuranKu.');
+    expect(JSON.stringify(audit?.bindings)).toContain('trakteer_support_message_template_changed');
+  });
+
+  it('validates per-app Trakteer settings before saving them', async () => {
+    const invalidBoolean = applicationEnv({ existingApplication: true });
+    await expect(updateApplication(
+      new Request('https://pay.cgs.my.id/api/v1/admin/applications/app_test', {
+        method: 'PUT',
+        headers: { 'x-admin-key': adminKey, 'content-type': 'application/json' },
+        body: JSON.stringify({ trakteer_is_private: 'false' }),
+      }),
+      invalidBoolean.env,
+      'app_test',
+      'req_invalid_trakteer_boolean',
+    )).rejects.toMatchObject({ code: 'invalid_request' });
+    expect(invalidBoolean.queries.some(({ sql }) => sql.includes('UPDATE applications'))).toBe(false);
+
+    const tooLongMessage = applicationEnv({ existingApplication: true });
+    await expect(updateApplication(
+      new Request('https://pay.cgs.my.id/api/v1/admin/applications/app_test', {
+        method: 'PUT',
+        headers: { 'x-admin-key': adminKey, 'content-type': 'application/json' },
+        body: JSON.stringify({ trakteer_support_message_template: 'x'.repeat(501) }),
+      }),
+      tooLongMessage.env,
+      'app_test',
+      'req_long_trakteer_message',
+    )).rejects.toMatchObject({ code: 'invalid_request' });
+    expect(tooLongMessage.queries.some(({ sql }) => sql.includes('UPDATE applications'))).toBe(false);
+  });
+
   it('invalidates endpoint verification when the saved webhook URL changes', async () => {
     const { env, queries } = applicationEnv({
       existingApplication: true,

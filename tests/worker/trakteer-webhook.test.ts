@@ -343,6 +343,31 @@ describe('Trakteer webhook authentication and settlement policy', () => {
     }, 'shared-token')).toThrow(/Event belum menunjukkan pembayaran yang berhasil/);
   });
 
+  it('extracts the generated identity-footer reference while preserving old bracket callbacks', () => {
+    expect(parseTrakteerProviderEvent({
+      transaction_id: 'trx-new-identity-footer',
+      supporter_message: `Pesan buatan aplikasi dengan catatan [OTHER-123]\nSupport: QuranKu | ${referenceCode}`,
+      price: 15_000,
+    }, 'shared-token')).toMatchObject({ referenceCode });
+    expect(parseTrakteerProviderEvent({
+      transaction_id: 'trx-normalized-identity-footer',
+      supporter_message: `Pesan buatan aplikasi [OTHER-123] Support: QuranKu | ${referenceCode}`,
+      price: 15_000,
+    }, 'shared-token')).toMatchObject({ referenceCode });
+
+    expect(parseTrakteerProviderEvent({
+      transaction_id: 'trx-legacy-reference-only',
+      supporter_message: `[${referenceCode}]`,
+      price: 15_000,
+    }, 'shared-token')).toMatchObject({ referenceCode });
+
+    expect(() => parseTrakteerProviderEvent({
+      transaction_id: 'trx-ambiguous-legacy-reference',
+      supporter_message: '[QRN-ONE123] [QRN-TWO123]',
+      price: 15_000,
+    }, 'shared-token')).toThrow(/transaction harus memuat kode referensi/);
+  });
+
   it('acknowledges Trakteer dashboard test events without treating them as payments', async () => {
     const { database, state } = databaseFor('unused');
     const env = { 'bin-pay': database, TRAKTEER_WEBHOOK_TOKEN: nativeToken } as unknown as Env;

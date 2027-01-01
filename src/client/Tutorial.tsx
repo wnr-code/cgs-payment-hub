@@ -169,7 +169,7 @@ export function Tutorial({ onCopy, copied, onNavigate }: TutorialProps) {
   return <div className="docs-layout docs-layout--reference tutorial-layout">
     <section className="panel docs-main tutorial-main">
       <div className="panel-heading panel-heading--wrap">
-        <div><span className="eyebrow">NEW APPLICATION / STEP-BY-STEP</span><h3>Tutorial pendaftaran app & webhook</h3></div>
+        <div><span className="eyebrow">PANDUAN PENDAFTARAN APLIKASI</span><h3>Panduan pendaftaran aplikasi dan webhook</h3></div>
         <GraduationCap size={20} className="tutorial-heading-icon" />
       </div>
       <p className="panel-intro">Ikuti urutan endpoint → pendaftaran → penyimpanan kredensial → Tes webhook → pembayaran uji. Kedua host transaksi didukung: <code>https://pay.cgs.my.id</code> dan <code>https://pay.zevo.biz.id</code>; contoh kode memilih host yang sedang Anda buka. Dengan urutan ini, kesalahan umum seperti URL salah, secret tertukar, atau event tidak dideduplikasi bisa dicegah sebelum dipakai pelanggan.</p>
@@ -177,10 +177,10 @@ export function Tutorial({ onCopy, copied, onNavigate }: TutorialProps) {
       <div className="docs-callout tutorial-callout"><ShieldCheck size={16} /><span><strong>Penting:</strong> API key, <code>whSecret</code>, dan token ingress <code>X-Webhook-Token</code> adalah rahasia. Jangan kirim nilainya lewat chat, taruh di browser/Git/APK, atau tempel di URL.</span></div>
 
       <div className="tutorial-actions">
-        <button className="button button--primary" type="button" onClick={() => onNavigate('apps')}><KeyRound size={15} /> Buka Daftar App</button>
-        <button className="button button--secondary" type="button" onClick={() => onNavigate('webhooks')}><Webhook size={15} /> Buka Relay</button>
-        <button className="button button--ghost" type="button" onClick={() => onNavigate('connector')}><Link2 size={15} /> Trakteer Connector</button>
-        <button className="button button--ghost" type="button" onClick={() => onNavigate('docs')}><BookOpen size={15} /> API Docs</button>
+        <button className="button button--primary" type="button" onClick={() => onNavigate('apps')}><KeyRound size={15} /> Buka daftar aplikasi</button>
+        <button className="button button--secondary" type="button" onClick={() => onNavigate('webhooks')}><Webhook size={15} /> Buka webhook keluar</button>
+        <button className="button button--ghost" type="button" onClick={() => onNavigate('connector')}><Link2 size={15} /> Koneksi Trakteer</button>
+        <button className="button button--ghost" type="button" onClick={() => onNavigate('docs')}><BookOpen size={15} /> Dokumentasi API</button>
       </div>
 
       <ol className="docs-quick-steps tutorial-roadmap">
@@ -192,7 +192,7 @@ export function Tutorial({ onCopy, copied, onNavigate }: TutorialProps) {
       </ol>
 
       <details className="docs-section" open>
-        <summary><span><strong>1. Siapkan endpoint sebelum mendaftarkan app</strong><small>URL yang salah atau redirect adalah penyebab paling umum Tes webhook gagal.</small></span><ChevronDown size={17} /></summary>
+        <summary><span><strong>1. Siapkan endpoint sebelum mendaftarkan aplikasi</strong><small>URL yang salah atau pengalihan adalah penyebab paling umum tes webhook gagal.</small></span><ChevronDown size={17} /></summary>
         <div className="docs-section-body">
           <ul className="docs-feature-list">
             <li><CheckCircle2 size={16} /><span>Deploy endpoint backend yang dapat dijangkau publik melalui <strong>HTTPS</strong>, misalnya <code>https://api.example.com/webhooks/cgs</code>.</span></li>
@@ -205,12 +205,12 @@ export function Tutorial({ onCopy, copied, onNavigate }: TutorialProps) {
       </details>
 
       <details className="docs-section" open>
-        <summary><span><strong>2. Daftarkan aplikasi baru</strong><small>Dashboard → Daftar App → Tambah app.</small></span><ChevronDown size={17} /></summary>
+        <summary><span><strong>2. Daftarkan aplikasi baru</strong><small>Dashboard → Daftar aplikasi → Tambah aplikasi.</small></span><ChevronDown size={17} /></summary>
         <div className="docs-section-body">
           <ol className="tutorial-numbered-list">
-            <li>Buka <strong>Daftar App</strong>, pilih <strong>Tambah app</strong>, lalu lengkapi form. Jangan membuat duplikat jika aplikasi Anda sudah terdaftar; buka aplikasi yang ada dan perbarui konfigurasi yang diperlukan.</li>
+            <li>Buka <strong>Daftar aplikasi</strong>, pilih <strong>Tambah aplikasi</strong>, lalu lengkapi formulir. Jangan membuat duplikat jika aplikasi Anda sudah terdaftar; buka aplikasi yang ada dan perbarui konfigurasi yang diperlukan.</li>
             <li>Pilih <strong>prefix 2–5 huruf/angka yang unik</strong>, misalnya <code>QRA</code> untuk Quran App. Prefix dipakai pada referensi transaksi—pilih yang stabil dan jangan meniru prefix aplikasi lain.</li>
-            <li><strong>Slug</strong> boleh dikosongkan agar dibuat dari nama. Slug dan prefix harus unik; jika muncul konflik, periksa directory dan pilih nilai yang memang milik aplikasi Anda.</li>
+            <li><strong>Slug</strong> boleh dikosongkan agar dibuat dari nama. Slug dan prefix harus unik; jika muncul konflik, periksa daftar aplikasi dan pilih nilai yang memang milik aplikasi Anda.</li>
             <li><strong>Situs publik</strong> opsional dan hanya untuk pencarian ikon checkout. Ini bukan URL webhook.</li>
             <li><strong>Webhook URL</strong> wajib: masukkan endpoint HTTPS final dari langkah pertama, termasuk path yang tepat.</li>
           </ol>
@@ -276,7 +276,7 @@ export function Tutorial({ onCopy, copied, onNavigate }: TutorialProps) {
         <summary><span><strong>5. Buat payment dari backend aplikasi</strong><small>Ambil metode terbaru, gunakan key idempotensi unik, simpan ID sebelum membuka checkout.</small></span><ChevronDown size={17} /></summary>
         <div className="docs-section-body">
           <p>Ambil daftar metode dan pakai <code>id</code> yang berstatus <code>available</code>. Jangan hardcode ID metode lama atau memanggil API dengan API key dari browser. API hanya menerima currency <code>IDR</code>, <code>amount</code> bilangan bulat 1–10.000.000, dan nominal harus mengikuti <code>min_price</code>/<code>max_price</code> metode.</p>
-          <div className="docs-callout docs-callout--warning"><AlertTriangle size={16} /><span>Sebelum membuat payment, buka <strong>Advanced modules → Trakteer Connector</strong>. Isi Creator user ID (ID saja, bukan URL/slug), pastikan checkout siap, lalu atur webhook native Trakteer ke <code>POST {tutorialCgsBaseUrl}/api/v1/webhooks/trakteer</code> dengan header <code>X-Webhook-Token</code> yang cocok. Worker secret <code>TRAKTEER_WEBHOOK_TOKEN</code> diprioritaskan; bila tidak ada, token fallback disimpan terenkripsi di Connector. HMAC adapter bersifat opsional. Ini jalur ingress Trakteer—berbeda dari relay keluar yang memakai <code>whSecret</code> per aplikasi.</span></div>
+          <div className="docs-callout docs-callout--warning"><AlertTriangle size={16} /><span>Sebelum membuat pembayaran, buka <strong>Operasional lanjutan → Koneksi Trakteer</strong>. Isi Creator user ID (ID saja, bukan URL/slug), pastikan checkout siap, lalu atur webhook native Trakteer ke <code>POST {tutorialCgsBaseUrl}/api/v1/webhooks/trakteer</code> dengan header <code>X-Webhook-Token</code> yang cocok. Worker secret <code>TRAKTEER_WEBHOOK_TOKEN</code> diprioritaskan; bila tidak ada, token fallback disimpan terenkripsi pada koneksi Trakteer. HMAC adapter bersifat opsional. Ini jalur webhook masuk Trakteer, berbeda dari webhook keluar yang memakai <code>whSecret</code> per aplikasi.</span></div>
           <TutorialCodeCard label="Ambil daftar metode" language="CURL · TANPA API KEY" code={paymentMethodsExample} onCopy={onCopy} copied={copied} />
           <TutorialCodeCard label="Contoh respons daftar metode" language="JSON · POTONGAN" code={paymentMethodsResponseExample} onCopy={onCopy} copied={copied} />
           <TutorialCodeCard label="Buat payment backend" language="CURL · BACKEND SAJA" code={createPaymentExample} onCopy={onCopy} copied={copied} />
@@ -298,8 +298,8 @@ export function Tutorial({ onCopy, copied, onNavigate }: TutorialProps) {
             <li>Zevo Pay mengirim event bertanda tangan <code>webhook.test</code>. Receiver harus membalas HTTP 2xx dengan JSON yang berisi <code>{'{ "event": "webhook.test", "challenge": "nilai-sama-persis" }'}</code>.</li>
             <li>Balas cepat: tes berhenti setelah 8 detik dan respons dibatasi maksimal 2 KB. JSON harus memuat challenge yang sama persis dengan <code>event.data.challenge</code>.</li>
             <li>Status <strong>VERIFIED</strong> hanya membuktikan signed challenge pada jalur <strong>Zevo Pay → aplikasi Anda</strong> berhasil. Tes ini tidak membuat payment, tidak menguji jalur ingress <strong>Trakteer → Zevo Pay</strong> atau settlement Trakteer, dan tidak menjamin event <code>payment.paid</code> akan diproses database aplikasi.</li>
-            <li>Untuk end-to-end, buat payment menggunakan API key aplikasi merchant yang sama, selesaikan pembayaran melalui metode resmi, lalu periksa <strong>Relay</strong> hingga delivery berstatus <code>DELIVERED</code>.</li>
-            <li>Di Relay, gunakan tombol salin pada URL atau ID; tombol diagnostik menyalin status, retry, HTTP, latensi, dan error. Body respons endpoint tidak disimpan oleh Relay.</li>
+            <li>Untuk end-to-end, buat pembayaran menggunakan API key aplikasi merchant yang sama, selesaikan pembayaran melalui metode resmi, lalu periksa <strong>Webhook keluar</strong> hingga pengiriman berstatus <code>DELIVERED</code>.</li>
+            <li>Di halaman Webhook keluar, gunakan tombol salin pada URL atau ID; tombol diagnostik menyalin status, percobaan ulang, HTTP, latensi, dan error. Body respons endpoint tidak disimpan oleh sistem.</li>
           </ol>
           <div className="docs-callout docs-callout--warning"><AlertTriangle size={16} /><span>Payment pada halaman Support Developers menggunakan aplikasi sistem yang tidak mengirim webhook relay keluar. Jangan gunakan transaksi Support sebagai uji callback aplikasi merchant.</span></div>
         </div>
@@ -313,23 +313,23 @@ export function Tutorial({ onCopy, copied, onNavigate }: TutorialProps) {
             <div><strong>Tes mendapat 3xx / redirect</strong><span>Masukkan URL HTTPS final langsung; Zevo Pay tidak mengikuti pengalihan.</span></div>
             <div><strong><code>invalid_signature</code> / HTTP 401</strong><span>Pastikan memakai <code>whSecret</code> Zevo Pay yang tepat, raw body asli, timestamp 10 digit, dan header signature. Jangan gunakan token ingress Trakteer.</span></div>
             <div><strong>HTTP 2xx tapi Tes FAILED</strong><span>Balas JSON berisi event <code>webhook.test</code> dan challenge yang sama persis. Body kosong atau challenge berbeda tidak lolos verifikasi.</span></div>
-            <div><strong>Delivery masih PENDING</strong><span>Lihat HTTP terakhir, error, percobaan, dan jadwal retry di Relay. Non-2xx atau masalah jaringan memicu retry.</span></div>
-            <div><strong>Payment PAID, tidak ada Relay</strong><span>Pastikan payment dibuat atas aplikasi merchant dengan webhook URL aktif. Status ledger PAID bukan bukti delivery endpoint sukses.</span></div>
+            <div><strong>Pengiriman masih PENDING</strong><span>Lihat HTTP terakhir, error, percobaan, dan jadwal percobaan ulang di Webhook keluar. Non-2xx atau masalah jaringan akan memicu percobaan ulang.</span></div>
+            <div><strong>Pembayaran PAID, belum ada webhook keluar</strong><span>Pastikan pembayaran dibuat untuk aplikasi merchant dengan URL webhook aktif. Status transaksi PAID bukan bukti bahwa webhook berhasil dikirim.</span></div>
           </div>
           <p className="docs-small-note">Jika fingerprint di detail aplikasi dan catatan fingerprint secret manager tidak cocok, backend kemungkinan memakai secret yang berbeda. Jika fingerprint cocok tetapi signature tetap ditolak, cek raw body, header, timestamp, serta versi receiver; fingerprint bukan tes seluruh handler. Jangan pernah membagikan secret mentah.</p>
-          <button className="button button--secondary tutorial-inline-action" type="button" onClick={() => onNavigate('webhooks')}><Webhook size={15} /> Buka monitor Relay</button>
+          <button className="button button--secondary tutorial-inline-action" type="button" onClick={() => onNavigate('webhooks')}><Webhook size={15} /> Buka pemantauan webhook</button>
         </div>
       </details>
     </section>
 
     <aside className="panel panel--dark docs-aside tutorial-aside">
-      <span className="eyebrow">GO-LIVE CHECKLIST</span>
+      <span className="eyebrow">CHECKLIST SEBELUM AKTIF</span>
       <h3>Sebelum menerima pelanggan</h3>
       <ul className="docs-check-list">
         <li>App memakai nama jelas serta prefix 2–5 karakter yang unik.</li>
         <li>Webhook URL adalah endpoint HTTPS final, publik, dan tidak redirect.</li>
         <li>API key dan <code>whSecret</code> tersimpan aman di backend, bukan browser.</li>
-        <li>Trakteer Connector aktif dengan Creator user ID yang benar.</li>
+        <li>Koneksi Trakteer aktif dengan Creator user ID yang benar.</li>
         <li>Tes webhook menghasilkan <code>VERIFIED</code> dengan challenge yang benar.</li>
         <li>Backend memverifikasi raw body, timestamp, signature, dan Event ID.</li>
         <li>Event <code>payment.paid</code> dideduplikasi dan dicocokkan ke order/nominal.</li>
@@ -341,7 +341,7 @@ export function Tutorial({ onCopy, copied, onNavigate }: TutorialProps) {
         <span><code>whSecret</code> → backend Anda memverifikasi callback Zevo Pay.</span>
         <span><code>X-Webhook-Token</code> → Zevo Pay memverifikasi ingress Trakteer.</span>
       </div>
-      <div className="docs-callout docs-callout--warning"><AlertTriangle size={16} /><span>Relay menyimpan status dan metadata, bukan body respons HTTP endpoint.</span></div>
+      <div className="docs-callout docs-callout--warning"><AlertTriangle size={16} /><span>Webhook keluar menyimpan status dan metadata, bukan body respons HTTP endpoint.</span></div>
       <button className="button button--primary button--full" type="button" onClick={() => onNavigate('apps')}><ArrowRight size={15} /> Mulai pendaftaran</button>
     </aside>
   </div>;

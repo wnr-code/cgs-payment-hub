@@ -97,6 +97,8 @@ Ketentuan utama:
 - `external_reference` opsional, maksimal 128 karakter, dan harus unik untuk aplikasi Anda.
 - `description` opsional, maksimal 250 karakter.
 - `return_url` opsional. Jika digunakan, gunakan URL HTTPS pada domain publik. Redirect kembali bukan bukti pembayaran.
+- `support_message` opsional, maksimal 500 karakter. Admin harus mengaktifkan pengaturan Trakteer per aplikasi dan switch Support Message di Bridge. Jika dikirim, teks ini menggantikan teks default aplikasi untuk payment tersebut; jika dihilangkan, digunakan teks default, lalu pesan acak hanya bila switch acaknya aktif. Kirim string kosong (`"support_message": ""`) untuk meniadakan teks default/acak pada payment itu. Zevo Pay tetap menambahkan footer identitas aplikasi dan kode referensi agar webhook dapat mengorelasikan payment.
+- Di Bridge, pengaturan Trakteer per aplikasi mati secara default; nilai lama tetap digunakan sampai admin mengaktifkannya. Switch nama acak dan pesan acak juga mati secara default. Saat fitur aktif, footer berbentuk `Support: <nama aplikasi> | <kode referensi>`; parser webhook tetap menerima pesan lama berbentuk `[KODE]`.
 - Kirim `rounding: "up"` hanya setelah pelanggan menyetujui pembulatan. Jika `amount` dan `requested_amount` berbeda, jelaskan nominal transaksi Zevo Pay (`amount`) kepada pelanggan sebelum checkout. `payment_instructions.total_price` dan `estimated_fee` hanyalah perkiraan biaya; ikuti nominal pada QR atau halaman pembayaran untuk jumlah akhir.
 
 Contoh respons berhasil:

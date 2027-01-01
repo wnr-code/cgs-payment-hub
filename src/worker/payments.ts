@@ -5,6 +5,10 @@ import { getQrisAmount } from './qris';
 import { jsonResponse, readJson } from './http';
 import { asRecord, optionalString, positiveInteger, validateCurrency, validateMetadata, validateReturnUrl, validateWebhookUrl } from './validation';
 import { publicBaseUrlFor } from './public-url';
+import {
+  MAX_CUSTOM_TRAKTEER_MESSAGE_LENGTH,
+  resolveTrakteerSessionContent,
+} from './trakteer-content';
 import type { AppAuth, Env, PaymentRow } from './types';
 import {
   createTrakteerSession,
@@ -56,6 +60,26 @@ interface CreateInput {
   rounding: 'up' | null;
   phone: string | null;
   cashtag: string | null;
+  /** null means omitted; an explicit empty string suppresses app/random text for this attempt. */
+  supportMessage: string | null;
+}
+
+function optionalSupportMessage(value: unknown): string | null {
+  if (value === undefined || value === null) return null;
+  if (typeof value !== 'string' || value.length > MAX_CUSTOM_TRAKTEER_MESSAGE_LENGTH) {
+    throw new HttpError(
+      400,
+      'invalid_support_message',
+      `support_message harus berupa teks (maksimal ${MAX_CUSTOM_TRAKTEER_MESSAGE_LENGTH} karakter).`,
+    );
+  }
+  return value.trim();
+}
+
+function databaseBoolean(value: unknown, fallback: boolean): boolean {
+  if (value === true || value === 1 || value === '1') return true;
+  if (value === false || value === 0 || value === '0') return false;
+  return fallback;
 }
 
 function canonicalize(value: unknown): unknown {
@@ -96,7 +120,20 @@ function parseCreateInput(value: unknown, auth: AppAuth): CreateInput {
   }
   const phone = optionalString(body.phone, 'phone', 20);
   const cashtag = optionalString(body.cashtag, 'cashtag', 64);
-  return { amount, currency, description, externalReference, returnUrl, metadata, paymentMethod, rounding: roundingValue === 'up' ? 'up' : null, phone, cashtag };
+  const supportMessage = optionalSupportMessage(body.support_message);
+  return {
+    amount,
+    currency,
+    description,
+    externalReference,
+    returnUrl,
+    metadata,
+    paymentMethod,
+    rounding: roundingValue === 'up' ? 'up' : null,
+    phone,
+    cashtag,
+    supportMessage,
+  };
 }
 
 async function loadPayment(env: Env, appId: string, paymentId: string): Promise<PaymentRow | null> {
@@ -238,7 +275,7 @@ export async function createPaymentForApp(
     input.phone ? hmacHex(env.CHECKOUT_TOKEN_SECRET, `trakteer-phone:${input.phone}`) : Promise.resolve(null),
     input.cashtag ? hmacHex(env.CHECKOUT_TOKEN_SECRET, `trakteer-cashtag:${input.cashtag}`) : Promise.resolve(null),
   ]);
-  const requestHash = await sha256Hex(JSON.stringify(canonicalize({
+  const requestHashPayload: Record<string, unknown> = {
     app_id: auth.appId,
     amount: input.amount,
     currency: input.currency,
@@ -250,7 +287,11 @@ export async function createPaymentForApp(
     rounding: input.rounding,
     phone_fingerprint: phoneFingerprint,
     cashtag_fingerprint: cashtagFingerprint,
-  })));
+  };
+  // Keep the exact legacy idempotency hash for older API requests that omit
+  // support_message, including retries against records created before rollout.
+  if (input.supportMessage !== null) requestHashPayload.support_message = input.supportMessage;
+  const requestHash = await sha256Hex(JSON.stringify(canonicalize(requestHashPayload)));
 
   const idempotencyCheckedAt = new Date().toISOString();
   const prior = await env['bin-pay'].prepare(
@@ -277,10 +318,29 @@ export async function createPaymentForApp(
   }
 
   const provider = await env['bin-pay'].prepare(
-    `SELECT p.id, p.creator_user_id, a.prefix, a.webhook_url FROM provider_accounts p
+    `SELECT p.id, p.creator_user_id, a.prefix, a.name AS app_name, a.webhook_url,
+            a.trakteer_settings_enabled, a.trakteer_is_anonym, a.trakteer_is_private,
+            a.trakteer_is_showing_email, a.trakteer_support_message_enabled,
+            a.trakteer_support_message_template, a.trakteer_random_name_enabled,
+            a.trakteer_random_message_enabled
+     FROM provider_accounts p
      JOIN applications a ON a.id = ?
      WHERE p.provider = 'trakteer' AND p.account_key = 'primary' AND p.is_active = 1 LIMIT 1`,
-  ).bind(auth.appId).first<{ id: string; creator_user_id: string | null; prefix: string | null; webhook_url: string | null }>();
+  ).bind(auth.appId).first<{
+    id: string;
+    creator_user_id: string | null;
+    prefix: string | null;
+    app_name?: string | null;
+    webhook_url: string | null;
+    trakteer_settings_enabled?: number | boolean | null;
+    trakteer_is_anonym?: number | boolean | null;
+    trakteer_is_private?: number | boolean | null;
+    trakteer_is_showing_email?: number | boolean | null;
+    trakteer_support_message_enabled?: number | boolean | null;
+    trakteer_support_message_template?: string | null;
+    trakteer_random_name_enabled?: number | boolean | null;
+    trakteer_random_message_enabled?: number | boolean | null;
+  }>();
   if (!provider?.creator_user_id) {
     throw new HttpError(503, 'trakteer_not_configured', 'Konfigurasikan Creator user ID dan token webhook Trakteer di dashboard admin terlebih dahulu.');
   }
@@ -299,6 +359,23 @@ export async function createPaymentForApp(
     } catch {
       throw new HttpError(503, 'application_webhook_invalid', 'URL relay aplikasi tidak valid. Perbarui ke URL HTTPS publik melalui dashboard admin sebelum membuat payment.');
     }
+  }
+  const trakteerSettingsEnabled = databaseBoolean(provider.trakteer_settings_enabled, false);
+  const supportMessageEnabled = trakteerSettingsEnabled &&
+    databaseBoolean(provider.trakteer_support_message_enabled, false);
+  if (input.supportMessage !== null && !trakteerSettingsEnabled) {
+    throw new HttpError(
+      400,
+      'trakteer_settings_disabled',
+      'Teks support_message hanya dapat dikirim setelah pengaturan Trakteer per aplikasi diaktifkan di dashboard Bridge.',
+    );
+  }
+  if (input.supportMessage && !supportMessageEnabled) {
+    throw new HttpError(
+      400,
+      'support_message_disabled',
+      'Aktifkan teks Support Message untuk aplikasi ini di dashboard Bridge sebelum mengirim support_message.',
+    );
   }
 
   const [method, unitPrice] = await Promise.all([
@@ -392,6 +469,25 @@ export async function createPaymentForApp(
   }
 
   try {
+    const sessionContent = resolveTrakteerSessionContent({
+      settings: {
+        enabled: trakteerSettingsEnabled,
+        isAnonym: databaseBoolean(provider.trakteer_is_anonym, true),
+        isPrivate: databaseBoolean(provider.trakteer_is_private, true),
+        isShowingEmail: databaseBoolean(provider.trakteer_is_showing_email, false),
+        supportMessageEnabled,
+        supportMessageTemplate: typeof provider.trakteer_support_message_template === 'string'
+          ? provider.trakteer_support_message_template
+          : '',
+        randomNameEnabled: databaseBoolean(provider.trakteer_random_name_enabled, false),
+        randomMessageEnabled: databaseBoolean(provider.trakteer_random_message_enabled, false),
+      },
+      appName: typeof provider.app_name === 'string' && provider.app_name.trim()
+        ? provider.app_name
+        : auth.appName,
+      referenceCode,
+      supportMessageOverride: input.supportMessage,
+    });
     const instructions = await createTrakteerSession({
       creatorUserId: provider.creator_user_id,
       paymentMethod: input.paymentMethod,
@@ -402,6 +498,7 @@ export async function createPaymentForApp(
       plan,
       method,
       publicSupport: Boolean(options.publicSupport),
+      ...sessionContent,
     }, requestId);
     const sessionInstructions = options.publicSupport
       ? { ...instructions, payment_method_group: method.group_label }

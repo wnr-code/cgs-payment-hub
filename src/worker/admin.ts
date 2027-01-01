@@ -5,6 +5,7 @@ import { decryptTrakteerConnectorSecrets, encryptTrakteerConnectorSecrets, type 
 import { HttpError } from './errors';
 import { jsonResponse, readJson } from './http';
 import { asRecord, normalizeSlug, optionalString, requiredString, validateApplicationWebsiteUrl, validateWebhookUrl } from './validation';
+import { MAX_CUSTOM_TRAKTEER_MESSAGE_LENGTH } from './trakteer-content';
 import { publicBaseUrlFor } from './public-url';
 import type { AdminAuth, Env } from './types';
 
@@ -35,6 +36,33 @@ function optionalCredential(value: unknown, field: string, maxLength: number): s
   }
   // Credentials are opaque values: validate without trimming or normalizing them.
   return value;
+}
+
+function databaseBoolean(value: unknown, fallback: boolean): boolean {
+  if (value === true || value === 1 || value === '1') return true;
+  if (value === false || value === 0 || value === '0') return false;
+  return fallback;
+}
+
+function optionalBoolean(value: unknown, field: string, fallback: boolean): boolean {
+  if (value === undefined) return fallback;
+  if (typeof value !== 'boolean') {
+    throw new HttpError(400, 'invalid_request', `${field} harus bernilai true atau false.`);
+  }
+  return value;
+}
+
+function optionalTrakteerMessageTemplate(value: unknown, fallback: string): string {
+  if (value === undefined) return fallback;
+  if (value === null || value === '') return '';
+  if (typeof value !== 'string' || value.length > MAX_CUSTOM_TRAKTEER_MESSAGE_LENGTH) {
+    throw new HttpError(
+      400,
+      'invalid_request',
+      `trakteer_support_message_template harus berupa teks (maksimal ${MAX_CUSTOM_TRAKTEER_MESSAGE_LENGTH} karakter).`,
+    );
+  }
+  return value.trim();
 }
 
 async function admin(request: Request, env: Env): Promise<AdminAuth> {
@@ -119,6 +147,9 @@ export async function listApplications(request: Request, env: Env): Promise<Resp
             a.webhook_secret_pending_created_at, a.webhook_secret_pending_last_tested_at,
             a.webhook_secret_pending_verified_at, a.webhook_secret_pending_last_test_http_status,
             a.webhook_secret_pending_last_test_latency_ms, a.webhook_secret_pending_last_test_error,
+            a.trakteer_settings_enabled, a.trakteer_is_anonym, a.trakteer_is_private, a.trakteer_is_showing_email,
+            a.trakteer_support_message_enabled, a.trakteer_support_message_template,
+            a.trakteer_random_name_enabled, a.trakteer_random_message_enabled,
             a.webhook_verification_status, a.webhook_last_tested_at, a.webhook_verified_at,
             a.webhook_last_test_http_status, a.webhook_last_test_latency_ms, a.webhook_last_test_error,
             (SELECT COUNT(*) FROM application_credentials c WHERE c.app_id = a.id AND c.revoked_at IS NULL) AS active_credentials,
@@ -135,8 +166,21 @@ export async function listApplications(request: Request, env: Env): Promise<Resp
     const pending = Boolean(application.webhook_secret_pending_ciphertext);
     delete application.webhook_secret_ciphertext;
     delete application.webhook_secret_pending_ciphertext;
+    const trakteerSettings = {
+      trakteer_settings_enabled: databaseBoolean(application.trakteer_settings_enabled, false),
+      trakteer_is_anonym: databaseBoolean(application.trakteer_is_anonym, true),
+      trakteer_is_private: databaseBoolean(application.trakteer_is_private, true),
+      trakteer_is_showing_email: databaseBoolean(application.trakteer_is_showing_email, false),
+      trakteer_support_message_enabled: databaseBoolean(application.trakteer_support_message_enabled, false),
+      trakteer_support_message_template: typeof application.trakteer_support_message_template === 'string'
+        ? application.trakteer_support_message_template
+        : '',
+      trakteer_random_name_enabled: databaseBoolean(application.trakteer_random_name_enabled, false),
+      trakteer_random_message_enabled: databaseBoolean(application.trakteer_random_message_enabled, false),
+    };
     return {
       ...application,
+      ...trakteerSettings,
       webhook_secret_fingerprint: fingerprint,
       webhook_secret_pending_fingerprint: pendingFingerprint,
       webhook_secret_rotation_pending: pending,
@@ -227,6 +271,14 @@ export async function createApplication(request: Request, env: Env, requestId: s
   return jsonResponse({
     application: {
       id: appId, slug, prefix, name, description, website_url: websiteUrl, webhook_url: webhookUrl, status: 'ACTIVE',
+      trakteer_settings_enabled: false,
+      trakteer_is_anonym: true,
+      trakteer_is_private: true,
+      trakteer_is_showing_email: false,
+      trakteer_support_message_enabled: false,
+      trakteer_support_message_template: '',
+      trakteer_random_name_enabled: false,
+      trakteer_random_message_enabled: false,
       webhook_secret_fingerprint: webhookSecretFingerprint,
       webhook_secret_pending_fingerprint: null,
       webhook_secret_rotation_pending: false,
@@ -252,6 +304,9 @@ export async function updateApplication(request: Request, env: Env, appId: strin
   const actor = await admin(request, env);
   const existing = await env['bin-pay'].prepare(
     `SELECT id, prefix, name, description, website_url, webhook_url, status,
+            trakteer_settings_enabled, trakteer_is_anonym, trakteer_is_private, trakteer_is_showing_email,
+            trakteer_support_message_enabled, trakteer_support_message_template,
+            trakteer_random_name_enabled, trakteer_random_message_enabled,
             webhook_verification_status, webhook_last_tested_at, webhook_verified_at,
             webhook_last_test_http_status, webhook_last_test_latency_ms, webhook_last_test_error
      FROM applications WHERE id = ? LIMIT 1`,
@@ -263,6 +318,14 @@ export async function updateApplication(request: Request, env: Env, appId: strin
     website_url: string | null;
     webhook_url: string | null;
     status: string;
+    trakteer_settings_enabled?: number | null;
+    trakteer_is_anonym?: number | null;
+    trakteer_is_private?: number | null;
+    trakteer_is_showing_email?: number | null;
+    trakteer_support_message_enabled?: number | null;
+    trakteer_support_message_template?: string | null;
+    trakteer_random_name_enabled?: number | null;
+    trakteer_random_message_enabled?: number | null;
     webhook_verification_status: string;
     webhook_last_tested_at: string | null;
     webhook_verified_at: string | null;
@@ -291,6 +354,45 @@ export async function updateApplication(request: Request, env: Env, appId: strin
   if (statusValue === 'ACTIVE' && !webhookUrl) {
     throw new HttpError(400, 'webhook_url_required', 'Aplikasi aktif memerlukan URL webhook HTTPS publik untuk menerima relay PAID.');
   }
+  const trakteerSettingsEnabled = optionalBoolean(
+    body.trakteer_settings_enabled,
+    'trakteer_settings_enabled',
+    databaseBoolean(existing.trakteer_settings_enabled, false),
+  );
+  const trakteerIsAnonym = optionalBoolean(
+    body.trakteer_is_anonym,
+    'trakteer_is_anonym',
+    databaseBoolean(existing.trakteer_is_anonym, true),
+  );
+  const trakteerIsPrivate = optionalBoolean(
+    body.trakteer_is_private,
+    'trakteer_is_private',
+    databaseBoolean(existing.trakteer_is_private, true),
+  );
+  const trakteerIsShowingEmail = optionalBoolean(
+    body.trakteer_is_showing_email,
+    'trakteer_is_showing_email',
+    databaseBoolean(existing.trakteer_is_showing_email, false),
+  );
+  const trakteerSupportMessageEnabled = optionalBoolean(
+    body.trakteer_support_message_enabled,
+    'trakteer_support_message_enabled',
+    databaseBoolean(existing.trakteer_support_message_enabled, false),
+  );
+  const trakteerSupportMessageTemplate = optionalTrakteerMessageTemplate(
+    body.trakteer_support_message_template,
+    typeof existing.trakteer_support_message_template === 'string' ? existing.trakteer_support_message_template : '',
+  );
+  const trakteerRandomNameEnabled = optionalBoolean(
+    body.trakteer_random_name_enabled,
+    'trakteer_random_name_enabled',
+    databaseBoolean(existing.trakteer_random_name_enabled, false),
+  );
+  const trakteerRandomMessageEnabled = optionalBoolean(
+    body.trakteer_random_message_enabled,
+    'trakteer_random_message_enabled',
+    databaseBoolean(existing.trakteer_random_message_enabled, false),
+  );
   const now = new Date().toISOString();
   const webhookUrlChanged = webhookUrl !== existing.webhook_url;
   const verificationStatus = webhookUrlChanged ? 'UNVERIFIED' : existing.webhook_verification_status;
@@ -308,11 +410,23 @@ export async function updateApplication(request: Request, env: Env, appId: strin
      SET prefix = ?, name = ?, description = ?, website_url = ?, webhook_url = ?, status = ?,
          webhook_verification_status = ?, webhook_last_tested_at = ?, webhook_verified_at = ?,
          webhook_last_test_http_status = ?, webhook_last_test_latency_ms = ?, webhook_last_test_error = ?,
+         trakteer_settings_enabled = ?, trakteer_is_anonym = ?, trakteer_is_private = ?,
+         trakteer_is_showing_email = ?, trakteer_support_message_enabled = ?,
+         trakteer_support_message_template = ?, trakteer_random_name_enabled = ?, trakteer_random_message_enabled = ?,
          updated_at = ?
      WHERE id = ?`,
   ).bind(prefix, name, description, websiteUrl, webhookUrl, statusValue, verificationStatus,
     verificationTest.testedAt, verificationTest.verifiedAt, verificationTest.httpStatus,
-    verificationTest.latencyMs, verificationTest.error, now, appId).run();
+    verificationTest.latencyMs, verificationTest.error,
+    trakteerSettingsEnabled ? 1 : 0,
+    trakteerIsAnonym ? 1 : 0,
+    trakteerIsPrivate ? 1 : 0,
+    trakteerIsShowingEmail ? 1 : 0,
+    trakteerSupportMessageEnabled ? 1 : 0,
+    trakteerSupportMessageTemplate,
+    trakteerRandomNameEnabled ? 1 : 0,
+    trakteerRandomMessageEnabled ? 1 : 0,
+    now, appId).run();
   await writeAudit(env, {
     actor,
     action: 'application.updated',
@@ -325,11 +439,27 @@ export async function updateApplication(request: Request, env: Env, appId: strin
       webhook_configured: Boolean(webhookUrl),
       webhook_url_changed: webhookUrlChanged,
       webhook_verification_status: verificationStatus,
+      trakteer_settings_enabled: trakteerSettingsEnabled,
+      trakteer_is_anonym: trakteerIsAnonym,
+      trakteer_is_private: trakteerIsPrivate,
+      trakteer_is_showing_email: trakteerIsShowingEmail,
+      trakteer_support_message_enabled: trakteerSupportMessageEnabled,
+      trakteer_support_message_template_changed: trakteerSupportMessageTemplate !== (existing.trakteer_support_message_template ?? ''),
+      trakteer_random_name_enabled: trakteerRandomNameEnabled,
+      trakteer_random_message_enabled: trakteerRandomMessageEnabled,
     },
     requestId,
   });
   return jsonResponse({ application: {
     id: appId, prefix, name, description, website_url: websiteUrl, webhook_url: webhookUrl, status: statusValue,
+    trakteer_settings_enabled: trakteerSettingsEnabled,
+    trakteer_is_anonym: trakteerIsAnonym,
+    trakteer_is_private: trakteerIsPrivate,
+    trakteer_is_showing_email: trakteerIsShowingEmail,
+    trakteer_support_message_enabled: trakteerSupportMessageEnabled,
+    trakteer_support_message_template: trakteerSupportMessageTemplate,
+    trakteer_random_name_enabled: trakteerRandomNameEnabled,
+    trakteer_random_message_enabled: trakteerRandomMessageEnabled,
     webhook_verification_status: verificationStatus,
     webhook_last_tested_at: verificationTest.testedAt,
     webhook_verified_at: verificationTest.verifiedAt,

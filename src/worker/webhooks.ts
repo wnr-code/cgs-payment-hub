@@ -45,6 +45,14 @@ function normalizeReferenceCode(value: string): string {
 
 function referenceFromMessage(value: string | null): string | null {
   if (!value) return null;
+  const message = value.trimEnd();
+  // Match the generated footer at the end even if Trakteer normalizes line
+  // breaks in the supporter message to spaces before sending its callback.
+  const identityFooter = /(?:^|\s)Support:\s+[\s\S]*\|\s*([A-Z0-9][A-Z0-9-]{2,99})\s*$/i.exec(message);
+  if (identityFooter?.[1]) return identityFooter[1].toUpperCase();
+
+  // Keep accepting the original reference-only message for in-flight and
+  // historical Trakteer sessions created before app identity footers existed.
   const matches = [...value.matchAll(/\[([A-Z0-9][A-Z0-9-]{2,99})\]/gi)];
   if (matches.length !== 1 || !matches[0]?.[1]) return null;
   return matches[0][1].toUpperCase();

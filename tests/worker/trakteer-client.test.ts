@@ -174,6 +174,42 @@ describe('CGS-maintained Trakteer client', () => {
     ]);
   });
 
+  it('serializes per-app false flags as off and forwards the configured message', async () => {
+    let sentPayload: Record<string, unknown> | null = null;
+    const fetcher = vi.fn<typeof fetch>().mockImplementation(async (input, init) => {
+      const url = input instanceof Request ? input.url : String(input);
+      if (url.endsWith('/payment-methods')) return jsonResponse({ data: { qris: paymentMethod() } });
+      if (url.endsWith('/creator/settings-creator/summary')) return jsonResponse(creatorSummary());
+      if (url === 'https://trakteer.id/BbayuGt') {
+        return new Response('<meta content="csrf-settings" name="csrf-token">', {
+          headers: { 'content-type': 'text/html', 'set-cookie': 'trakteer_session=settings-session; Path=/; HttpOnly' },
+        });
+      }
+      if (url === 'https://trakteer.id/pay/midtrans/qris') {
+        sentPayload = JSON.parse(String((init as RequestInit).body)) as Record<string, unknown>;
+        return new Response(JSON.stringify({ checkout_url: 'https://trakteer.id/payment-status/order-settings' }));
+      }
+      if (url === 'https://trakteer.id/payment-status/order-settings') return new Response('<html></html>');
+      throw new Error(`Unexpected test URL: ${url}`);
+    });
+
+    await createTrakteerPayment('settings-creator', 'qris', 1, {
+      display_name: 'Alya Pratama',
+      is_anonym: false,
+      is_private: false,
+      is_showing_email: true,
+      support_message: 'Pesan khusus.\nSupport: QuranKu | QRN-A39C9B325E',
+    }, { fetch: fetcher });
+
+    expect(sentPayload).toMatchObject({
+      display_name: 'Alya Pratama',
+      is_anonym: 'off',
+      is_private: 'off',
+      is_showing_email: 'on',
+      support_message: 'Pesan khusus.\nSupport: QuranKu | QRN-A39C9B325E',
+    });
+  });
+
   it('refreshes an expired CSRF token once and uses the Midtrans Snap URL for opaque tokens', async () => {
     let tokenCount = 0;
     let postCount = 0;
