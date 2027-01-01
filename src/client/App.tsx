@@ -6,6 +6,7 @@ import { Tutorial } from './Tutorial';
 import { currentCgsOrigin } from './cgs-url';
 import { useThemePreference } from './theme';
 import ThemeToggle from './ThemeToggle';
+import { apiRequest } from './api';
 import {
   Activity,
   AlertTriangle,
@@ -291,22 +292,6 @@ function readActiveModule(): ModuleId {
   return ALL_MODULES.some((item) => item.id === value) ? value as ModuleId : 'overview';
 }
 
-async function apiRequest<T>(path: string, adminKey = '', init: RequestInit = {}): Promise<T> {
-  const headers = new Headers(init.headers);
-  if (adminKey) headers.set('x-admin-key', adminKey);
-  headers.set('x-cgs-admin-session', '1');
-  if (init.body && !headers.has('content-type')) headers.set('content-type', 'application/json');
-  const response = await fetch(path, { ...init, headers, cache: 'no-store', credentials: 'same-origin' });
-  const data = await response.json().catch(() => ({})) as { error?: { message?: string; code?: string } } & T;
-  if (!response.ok) {
-    const message = data.error?.message || `Request gagal (${response.status})`;
-    const error = new Error(message) as Error & { status: number };
-    error.status = response.status;
-    throw error;
-  }
-  return data;
-}
-
 function formatCurrency(value: number): string {
   return new Intl.NumberFormat('id-ID', { style: 'currency', currency: 'IDR', maximumFractionDigits: 0 }).format(value || 0);
 }
@@ -426,6 +411,9 @@ function App() {
   const filteredPayments = useMemo(() => paymentStatusFilter
     ? payments.filter((payment) => payment.status === paymentStatusFilter)
     : payments, [payments, paymentStatusFilter]);
+  const environmentLabel = overview?.environment?.toUpperCase() ?? (
+    !connected ? 'BELUM TERHUBUNG' : loading ? 'MEMUAT DATA' : error ? 'GAGAL MEMUAT' : 'MENUNGGU DATA'
+  );
 
   const loadModule = useCallback(async () => {
     if (!connected || activeModule === 'tutorial' || activeModule === 'docs') return;
@@ -433,13 +421,24 @@ function App() {
     setError('');
     try {
       if (activeModule === 'overview') {
-        const [summary, deliveriesResult] = await Promise.all([
+        const [summaryResult, deliveriesResult] = await Promise.allSettled([
           apiRequest<OverviewData>('/api/v1/admin/overview', adminKey),
           apiRequest<{ deliveries: Delivery[]; summary: DeliverySummary }>('/api/v1/admin/webhook-deliveries?limit=6', adminKey),
         ]);
-        setOverview(summary);
-        setDeliveries(deliveriesResult.deliveries);
-        setDeliverySummary(deliveriesResult.summary);
+        const rejected = [summaryResult, deliveriesResult].filter(
+          (result): result is PromiseRejectedResult => result.status === 'rejected',
+        );
+        const authFailure = rejected.find(({ reason }) => {
+          const status = reason instanceof Error ? (reason as Error & { status?: number }).status : undefined;
+          return status === 401 || status === 403;
+        });
+        if (authFailure) throw authFailure.reason;
+        if (summaryResult.status === 'fulfilled') setOverview(summaryResult.value);
+        if (deliveriesResult.status === 'fulfilled') {
+          setDeliveries(deliveriesResult.value.deliveries);
+          setDeliverySummary(deliveriesResult.value.summary);
+        }
+        if (rejected.length > 0) throw rejected[0]?.reason;
       } else if (activeModule === 'mutations') {
         const params = new URLSearchParams({ limit: '100' });
         if (paymentApplicationFilter) params.set('app_id', paymentApplicationFilter);
@@ -1666,7 +1665,7 @@ function App() {
       </header>
       <div className="page-content">
         {!isOnline && <div className="offline-banner" role="status"><WifiOff size={17} /><span><strong>Mode offline</strong> Shell dashboard tersimpan; membuat pembayaran, memeriksa status, dan operasi admin memerlukan koneksi internet.</span></div>}
-        <div className="page-heading"><div><div className="eyebrow">ZEVO PAY <span className="heading-divider">/</span> <span className="heading-current">{selectedModule.label.toUpperCase()}</span></div><h1>{activeModule === 'overview' ? 'Operasional pembayaran' : selectedModule.label}</h1><p>{activeModule === 'overview' ? 'Ringkasan transaksi, verifikasi penyedia pembayaran, dan pengiriman webhook ke aplikasi.' : selectedModule.description}</p></div><div className="page-heading-meta"><span className="env-pill"><span className="live-indicator" /> {overview?.environment?.toUpperCase() ?? 'BELUM TERHUBUNG'}</span><button className="button button--icon" aria-label="Muat ulang data" onClick={() => void loadModule()} disabled={!connected || loading}><RefreshCw size={15} className={loading ? 'spin' : ''} /></button></div></div>
+        <div className="page-heading"><div><div className="eyebrow">ZEVO PAY <span className="heading-divider">/</span> <span className="heading-current">{selectedModule.label.toUpperCase()}</span></div><h1>{activeModule === 'overview' ? 'Operasional pembayaran' : selectedModule.label}</h1><p>{activeModule === 'overview' ? 'Ringkasan transaksi, verifikasi penyedia pembayaran, dan pengiriman webhook ke aplikasi.' : selectedModule.description}</p></div><div className="page-heading-meta"><span className="env-pill"><span className="live-indicator" /> {environmentLabel}</span><button className="button button--icon" aria-label="Muat ulang data" onClick={() => void loadModule()} disabled={!connected || loading}><RefreshCw size={15} className={loading ? 'spin' : ''} /></button></div></div>
         {!connected && <div className="connect-strip"><LockKeyhole size={16} /><span>Masukkan kunci admin untuk membaca atau mengubah konfigurasi. Sesi aman selama 8 jam dapat dipulihkan saat halaman dimuat ulang tanpa menyimpan kunci asli di localStorage.</span><button onClick={() => document.getElementById('admin-key')?.focus()}>Masukkan kunci <ArrowUpRight size={13} /></button></div>}
         {content}
         <footer className="app-footer"><span>ZEVO PAY <i>·</i> PAYMENT HUB</span><span><ShieldCheck size={13} /> Status pembayaran berubah setelah webhook terverifikasi.</span></footer>

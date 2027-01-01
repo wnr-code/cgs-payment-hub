@@ -244,7 +244,12 @@ const worker = {
       return response;
     } catch (error) {
       if (!(error instanceof HttpError)) {
-        console.error('CGS Payment Hub request failed', reqId);
+        console.error('CGS Payment Hub request failed', JSON.stringify({
+          request_id: reqId,
+          method: request.method,
+          path: new URL(request.url).pathname,
+          error_type: error instanceof Error ? error.name : typeof error,
+        }));
       }
       return errorResponse(error, reqId);
     }

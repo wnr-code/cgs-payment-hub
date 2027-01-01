@@ -879,8 +879,9 @@ export async function listWebhookDeliveries(request: Request, env: Env): Promise
   const [rows, summary] = await Promise.all([
     env['bin-pay'].prepare(
       `SELECT d.id, d.app_id, a.name AS app_name, d.payment_id, d.target_url,
-              json_extract(d.payload_json, '$.id') AS event_id, d.status,
-              d.attempt_count, d.max_attempts, d.next_attempt_at, d.last_http_status, d.latency_ms, d.last_error,
+              CASE WHEN json_valid(d.payload_json) THEN json_extract(d.payload_json, '$.id') ELSE NULL END AS event_id,
+              d.status, d.attempt_count, d.max_attempts, d.next_attempt_at,
+              d.last_http_status, d.latency_ms, d.last_error,
               d.created_at, d.updated_at, d.delivered_at
        FROM webhook_deliveries d JOIN applications a ON a.id = d.app_id
        ${where}
