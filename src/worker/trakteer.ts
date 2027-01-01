@@ -244,6 +244,12 @@ export interface CreateTrakteerSessionInput {
   plan: TrakteerUnitPlan;
   method: TrakteerPaymentMethod;
   publicSupport?: boolean;
+  /** Optional per-app settings; omitted values preserve the established payload. */
+  displayName?: string;
+  isAnonym?: boolean;
+  isPrivate?: boolean;
+  isShowingEmail?: boolean;
+  supportMessage?: string;
 }
 
 export interface TrakteerPaymentInstructions {
@@ -591,12 +597,12 @@ export async function createTrakteerSession(
   requestId?: string,
 ): Promise<TrakteerPaymentInstructions> {
   const config: TrakteerCreatePaymentConfig = {
-    display_name: 'Zevo Pay',
+    display_name: input.displayName ?? 'Zevo Pay',
     ...(input.publicSupport ? { guest_email: PUBLIC_SUPPORT_GUEST_EMAIL } : {}),
-    is_anonym: true,
-    is_private: true,
-    is_showing_email: false,
-    support_message: `[${input.referenceCode}]`,
+    is_anonym: input.isAnonym ?? true,
+    is_private: input.isPrivate ?? true,
+    is_showing_email: input.isShowingEmail ?? false,
+    support_message: input.supportMessage?.trim() || `[${input.referenceCode}]`,
   };
   if (input.paymentMethod === 'ovo' && input.phone) config.ovo_phone = input.phone as `08${string}`;
   if (input.paymentMethod === 'linkaja' && input.phone) config.linkaja_phone = input.phone as `08${string}`;

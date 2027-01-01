@@ -25,7 +25,7 @@ describe('public Support page copy', () => {
     expect(visibleText).not.toMatch(/\b(?:payment intent|intent|webhook|settlement|payload|gateway|API|native|inline|PAID|Developer hub|Support Developers)\b/i);
   });
 
-  it('shows Zevo Pay branding in the simulated payment flow', () => {
+  it('shows Zevo Pay branding in the payment-flow illustration', () => {
     const markup = renderToStaticMarkup(<SupportDevelopers />);
     const visualStart = markup.indexOf('<aside class="support-visual"');
     const visualEnd = markup.indexOf('</aside>', visualStart);
@@ -33,7 +33,8 @@ describe('public Support page copy', () => {
 
     expect(visualStart).toBeGreaterThan(-1);
     expect(visualMarkup).toContain('support-flow-visual');
-    expect(visualMarkup).toContain('SIMULASI');
+    expect(visualMarkup).toContain('CONTOH ALUR');
+    expect(visualMarkup).not.toContain('SIMULASI');
     expect(visualMarkup).toContain('Zevo');
     expect(visualMarkup).toContain('Trakteer');
     expect(visualMarkup).toContain('QRIS');

@@ -1,5 +1,6 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import type { Env } from '../../src/worker/types';
+import { sha256Hex } from '../../src/worker/crypto';
 
 const trakteerMocks = vi.hoisted(() => ({
   getSupportedTrakteerMethod: vi.fn(),
@@ -24,7 +25,7 @@ const checkoutSecret = 'checkout-create-test-secret-long-enough-for-hmac';
 const method = { id: 'qris', label: 'QRIS', gateway: 'midtrans', group_label: 'QRIS', min_price: 1000, max_price: null };
 const gopayMethod = { id: 'gopay', label: 'GoPay', gateway: 'midtrans', min_price: 1000, max_price: null };
 
-function paymentCreationEnv(rateLimitChanges = 1) {
+function paymentCreationEnv(rateLimitChanges = 1, trakteerSettings: Record<string, unknown> = {}) {
   const queries: Array<{ sql: string; bindings: unknown[] }> = [];
   const state: {
     idempotency: { request_hash: string; order_id: string; payment_id: string; created_at: string; expires_at: string } | null;
@@ -60,7 +61,17 @@ function paymentCreationEnv(rateLimitChanges = 1) {
               id: 'prov_trakteer_primary',
               creator_user_id: 'creator-test-id',
               prefix: supportApp ? 'SUP' : 'QRN',
+              app_name: supportApp ? 'Support Developers' : 'QuranKu',
               webhook_url: supportApp ? null : 'https://quran.cgs.my.id/api/payment-webhook',
+              trakteer_settings_enabled: 0,
+              trakteer_is_anonym: 1,
+              trakteer_is_private: 1,
+              trakteer_is_showing_email: 0,
+              trakteer_support_message_enabled: 0,
+              trakteer_support_message_template: '',
+              trakteer_random_name_enabled: 0,
+              trakteer_random_message_enabled: 0,
+              ...trakteerSettings,
             } as T;
           }
           if (sql.includes('SELECT request_hash, payment_id FROM idempotency_records')) {
@@ -123,7 +134,7 @@ function paymentCreationEnv(rateLimitChanges = 1) {
   return { env, queries, state };
 }
 
-function paymentRequest(idempotencyKey: string, amount: number, externalReference?: string): Request {
+function paymentRequest(idempotencyKey: string, amount: number, externalReference?: string, supportMessage?: string): Request {
   return new Request('https://pay.cgs.my.id/api/v1/payments/create', {
     method: 'POST',
     headers: {
@@ -136,6 +147,7 @@ function paymentRequest(idempotencyKey: string, amount: number, externalReferenc
       currency: 'IDR',
       payment_method: 'qris',
       ...(externalReference ? { external_reference: externalReference } : {}),
+      ...(supportMessage !== undefined ? { support_message: supportMessage } : {}),
     }),
   });
 }
@@ -171,8 +183,23 @@ describe('payment creation and explicit rounding', () => {
   });
 
   it('replays identical requests and conflicts on changed payloads during the retention window', async () => {
-    const { env } = paymentCreationEnv();
+    const { env, state } = paymentCreationEnv();
     const first = await createPayment(paymentRequest('idem-replay-key-1', 1000), env);
+    if (!state.idempotency) throw new Error('Expected the first idempotency record to be stored.');
+    // This is the canonical request hash shape from before support_message was added.
+    state.idempotency.request_hash = await sha256Hex(JSON.stringify({
+      amount: 1000,
+      app_id: 'app_test',
+      cashtag_fingerprint: null,
+      currency: 'IDR',
+      description: null,
+      external_reference: null,
+      metadata: null,
+      payment_method: 'qris',
+      phone_fingerprint: null,
+      return_url: null,
+      rounding: null,
+    }));
     const retry = await createPayment(paymentRequest('idem-replay-key-1', 1000), env);
     const firstPayload = await first.json() as Record<string, unknown>;
     const retryPayload = await retry.json() as Record<string, unknown>;
@@ -276,6 +303,125 @@ describe('payment creation and explicit rounding', () => {
       requestedAmount: 500,
       plan: { units: 1, amount: 1000, requested_amount: 500, unit_price: 1000 },
     }), 'request-create-500');
+  });
+
+  it('uses per-app privacy controls and lets an API message override the app default', async () => {
+    const { env, state } = paymentCreationEnv(1, {
+      trakteer_settings_enabled: 1,
+      trakteer_is_anonym: 0,
+      trakteer_is_private: 0,
+      trakteer_is_showing_email: 1,
+      trakteer_support_message_enabled: 1,
+      trakteer_support_message_template: 'Pesan default QuranKu.',
+      trakteer_random_name_enabled: 1,
+      trakteer_random_message_enabled: 1,
+    });
+    const response = await createPayment(
+      paymentRequest('support-api-override-0001', 1000, undefined, 'Pesan khusus [INFO-123].'),
+      env,
+    );
+    const sessionInput = trakteerMocks.createTrakteerSession.mock.calls[0]?.[0] as Record<string, unknown>;
+    const referenceCode = String(state.payment?.reference_code);
+
+    expect(response.status).toBe(201);
+    expect(sessionInput).toMatchObject({
+      isAnonym: false,
+      isPrivate: false,
+      isShowingEmail: true,
+      supportMessage: `Pesan khusus [INFO-123].\nSupport: QuranKu | ${referenceCode}`,
+    });
+    expect(sessionInput.displayName).toMatch(/^[A-Za-z]+ [A-Za-z]+$/);
+    expect(String(sessionInput.supportMessage)).not.toContain('Pesan default QuranKu.');
+    expect(trakteerMocks.createTrakteerSession).toHaveBeenCalledWith(expect.objectContaining({
+      referenceCode,
+      displayName: expect.any(String),
+    }), undefined);
+  });
+
+  it('uses the app default before an optional random message fallback', async () => {
+    const { env, state } = paymentCreationEnv(1, {
+      trakteer_settings_enabled: 1,
+      trakteer_support_message_enabled: 1,
+      trakteer_support_message_template: '',
+      trakteer_random_message_enabled: 1,
+    });
+    const response = await createPayment(paymentRequest('support-random-fallback-1', 1000), env);
+    const sessionInput = trakteerMocks.createTrakteerSession.mock.calls[0]?.[0] as Record<string, unknown>;
+
+    expect(response.status).toBe(201);
+    expect(sessionInput.displayName).toBe('Zevo Pay');
+    const supportMessage = String(sessionInput.supportMessage);
+    expect(supportMessage.endsWith(`\nSupport: QuranKu | ${String(state.payment?.reference_code)}`)).toBe(true);
+    expect(supportMessage.split('\n')[0]).toMatch(/\. .+\.$/);
+  });
+
+  it('allows an explicit empty API message to suppress app and random text but keeps the identity footer', async () => {
+    const { env, state } = paymentCreationEnv(1, {
+      trakteer_settings_enabled: 1,
+      trakteer_support_message_enabled: 1,
+      trakteer_support_message_template: 'Default aplikasi.',
+      trakteer_random_message_enabled: 1,
+    });
+    const response = await createPayment(paymentRequest('support-empty-override-0001', 1000, undefined, ''), env);
+    const sessionInput = trakteerMocks.createTrakteerSession.mock.calls[0]?.[0] as Record<string, unknown>;
+
+    expect(response.status).toBe(201);
+    expect(sessionInput.supportMessage).toBe(`Support: QuranKu | ${String(state.payment?.reference_code)}`);
+  });
+
+  it('requires app-level opt-in before accepting a per-payment support message', async () => {
+    const notConfigured = paymentCreationEnv();
+    await expect(createPayment(
+      paymentRequest('support-message-opt-in-1', 1000, undefined, 'Pesan khusus.'),
+      notConfigured.env,
+    )).rejects.toMatchObject({ code: 'trakteer_settings_disabled', status: 400 });
+    expect(notConfigured.state.order).toBeNull();
+    expect(notConfigured.state.payment).toBeNull();
+    expect(trakteerMocks.createTrakteerSession).not.toHaveBeenCalled();
+
+    const messageSwitchOff = paymentCreationEnv(1, { trakteer_settings_enabled: 1 });
+    await expect(createPayment(
+      paymentRequest('support-message-switch-off-1', 1000, undefined, 'Pesan khusus.'),
+      messageSwitchOff.env,
+    )).rejects.toMatchObject({ code: 'support_message_disabled', status: 400 });
+    expect(messageSwitchOff.state.order).toBeNull();
+    expect(messageSwitchOff.state.payment).toBeNull();
+    expect(trakteerMocks.createTrakteerSession).not.toHaveBeenCalled();
+  });
+
+  it('includes per-payment support text in idempotency', async () => {
+    const { env, state } = paymentCreationEnv(1, {
+      trakteer_settings_enabled: 1,
+      trakteer_support_message_enabled: 1,
+      trakteer_support_message_template: 'Default aplikasi.',
+    });
+    const first = await createPayment(paymentRequest('support-message-idem-0001', 1000, undefined, 'Pesan pertama.'), env);
+    const replay = await createPayment(paymentRequest('support-message-idem-0001', 1000, undefined, 'Pesan pertama.'), env);
+
+    expect(first.status).toBe(201);
+    expect(replay.status).toBe(200);
+    await expect(createPayment(paymentRequest('support-message-idem-0001', 1000, undefined, 'Pesan berbeda.'), env))
+      .rejects.toMatchObject({ code: 'idempotency_conflict' });
+    expect(trakteerMocks.createTrakteerSession).toHaveBeenCalledTimes(1);
+    expect(state.payment).not.toBeNull();
+  });
+
+  it('rejects public-support text because that endpoint only accepts its fixed checkout fields', async () => {
+    const { env, state } = paymentCreationEnv();
+    await expect(createPaymentForApp(
+      publicSupportPaymentRequest('support-message-public-0001', {
+        amount: 5000,
+        currency: 'IDR',
+        payment_method: 'midtrans-qris',
+        support_message: 'Pesan yang tidak diizinkan.',
+      }),
+      env,
+      { appId: 'app_support_developers', appName: 'Support Developers', credentialId: '' },
+      'req-support-message-public',
+      { publicSupport: true, expectedCreatorUserId: 'creator-test-id' },
+    )).rejects.toMatchObject({ code: 'support_payment_request_invalid' });
+    expect(state.payment).toBeNull();
+    expect(state.order).toBeNull();
   });
 
   it('issues checkout URLs on the configured alias when payment creation uses that host', async () => {

@@ -362,16 +362,16 @@ export default function SupportDevelopers() {
             </form>
           </div>
 
-          <aside className="support-visual" aria-label="Simulasi alur pembayaran dukungan">
+          <aside className="support-visual" aria-label="Ilustrasi alur pembayaran dukungan">
             <div className="support-visual-glow" aria-hidden="true" />
             <div
               className="support-flow-visual"
               role="img"
-              aria-label="Ilustrasi simulasi: permintaan dukungan diteruskan melalui Zevo Pay ke Trakteer dengan QRIS, lalu status pembayaran dikonfirmasi kembali."
+              aria-label="Contoh alur pembayaran: permintaan dukungan diteruskan melalui Zevo Pay ke Trakteer dengan QRIS, lalu status pembayaran dikonfirmasi kembali."
             >
               <div className="support-flow-header">
                 <span className="support-flow-title">ALUR PEMBAYARAN QRIS</span>
-                <span className="support-flow-simulation"><i aria-hidden="true" /> SIMULASI</span>
+                <span className="support-flow-simulation"><i aria-hidden="true" /> CONTOH ALUR</span>
               </div>
 
               <div className="support-flow-sequence">

@@ -277,6 +277,39 @@ describe('CGS Trakteer integration adapter', () => {
     expect(trakteerApi.createPayment.mock.calls[0]?.[3]).not.toHaveProperty('guest_email');
   });
 
+  it('forwards explicit per-app donor settings without changing the legacy session defaults', async () => {
+    const method = await getSupportedTrakteerMethod('qris');
+    const plan = planTrakteerUnits(15_000, 5000, null);
+
+    await createTrakteerSession({
+      creatorUserId: 'creator-1',
+      paymentMethod: 'qris',
+      referenceCode: 'QRN-A39C9B325E',
+      phone: null,
+      cashtag: null,
+      requestedAmount: 15_000,
+      plan,
+      method,
+      displayName: 'Alya Pratama',
+      isAnonym: false,
+      isPrivate: false,
+      isShowingEmail: true,
+      supportMessage: 'Terima kasih.\nSupport: QuranKu | QRN-A39C9B325E',
+    });
+
+    expect(trakteerApi.createPayment).toHaveBeenCalledWith(
+      'creator-1', 'qris', 3,
+      expect.objectContaining({
+        display_name: 'Alya Pratama',
+        is_anonym: false,
+        is_private: false,
+        is_showing_email: true,
+        support_message: 'Terima kasih.\nSupport: QuranKu | QRN-A39C9B325E',
+      }),
+      expect.objectContaining({ fetch: expect.any(Function) }),
+    );
+  });
+
   it('uses the Zevo support email only for public Support provider sessions', async () => {
     const method = await getSupportedTrakteerMethod('qris');
     const plan = planTrakteerUnits(15_000, 5000, null);

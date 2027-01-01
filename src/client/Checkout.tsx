@@ -1,6 +1,6 @@
 import { forwardRef, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { AlertTriangle, ArrowUpRight, CalendarDays, CheckCircle2, ChevronRight, CircleHelp, Clock3, CreditCard, Download, FileText, LockKeyhole, QrCode, RefreshCw, ShieldCheck, ShoppingCart } from 'lucide-react';
-import { BRANDED_QR_EXPORT_SIZE, createQrModuleMatrix, drawBrandedQrDownload, drawModernQr, type QrErrorCorrectionLevel } from './checkout-qr';
+import { BRANDED_QR_EXPORT_SIZE, createQrDownloadFilename, createQrModuleMatrix, drawBrandedQrDownload, drawModernQr, type QrErrorCorrectionLevel } from './checkout-qr';
 import { resolveCheckoutAmount } from './checkout-amount';
 import { PaymentMethodLogo, PaymentMethodName } from './payment-method-brand';
 import { sanitizeCheckoutRedirectUrl } from './checkout-redirect';
@@ -195,11 +195,9 @@ export default function Checkout() {
       drawBrandedQrDownload(context, qrCanvas, qrisCenterLogo, currentHost, brandLockup);
 
 
-      const safeReference = info?.reference_code.replace(/[^a-zA-Z0-9_-]/g, '-') || 'payment';
-      const safeMethod = instructions?.payment_method.replace(/[^a-zA-Z0-9_-]/g, '-') || 'qr';
       const link = document.createElement('a');
       link.href = brandedCanvas.toDataURL('image/png');
-      link.download = `zevo-pay-${safeReference}-${safeMethod}.png`;
+      link.download = createQrDownloadFilename(info?.reference_code);
       document.body.append(link);
       link.click();
       link.remove();

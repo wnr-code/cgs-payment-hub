@@ -1,6 +1,6 @@
 import qrcode from 'qrcode-generator';
 import { describe, expect, it, vi } from 'vitest';
-import { BRANDED_QR_EXPORT_SIZE, createQrModuleMatrix, drawBrandedQrDownload, drawModernQr } from '../../src/client/checkout-qr';
+import { BRANDED_QR_EXPORT_SIZE, createQrDownloadFilename, createQrModuleMatrix, drawBrandedQrDownload, drawModernQr } from '../../src/client/checkout-qr';
 
 function createMockCanvasContext() {
   const save = vi.fn();
@@ -34,6 +34,13 @@ function createMockCanvasContext() {
 }
 
 describe('checkout QR styling', () => {
+  it('uses a provider-neutral filename for downloaded QR images', () => {
+    expect(createQrDownloadFilename('CGS-ABC123')).toBe('zevo-pay-CGS-ABC123-qr.png');
+    expect(createQrDownloadFilename('REF 01 / 02')).toBe('zevo-pay-REF-01---02-qr.png');
+    expect(createQrDownloadFilename(null)).toBe('zevo-pay-payment-qr.png');
+    expect(createQrDownloadFilename('CGS-ABC123')).not.toMatch(/midtrans|xendit|trakteer/i);
+  });
+
   it('generates a square high-correction matrix with intact finder patterns', () => {
     const matrix = createQrModuleMatrix('00020101021229370016A000000677010111011300000000000005204599953037625802ID', 'H');
 

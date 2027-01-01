@@ -30,7 +30,7 @@ function checkoutEnv(
             requested_amount: options.requestedAmount ?? 1500,
             currency: 'IDR',
             status: options.status ?? 'PENDING',
-            expires_at: options.expiresAt ?? '2027-01-01T00:00:00.000Z',
+            expires_at: options.expiresAt ?? new Date(Date.now() + 60 * 60 * 1000).toISOString(),
             created_at: '2026-12-09T00:00:00.000Z',
             paid_at: currentPaidAt,
             instructions_json: JSON.stringify(instructions),

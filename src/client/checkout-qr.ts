@@ -16,6 +16,12 @@ export const BRANDED_QR_EXPORT_SIZE = {
   height: DOWNLOAD_LAYOUT.height * DOWNLOAD_LAYOUT.scale,
 } as const;
 
+/** Name exports from the Zevo Pay reference only, never a provider or payment-method identifier. */
+export function createQrDownloadFilename(referenceCode?: string | null): string {
+  const safeReference = referenceCode?.replace(/[^a-zA-Z0-9_-]/g, '-') || 'payment';
+  return `zevo-pay-${safeReference}-qr.png`;
+}
+
 // QRIS payloads may contain arbitrary UTF-8 text. Keep the bytes intact if a
 // provider ever includes a non-ASCII character in its payment payload.
 const utf8Encoder = new TextEncoder();
