@@ -262,6 +262,14 @@ async function authenticateTrakteerRequest(
   return { provider, authMethod };
 }
 
+function isEligibleForProviderSettlement(payment: PaymentRow, now: string): boolean {
+  if (payment.status === 'PENDING') return payment.expires_at > now;
+  // Manual cancellation only closes Zevo Pay's checkout. A locally cancelled
+  // payment remains eligible for reconciliation while the provider session may
+  // still accept payment, even after the original checkout expiry timestamp.
+  return payment.status === 'CANCELLED' && Boolean(payment.cancelled_at);
+}
+
 async function getPaymentByReference(env: Env, providerAccountId: string, event: ProviderEventInput): Promise<PaymentRow | null> {
   const selector = event.paymentId
     ? 'p.id = ? AND p.reference_code = ?'
@@ -271,7 +279,7 @@ async function getPaymentByReference(env: Env, providerAccountId: string, event:
     : [providerAccountId, event.referenceCode];
   return env['bin-pay'].prepare(
     `SELECT p.id, p.order_id, p.app_id, p.reference_code, p.amount, p.currency, p.status,
-            p.checkout_token_hash, p.expires_at, p.created_at, p.updated_at, p.paid_at,
+            p.cancelled_at, p.checkout_token_hash, p.expires_at, p.created_at, p.updated_at, p.paid_at,
             p.provider_reference, p.instructions_json, p.requested_amount, o.description AS order_description,
             o.external_reference, a.name AS app_name, a.webhook_url AS app_webhook_url,
             a.webhook_secret_ciphertext AS app_webhook_secret_ciphertext
@@ -452,12 +460,13 @@ export async function handleTrakteerWebhook(
     await recordRejectedEvent(env, provider.id, event, bodyHash, payment, 'AMOUNT_MISMATCH', requestId);
     return rejectedEventResponse(event, 'AMOUNT_MISMATCH', payment.id);
   }
-  if (payment.status !== 'PENDING' || payment.expires_at <= new Date().toISOString()) {
+  const settlementCheckedAt = new Date().toISOString();
+  if (!isEligibleForProviderSettlement(payment, settlementCheckedAt)) {
     await recordRejectedEvent(env, provider.id, event, bodyHash, payment, 'PAYMENT_NOT_PENDING', requestId);
     return rejectedEventResponse(event, 'PAYMENT_NOT_PENDING', payment.id);
   }
 
-  const now = new Date().toISOString();
+  const now = settlementCheckedAt;
   const eventRowId = randomId('pevt');
   const deliveryId = randomId('whd');
   const paymentChannel = paymentChannelDetails(payment.instructions_json);
@@ -506,8 +515,12 @@ export async function handleTrakteerWebhook(
        SELECT ?, ?, ?, ?, ?, ?, ?, 1, ?, ?, ?, ?, 'ACCEPTED', ?, ?, ?
        WHERE EXISTS (
          SELECT 1 FROM payments p
-         WHERE p.id = ? AND p.provider_account_id = ? AND p.reference_code = ? AND p.status = 'PENDING'
-           AND p.amount = ? AND p.currency = ? AND p.expires_at > ?
+         WHERE p.id = ? AND p.provider_account_id = ? AND p.reference_code = ?
+           AND p.amount = ? AND p.currency = ?
+           AND (
+             (p.status = 'PENDING' AND p.expires_at > ?)
+             OR (p.status = 'CANCELLED' AND p.cancelled_at IS NOT NULL)
+           )
        )
        ON CONFLICT(provider_account_id, provider_event_id) DO NOTHING`,
     ).bind(eventRowId, provider.id, event.providerEventId, event.eventType, payment.id, bodyHash,
@@ -517,8 +530,12 @@ export async function handleTrakteerWebhook(
       `UPDATE payments
        SET status = 'PAID', provider_account_id = ?, provider_reference = ?, provider_event_id = ?,
            paid_event_id = ?, paid_at = ?, updated_at = ?
-       WHERE id = ? AND provider_account_id = ? AND reference_code = ? AND status = 'PENDING'
-         AND amount = ? AND currency = ? AND expires_at > ?
+       WHERE id = ? AND provider_account_id = ? AND reference_code = ?
+         AND amount = ? AND currency = ?
+         AND (
+           (status = 'PENDING' AND expires_at > ?)
+           OR (status = 'CANCELLED' AND cancelled_at IS NOT NULL)
+         )
          AND EXISTS (
            SELECT 1 FROM payment_events e
            WHERE e.id = ? AND e.provider_account_id = ? AND e.provider_event_id = ?
@@ -530,7 +547,7 @@ export async function handleTrakteerWebhook(
       eventRowId, provider.id, event.providerEventId, bodyHash, event.authMethod, event.signatureVerified ? 1 : 0),
     env['bin-pay'].prepare(
       `UPDATE orders SET status = 'PAID', paid_at = ?, updated_at = ?
-       WHERE id = ? AND status = 'PENDING'
+       WHERE id = ? AND status IN ('PENDING', 'CANCELLED')
          AND EXISTS (SELECT 1 FROM payments p WHERE p.order_id = orders.id AND p.status = 'PAID' AND p.paid_event_id = ?)`,
     ).bind(event.paidAt, now, payment.order_id, eventRowId),
     ...(payment.app_webhook_url ? [env['bin-pay'].prepare(

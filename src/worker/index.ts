@@ -5,7 +5,7 @@ import { getAssetLinks } from './assetlinks';
 import { serveApplicationIcon } from './application-icon';
 import { listPublicApplications } from './public-applications';
 import { errorResponse, jsonResponse, requestId as getRequestId, withSecurityHeaders } from './http';
-import { createPayment, getCheckoutInfo, getOrderStatus, getPayment, listAppPayments } from './payments';
+import { cancelPayment, createPayment, getCheckoutInfo, getOrderStatus, getPayment, listAppPayments } from './payments';
 import { simulateSandboxPayment } from './sandbox';
 import { createPublicSupportPayment, getPublicSupportInfo } from './support';
 import { cleanupExpiredPublicReportRateLimits, submitPublicReport } from './reports';
@@ -128,6 +128,12 @@ async function route(request: Request, env: Env, executionContext: ExecutionCont
   if (path === '/api/v1/payments') {
     if (method !== 'GET') throw new HttpError(405, 'method_not_allowed', 'Gunakan GET.');
     return listAppPayments(request, env);
+  }
+
+  const paymentCancelMatch = path.match(/^\/api\/v1\/payments\/([^/]+)\/cancel$/);
+  if (paymentCancelMatch) {
+    if (method !== 'POST') throw new HttpError(405, 'method_not_allowed', 'Gunakan POST.');
+    return cancelPayment(request, env, decodePathSegment(paymentCancelMatch[1]), reqId);
   }
 
   const paymentMatch = path.match(/^\/api\/v1\/payments\/([^/]+)$/);

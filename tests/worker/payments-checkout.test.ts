@@ -86,6 +86,24 @@ describe('public checkout response', () => {
     expect(JSON.stringify(result)).not.toContain('should-not-leak');
   });
 
+  it('closes the Zevo Pay checkout surface after a local cancellation', async () => {
+    const result = await getCheckoutInfo(checkoutEnv({
+      provider: 'trakteer',
+      payment_method: 'qris',
+      payment_method_label: 'QRIS',
+      amount: 2000,
+      requested_amount: 2000,
+      qr_string: '000201synthetic-qr',
+      checkout_url: null,
+    }, null, { status: 'CANCELLED' }), 'cancelled-checkout-token');
+
+    expect(result).toMatchObject({
+      status: 'CANCELLED',
+      payment_instructions: null,
+      provider_checkout_ready: false,
+    });
+  });
+
   it('exposes the amount encoded in the QR separately from a lower Trakteer fee preview', async () => {
     const result = await getCheckoutInfo(checkoutEnv({
       provider: 'trakteer',

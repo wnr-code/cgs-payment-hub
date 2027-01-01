@@ -85,6 +85,8 @@ export function IntegrationGuide({ onCopy, copied }: IntegrationGuideProps) {
 
 curl --fail-with-body ${baseUrl}/api/v1/orders/<ORDER_ID>/status \
   -H 'Authorization: Bearer <CGS_APP_API_KEY>'`;
+  const paymentCancelExample = String.raw`curl --fail-with-body -X POST ${baseUrl}/api/v1/payments/<PAYMENT_ID>/cancel \
+  -H 'Authorization: Bearer <CGS_APP_API_KEY>'`;
   const nodeBackendExample = String.raw`const CGS_BASE_URL = '${baseUrl}';
 const CGS_APP_API_KEY = process.env.CGS_APP_API_KEY; // hanya di backend
 
@@ -439,6 +441,10 @@ bubblewrap build`;
 }`} onCopy={onCopy} copied={copied} />
           <DocBlock method="GET" path="/api/v1/payments" note="Daftar pembayaran aplikasi. limit default 25, maksimum 100; status opsional: PENDING, PAID, EXPIRED, CANCELLED, atau FAILED." code={paymentListExample} onCopy={onCopy} copied={copied} />
           <DocBlock method="GET" path="/api/v1/payments/{payment_id} dan /api/v1/orders/{order_id}/status" note="Baca status dari backend aplikasi. Status dari halaman kembali atau browser bukan konfirmasi pembayaran." code={paymentStatusExample} onCopy={onCopy} copied={copied} />
+          <DocBlock method="POST" path="/api/v1/payments/{payment_id}/cancel" note="Batalkan checkout Zevo Pay secara lokal. Endpoint aman di-retry; hanya payment PENDING yang belum melewati expires_at." code={paymentCancelExample} onCopy={onCopy} copied={copied} />
+          <p className="docs-small-note"><strong>Kegunaan:</strong> panggil dari backend ketika pelanggan membatalkan sebelum pembayaran dikonfirmasi, stok/slot tidak lagi tersedia, atau aplikasi mengganti attempt yang masih <code>PENDING</code>. Setelah HTTP <code>200</code>, hentikan checkout lokal dan perbarui status order/reservasi mengikuti aturan bisnis aplikasi. API tidak otomatis melepas stok atau membatalkan order bisnis.</p>
+          <p className="docs-small-note">Respons mencantumkan <code>status: CANCELLED</code>, <code>already_cancelled</code>, <code>cancellation_scope: local_only</code>, <code>provider_session_revoked: false</code>, dan <code>refund_issued: false</code>. Tidak ada body atau <code>Idempotency-Key</code>; retry saat masih CANCELLED menghasilkan <code>200</code> lagi. Status tidak layak dibatalkan memberi <code>409</code> dengan status terkini; payment aplikasi/environment lain memberi <code>404</code>. Sesi provider tidak dicabut dan refund tidak dilakukan.</p>
+          <p className="docs-small-note">Pembayaran provider yang masuk terlambat tetap dapat merekonsiliasi payment <code>CANCELLED</code> menjadi <code>PAID</code> jika callback autentik cocok dengan reference, amount, dan currency, sekalipun <code>expires_at</code> lewat. Zevo Pay lalu mengirim event keluar <code>payment.paid</code>; receiver tetap harus memproses event secara idempoten dan memeriksa status terbaru. Payment otomatis kedaluwarsa setelah 30 menit; Cron memeriksa setiap menit. Status <code>EXPIRED</code> dan <code>FAILED</code> tidak direkonsiliasi oleh aturan ini.</p>
           <ul className="docs-check-list">
             <li>API saat ini hanya mendukung <code>IDR</code>; <code>amount</code> harus berupa bilangan bulat antara Rp1 dan Rp10.000.000. Metode tertentu memiliki batas minimum/maksimum tersendiri; sebagian metode juga mewajibkan field seperti <code>phone</code> atau <code>cashtag</code>.</li>
             <li>Pembuatan pertama merespons HTTP <code>201</code>; retry identik biasanya <code>200</code> atau <code>202</code> bila sesi masih dibuat.</li>

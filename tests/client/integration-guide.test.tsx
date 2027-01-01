@@ -29,6 +29,13 @@ describe('public developer integration guide', () => {
   it('documents verified endpoints, rounding, status checks, and webhook handling', () => {
     expect(markup).toContain('/api/v1/payment-methods');
     expect(markup).toContain('/api/v1/payments/create');
+    expect(markup).toContain('/api/v1/payments/{payment_id}/cancel');
+    expect(markup).toContain('local_only');
+    expect(markup).toContain('refund');
+    expect(markup).toContain('payment.paid');
+    expect(markup).toContain('Kegunaan:');
+    expect(markup).toContain('stok/slot tidak lagi tersedia');
+    expect(markup).toContain('Cron memeriksa setiap menit');
     expect(markup).toContain('status=PAID');
     expect(markup).toContain('amount_requires_rounding');
     expect(markup).toContain('total_price');
