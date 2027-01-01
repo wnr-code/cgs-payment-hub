@@ -57,6 +57,15 @@ describe('public developer integration guide', () => {
     expect(markup).toContain('X-CGS-Signature');
   });
 
+  it('explains that sandbox uses separate test credentials and cannot settle live orders', () => {
+    expect(markup).toContain('Mode uji (Sandbox) — tanpa transaksi uang nyata');
+    expect(markup).toContain('CGS_TEST_APP_API_KEY');
+    expect(markup).toContain('CGS_TEST_WH_SECRET');
+    expect(markup).toContain('environment:');
+    expect(markup).toContain('production tidak memuat test secret');
+    expect(markup).toContain('MODE UJI');
+  });
+
   it('does not expose implementation or provider details in the public API guide', () => {
     expect(markup).not.toMatch(/\bD1\b|Cloudflare|Trakteer|audit source code|source code klien/i);
   });

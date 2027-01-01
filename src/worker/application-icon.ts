@@ -300,7 +300,7 @@ function cacheKeyFor(request: Request, appId: string, version: string): Request 
 
 export async function serveApplicationIcon(request: Request, env: Env, appId: string): Promise<Response> {
   const row = await env['bin-pay'].prepare(
-    'SELECT website_url, updated_at FROM applications WHERE id = ? LIMIT 1',
+    'SELECT website_url, updated_at FROM applications WHERE id = ? AND environment = \'live\' LIMIT 1',
   ).bind(appId).first<ApplicationIconRow>();
   if (!row) return iconResponse(404, NO_ICON_CACHE_CONTROL);
 

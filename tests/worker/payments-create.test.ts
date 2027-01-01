@@ -44,7 +44,7 @@ function paymentCreationEnv(rateLimitChanges = 1, trakteerSettings: Record<strin
         async first<T>() {
           queries.push({ sql, bindings });
           if (sql.includes('FROM application_credentials c')) {
-            return { credential_id: 'cred_test', app_id: 'app_test', app_name: 'Quran Digital' } as T;
+            return { credential_id: 'cred_test', app_id: 'app_test', app_name: 'Quran Digital', app_environment: 'live' } as T;
           }
           if (sql.includes('SELECT request_hash, order_id, payment_id FROM idempotency_records')) {
             return state.idempotency && state.idempotency.expires_at > String(bindings[2])
@@ -284,6 +284,8 @@ describe('payment creation and explicit rounding', () => {
       units: 1,
       unit_price: 1000,
     });
+    const providerQuery = queries.find(({ sql }) => sql.includes('FROM provider_accounts p'))?.sql ?? '';
+    expect(providerQuery).toContain("a.environment = 'live'");
     const paymentInsert = queries.find(({ sql }) => sql.includes('INSERT INTO payments'));
     expect(paymentInsert?.bindings[4]).toBe(1000);
     expect(paymentInsert?.bindings[5]).toBe(500);
@@ -416,7 +418,7 @@ describe('payment creation and explicit rounding', () => {
         support_message: 'Pesan yang tidak diizinkan.',
       }),
       env,
-      { appId: 'app_support_developers', appName: 'Support Developers', credentialId: '' },
+      { appId: 'app_support_developers', appName: 'Support Developers', credentialId: '', environment: 'live' },
       'req-support-message-public',
       { publicSupport: true, expectedCreatorUserId: 'creator-test-id' },
     )).rejects.toMatchObject({ code: 'support_payment_request_invalid' });
@@ -623,7 +625,7 @@ describe('payment creation and explicit rounding', () => {
     const response = await createPaymentForApp(
       publicSupportPaymentRequest('support-payment-key-0001', { amount: 5000, currency: 'IDR', payment_method: 'midtrans-qris' }),
       env,
-      { appId: 'app_support_developers', appName: 'Support Developers', credentialId: '' },
+      { appId: 'app_support_developers', appName: 'Support Developers', credentialId: '', environment: 'live' },
       'req-public-support',
       { publicSupport: true, expectedCreatorUserId: 'creator-test-id' },
     );
@@ -667,7 +669,7 @@ describe('payment creation and explicit rounding', () => {
         ...(method.id === 'ovo' ? { phone: '081234567890' } : {}),
       }),
       env,
-      { appId: 'app_support_developers', appName: 'Support Developers', credentialId: '' },
+      { appId: 'app_support_developers', appName: 'Support Developers', credentialId: '', environment: 'live' },
       `req-support-disabled-${method.id}`,
       { publicSupport: true, expectedCreatorUserId: 'creator-test-id' },
     )).rejects.toMatchObject({ code: 'support_payment_method_unavailable', status: 400 });
@@ -698,7 +700,7 @@ describe('payment creation and explicit rounding', () => {
     const response = await createPaymentForApp(
       publicSupportPaymentRequest('support-over-20-units-1', { amount: 125000, currency: 'IDR', payment_method: 'midtrans-qris' }),
       env,
-      { appId: 'app_support_developers', appName: 'Support Developers', credentialId: '' },
+      { appId: 'app_support_developers', appName: 'Support Developers', credentialId: '', environment: 'live' },
       'req-support-over-20-units',
       { publicSupport: true, expectedCreatorUserId: 'creator-test-id' },
     );
@@ -720,7 +722,7 @@ describe('payment creation and explicit rounding', () => {
     await expect(createPaymentForApp(
       publicSupportPaymentRequest('support-above-provider-max-1', { amount: 105000, currency: 'IDR', payment_method: 'midtrans-qris' }),
       env,
-      { appId: 'app_support_developers', appName: 'Support Developers', credentialId: '' },
+      { appId: 'app_support_developers', appName: 'Support Developers', credentialId: '', environment: 'live' },
       'req-support-above-provider-max',
       { publicSupport: true, expectedCreatorUserId: 'creator-test-id' },
     )).rejects.toMatchObject({ code: 'amount_above_method_maximum', status: 400 });
@@ -735,7 +737,7 @@ describe('payment creation and explicit rounding', () => {
     await expect(createPaymentForApp(
       publicSupportPaymentRequest('support-rate-limited-1', { amount: 1000, currency: 'IDR', payment_method: 'midtrans-qris' }),
       env,
-      { appId: 'app_support_developers', appName: 'Support Developers', credentialId: '' },
+      { appId: 'app_support_developers', appName: 'Support Developers', credentialId: '', environment: 'live' },
       'req-support-rate-limited',
       { publicSupport: true, expectedCreatorUserId: 'creator-test-id' },
     )).rejects.toMatchObject({ code: 'support_rate_limited', status: 429 });
@@ -748,7 +750,7 @@ describe('payment creation and explicit rounding', () => {
 
   it('rejects public support payment methods and extra app-controlled fields', async () => {
     const { env, state } = paymentCreationEnv();
-    const supportAuth = { appId: 'app_support_developers', appName: 'Support Developers', credentialId: '' };
+    const supportAuth = { appId: 'app_support_developers', appName: 'Support Developers', credentialId: '', environment: 'live' as const };
 
     await expect(createPaymentForApp(
       publicSupportPaymentRequest('support-invalid-method-1', { amount: 1000, currency: 'IDR', payment_method: 'credit-card' }),
@@ -778,7 +780,7 @@ describe('payment creation and explicit rounding', () => {
   it('refuses non-unit amounts and fails closed when QRIS has no inline payload', async () => {
     const { env, state } = paymentCreationEnv();
     trakteerMocks.getTrakteerUnitPrice.mockResolvedValue(5000);
-    const supportAuth = { appId: 'app_support_developers', appName: 'Support Developers', credentialId: '' };
+    const supportAuth = { appId: 'app_support_developers', appName: 'Support Developers', credentialId: '', environment: 'live' as const };
     await expect(createPaymentForApp(
       publicSupportPaymentRequest('support-fractional-unit-1', { amount: 1500, currency: 'IDR', payment_method: 'midtrans-qris' }),
       env,

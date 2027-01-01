@@ -73,6 +73,7 @@ describe('admin payment ledger', () => {
     })] });
     expect(queries).toHaveLength(1);
     expect(queries[0]?.sql).toContain('FROM payments p');
+    expect(queries[0]?.sql).toContain("a.environment = 'live'");
     expect(queries[0]?.bindings).toEqual(['PAID', 'app_123', 10]);
   });
 

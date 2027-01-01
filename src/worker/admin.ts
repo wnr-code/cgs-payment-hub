@@ -96,13 +96,15 @@ export async function getAdminOverview(request: Request, env: Env): Promise<Resp
               SUM(CASE WHEN status = 'PAID' THEN 1 ELSE 0 END) AS paid,
               SUM(CASE WHEN status = 'PENDING' THEN 1 ELSE 0 END) AS pending,
               COALESCE(SUM(CASE WHEN status = 'PAID' THEN amount ELSE 0 END), 0) AS paid_amount
-       FROM payments`,
+       FROM payments
+       WHERE EXISTS (SELECT 1 FROM applications a WHERE a.id = payments.app_id AND a.environment = 'live')`,
     ).first<Record<string, number>>(),
     env['bin-pay'].prepare(
       `SELECT COUNT(*) AS total,
               SUM(CASE WHEN status = 'PENDING' THEN 1 ELSE 0 END) AS pending,
               SUM(CASE WHEN status = 'DEAD' THEN 1 ELSE 0 END) AS dead
-       FROM webhook_deliveries`,
+       FROM webhook_deliveries d
+       JOIN applications a ON a.id = d.app_id AND a.environment = 'live'`,
     ).first<Record<string, number>>(),
     env['bin-pay'].prepare(
       `SELECT display_name, creator_user_id, is_active, updated_at FROM provider_accounts
@@ -113,6 +115,7 @@ export async function getAdminOverview(request: Request, env: Env): Promise<Resp
     `SELECT d.id, d.status, d.last_http_status, d.latency_ms, d.attempt_count, d.created_at, d.updated_at,
             d.payment_id, a.name AS app_name
      FROM webhook_deliveries d JOIN applications a ON a.id = d.app_id
+     WHERE a.environment = 'live'
      ORDER BY d.created_at DESC LIMIT 6`,
   ).all<Record<string, unknown>>();
   return jsonResponse({
@@ -156,8 +159,22 @@ export async function listApplications(request: Request, env: Env): Promise<Resp
             (SELECT COUNT(*) FROM application_credentials c WHERE c.app_id = a.id AND c.revoked_at IS NULL AND c.rotation_pending = 1) AS api_key_rotation_pending,
             (SELECT COUNT(*) FROM orders o WHERE o.app_id = a.id) AS order_count,
             (SELECT COUNT(*) FROM payments p WHERE p.app_id = a.id) AS payment_count,
-            (SELECT COUNT(*) FROM webhook_deliveries d WHERE d.app_id = a.id) AS delivery_count
-     FROM applications a ORDER BY a.created_at DESC LIMIT ?`,
+            (SELECT COUNT(*) FROM webhook_deliveries d WHERE d.app_id = a.id) AS delivery_count,
+            s.id AS sandbox_application_id, s.webhook_url AS sandbox_webhook_url,
+            s.webhook_verification_status AS sandbox_webhook_verification_status,
+            s.webhook_last_tested_at AS sandbox_webhook_last_tested_at,
+            s.webhook_verified_at AS sandbox_webhook_verified_at,
+            s.webhook_last_test_http_status AS sandbox_webhook_last_test_http_status,
+            s.webhook_last_test_latency_ms AS sandbox_webhook_last_test_latency_ms,
+            s.webhook_last_test_error AS sandbox_webhook_last_test_error,
+            (SELECT COUNT(*) FROM application_credentials sc WHERE sc.app_id = s.id AND sc.revoked_at IS NULL) AS sandbox_active_credentials,
+            (SELECT COUNT(*) FROM orders so WHERE so.app_id = s.id) AS sandbox_order_count,
+            (SELECT COUNT(*) FROM payments sp WHERE sp.app_id = s.id) AS sandbox_payment_count,
+            (SELECT COUNT(*) FROM webhook_deliveries sd WHERE sd.app_id = s.id) AS sandbox_delivery_count
+     FROM applications a
+     LEFT JOIN applications s ON s.parent_application_id = a.id AND s.environment = 'sandbox'
+     WHERE a.environment = 'live'
+     ORDER BY a.created_at DESC LIMIT ?`,
   ).bind(queryLimit(request)).all<Record<string, unknown>>();
   const applications = await Promise.all((rows.results ?? []).map(async (row) => {
     const application = { ...row };
@@ -181,6 +198,19 @@ export async function listApplications(request: Request, env: Env): Promise<Resp
     return {
       ...application,
       ...trakteerSettings,
+      sandbox_enabled: Boolean(application.sandbox_application_id),
+      sandbox_application_id: application.sandbox_application_id ?? null,
+      sandbox_webhook_url: application.sandbox_webhook_url ?? null,
+      sandbox_webhook_verification_status: application.sandbox_webhook_verification_status ?? 'UNVERIFIED',
+      sandbox_webhook_last_tested_at: application.sandbox_webhook_last_tested_at ?? null,
+      sandbox_webhook_verified_at: application.sandbox_webhook_verified_at ?? null,
+      sandbox_webhook_last_test_http_status: application.sandbox_webhook_last_test_http_status ?? null,
+      sandbox_webhook_last_test_latency_ms: application.sandbox_webhook_last_test_latency_ms ?? null,
+      sandbox_webhook_last_test_error: application.sandbox_webhook_last_test_error ?? null,
+      sandbox_active_credentials: Number(application.sandbox_active_credentials ?? 0),
+      sandbox_order_count: Number(application.sandbox_order_count ?? 0),
+      sandbox_payment_count: Number(application.sandbox_payment_count ?? 0),
+      sandbox_delivery_count: Number(application.sandbox_delivery_count ?? 0),
       webhook_secret_fingerprint: fingerprint,
       webhook_secret_pending_fingerprint: pendingFingerprint,
       webhook_secret_rotation_pending: pending,
@@ -200,7 +230,7 @@ export async function listAdminPayments(request: Request, env: Env): Promise<Res
   }
   const appId = params.get('app_id')?.trim() || null;
   if (appId && appId.length > 180) throw new HttpError(400, 'invalid_app_id', 'ID aplikasi filter terlalu panjang.');
-  const filters: string[] = [];
+  const filters: string[] = ["a.environment = 'live'"];
   const bindings: string[] = [];
   if (status) {
     filters.push('p.status = ?');
@@ -279,6 +309,19 @@ export async function createApplication(request: Request, env: Env, requestId: s
       trakteer_support_message_template: '',
       trakteer_random_name_enabled: false,
       trakteer_random_message_enabled: false,
+      sandbox_enabled: false,
+      sandbox_application_id: null,
+      sandbox_webhook_url: null,
+      sandbox_webhook_verification_status: 'UNVERIFIED',
+      sandbox_webhook_last_tested_at: null,
+      sandbox_webhook_verified_at: null,
+      sandbox_webhook_last_test_http_status: null,
+      sandbox_webhook_last_test_latency_ms: null,
+      sandbox_webhook_last_test_error: null,
+      sandbox_active_credentials: 0,
+      sandbox_order_count: 0,
+      sandbox_payment_count: 0,
+      sandbox_delivery_count: 0,
       webhook_secret_fingerprint: webhookSecretFingerprint,
       webhook_secret_pending_fingerprint: null,
       webhook_secret_rotation_pending: false,
@@ -300,6 +343,182 @@ export async function createApplication(request: Request, env: Env, requestId: s
   }, 201);
 }
 
+export async function issueSandboxCredentials(request: Request, env: Env, appId: string, requestId: string): Promise<Response> {
+  const actor = await admin(request, env);
+  if (!env.CREDENTIALS_ENCRYPTION_KEY) {
+    throw new HttpError(503, 'encryption_not_configured', 'CREDENTIALS_ENCRYPTION_KEY belum dikonfigurasi; kredensial sandbox tidak dapat disimpan dengan aman.');
+  }
+  const parent = await env['bin-pay'].prepare(
+    `SELECT id, slug, name FROM applications WHERE id = ? AND environment = 'live' LIMIT 1`,
+  ).bind(appId).first<{ id: string; slug: string; name: string }>();
+  if (!parent) throw new HttpError(404, 'application_not_found', 'Aplikasi live tidak ditemukan.');
+
+  const sandbox = await env['bin-pay'].prepare(
+    `SELECT id, prefix, webhook_url FROM applications
+     WHERE parent_application_id = ? AND environment = 'sandbox' LIMIT 1`,
+  ).bind(appId).first<{ id: string; prefix: string; webhook_url: string | null }>();
+  const sandboxApplicationId = sandbox?.id ?? randomId('app_sandbox');
+  const credentialId = randomId('cred');
+  const apiKey = `cgs_test_${randomToken(32)}`;
+  const webhookSecret = `cgs_test_whsec_${randomToken(32)}`;
+  const encryptedWebhookSecret = await encryptSecret(webhookSecret, env.CREDENTIALS_ENCRYPTION_KEY);
+  const now = new Date().toISOString();
+  let prefix = sandbox?.prefix ?? '';
+
+  if (!sandbox) {
+    for (let attempt = 0; attempt < 5; attempt += 1) {
+      prefix = `T${crypto.randomUUID().replace(/-/g, '').slice(0, 4).toUpperCase()}`;
+      const duplicate = await env['bin-pay'].prepare(
+        'SELECT id FROM applications WHERE prefix = ? COLLATE NOCASE LIMIT 1',
+      ).bind(prefix).first<{ id: string }>();
+      if (!duplicate) break;
+      prefix = '';
+    }
+    if (!prefix) throw new HttpError(503, 'sandbox_prefix_unavailable', 'Prefix sandbox belum dapat dibuat. Coba lagi.');
+  }
+
+  const applicationName = `${parent.name.slice(0, 108)} (Sandbox)`;
+  const slug = `sandbox-${crypto.randomUUID().replace(/-/g, '').slice(0, 12).toLowerCase()}`;
+  const statements = sandbox ? [
+    env['bin-pay'].prepare(
+      `UPDATE application_credentials SET revoked_at = ?
+       WHERE app_id = ? AND revoked_at IS NULL`,
+    ).bind(now, sandboxApplicationId),
+    env['bin-pay'].prepare(
+      `UPDATE applications
+       SET webhook_secret_ciphertext = ?, status = 'ACTIVE',
+           webhook_secret_pending_ciphertext = NULL, webhook_secret_pending_created_at = NULL,
+           webhook_secret_pending_last_tested_at = NULL, webhook_secret_pending_verified_at = NULL,
+           webhook_secret_pending_last_test_http_status = NULL,
+           webhook_secret_pending_last_test_latency_ms = NULL, webhook_secret_pending_last_test_error = NULL,
+           webhook_verification_status = 'UNVERIFIED', webhook_last_tested_at = NULL,
+           webhook_verified_at = NULL, webhook_last_test_http_status = NULL,
+           webhook_last_test_latency_ms = NULL, webhook_last_test_error = NULL, updated_at = ?
+       WHERE id = ? AND environment = 'sandbox' AND parent_application_id = ?`,
+    ).bind(encryptedWebhookSecret, now, sandboxApplicationId, appId),
+    env['bin-pay'].prepare(
+      `INSERT INTO application_credentials (id, app_id, key_prefix, secret_hash, created_at)
+       VALUES (?, ?, ?, ?, ?)`,
+    ).bind(credentialId, sandboxApplicationId, apiKey.slice(0, 16), await sha256Hex(apiKey), now),
+  ] : [
+    env['bin-pay'].prepare(
+      `INSERT INTO applications (
+         id, slug, prefix, name, description, website_url, webhook_url, webhook_secret_ciphertext,
+         status, created_at, updated_at, environment, parent_application_id
+       ) VALUES (?, ?, ?, ?, ?, NULL, NULL, ?, 'ACTIVE', ?, ?, 'sandbox', ?)`,
+    ).bind(sandboxApplicationId, slug, prefix, applicationName,
+      `Environment uji terpisah untuk ${parent.name}. Pembayaran tidak menggunakan uang sungguhan.`,
+      encryptedWebhookSecret, now, now, appId),
+    env['bin-pay'].prepare(
+      `INSERT INTO application_credentials (id, app_id, key_prefix, secret_hash, created_at)
+       VALUES (?, ?, ?, ?, ?)`,
+    ).bind(credentialId, sandboxApplicationId, apiKey.slice(0, 16), await sha256Hex(apiKey), now),
+  ];
+  await env['bin-pay'].batch(statements);
+
+  await writeAudit(env, {
+    actor,
+    action: sandbox ? 'application.sandbox.credentials_reissued' : 'application.sandbox.created',
+    targetType: 'application',
+    targetId: appId,
+    metadata: { sandbox_application_id: sandboxApplicationId, prefix, webhook_configured: Boolean(sandbox?.webhook_url) },
+    requestId,
+  });
+
+  return jsonResponse({
+    application_id: appId,
+    sandbox_application: {
+      id: sandboxApplicationId,
+      name: applicationName,
+      prefix,
+      status: 'ACTIVE',
+      webhook_url: sandbox?.webhook_url ?? null,
+      webhook_verification_status: 'UNVERIFIED',
+      active_credentials: 1,
+    },
+    credentials: {
+      api_key: apiKey,
+      webhook_secret: webhookSecret,
+      note: 'Kredensial sandbox hanya ditampilkan sekali. Simpan di secret manager backend pengembangan; jangan gunakan untuk transaksi live.',
+    },
+    installation: {
+      api_key_environment_variable: 'CGS_TEST_APP_API_KEY',
+      webhook_secret_environment_variable: 'CGS_TEST_WH_SECRET',
+      base_url: publicBaseUrlFor(request, env),
+      request_header: 'Authorization: Bearer <CGS_TEST_APP_API_KEY>',
+    },
+  }, 201);
+}
+
+export async function updateSandboxApplication(request: Request, env: Env, appId: string, requestId: string): Promise<Response> {
+  const actor = await admin(request, env);
+  const parent = await env['bin-pay'].prepare(
+    'SELECT id FROM applications WHERE id = ? AND environment = \'live\' LIMIT 1',
+  ).bind(appId).first<{ id: string }>();
+  if (!parent) throw new HttpError(404, 'application_not_found', 'Aplikasi live tidak ditemukan.');
+  const sandbox = await env['bin-pay'].prepare(
+    `SELECT id, webhook_url, webhook_verification_status, webhook_last_tested_at,
+            webhook_verified_at, webhook_last_test_http_status, webhook_last_test_latency_ms,
+            webhook_last_test_error
+     FROM applications WHERE parent_application_id = ? AND environment = 'sandbox' LIMIT 1`,
+  ).bind(appId).first<{
+    id: string;
+    webhook_url: string | null;
+    webhook_verification_status: string;
+    webhook_last_tested_at: string | null;
+    webhook_verified_at: string | null;
+    webhook_last_test_http_status: number | null;
+    webhook_last_test_latency_ms: number | null;
+    webhook_last_test_error: string | null;
+  }>();
+  if (!sandbox) throw new HttpError(404, 'sandbox_not_configured', 'Aktifkan mode uji dan buat kredensial sandbox terlebih dahulu.');
+
+  const { value } = await readJson(request);
+  const body = asRecord(value);
+  const webhookUrl = body.webhook_url === undefined ? sandbox.webhook_url : validateWebhookUrl(body.webhook_url);
+  const changed = webhookUrl !== sandbox.webhook_url;
+  const now = new Date().toISOString();
+  const verification = changed
+    ? { status: 'UNVERIFIED', testedAt: null, verifiedAt: null, httpStatus: null, latencyMs: null, error: null }
+    : {
+      status: sandbox.webhook_verification_status,
+      testedAt: sandbox.webhook_last_tested_at,
+      verifiedAt: sandbox.webhook_verified_at,
+      httpStatus: sandbox.webhook_last_test_http_status,
+      latencyMs: sandbox.webhook_last_test_latency_ms,
+      error: sandbox.webhook_last_test_error,
+    };
+  await env['bin-pay'].prepare(
+    `UPDATE applications
+     SET webhook_url = ?, webhook_verification_status = ?, webhook_last_tested_at = ?,
+         webhook_verified_at = ?, webhook_last_test_http_status = ?,
+         webhook_last_test_latency_ms = ?, webhook_last_test_error = ?, updated_at = ?
+     WHERE id = ? AND environment = 'sandbox' AND parent_application_id = ?`,
+  ).bind(webhookUrl, verification.status, verification.testedAt, verification.verifiedAt,
+    verification.httpStatus, verification.latencyMs, verification.error, now, sandbox.id, appId).run();
+  await writeAudit(env, {
+    actor,
+    action: changed ? 'application.sandbox.webhook_updated' : 'application.sandbox.webhook_saved',
+    targetType: 'application',
+    targetId: appId,
+    metadata: { sandbox_application_id: sandbox.id, webhook_configured: Boolean(webhookUrl) },
+    requestId,
+  });
+  return jsonResponse({
+    application_id: appId,
+    sandbox_application: {
+      id: sandbox.id,
+      webhook_url: webhookUrl,
+      webhook_verification_status: verification.status,
+      webhook_last_tested_at: verification.testedAt,
+      webhook_verified_at: verification.verifiedAt,
+      webhook_last_test_http_status: verification.httpStatus,
+      webhook_last_test_latency_ms: verification.latencyMs,
+      webhook_last_test_error: verification.error,
+    },
+  });
+}
+
 export async function updateApplication(request: Request, env: Env, appId: string, requestId: string): Promise<Response> {
   const actor = await admin(request, env);
   const existing = await env['bin-pay'].prepare(
@@ -309,7 +528,7 @@ export async function updateApplication(request: Request, env: Env, appId: strin
             trakteer_random_name_enabled, trakteer_random_message_enabled,
             webhook_verification_status, webhook_last_tested_at, webhook_verified_at,
             webhook_last_test_http_status, webhook_last_test_latency_ms, webhook_last_test_error
-     FROM applications WHERE id = ? LIMIT 1`,
+     FROM applications WHERE id = ? AND environment = 'live' LIMIT 1`,
   ).bind(appId).first<{
     id: string;
     prefix: string | null;
@@ -472,7 +691,7 @@ export async function updateApplication(request: Request, env: Env, appId: strin
 export async function deleteApplication(request: Request, env: Env, appId: string, requestId: string): Promise<Response> {
   const actor = await admin(request, env);
   const existing = await env['bin-pay'].prepare(
-    'SELECT id, slug, prefix, name, status FROM applications WHERE id = ? LIMIT 1',
+    "SELECT id, slug, prefix, name, status FROM applications WHERE id = ? AND environment = 'live' LIMIT 1",
   ).bind(appId).first<{ id: string; slug: string; prefix: string | null; name: string; status: string }>();
   if (!existing) throw new HttpError(404, 'application_not_found', 'Aplikasi tidak ditemukan.');
   if (existing.status !== 'SUSPENDED') {
@@ -480,10 +699,10 @@ export async function deleteApplication(request: Request, env: Env, appId: strin
   }
 
   const usage = await env['bin-pay'].prepare(
-    `SELECT (SELECT COUNT(*) FROM orders WHERE app_id = ?) AS order_count,
-            (SELECT COUNT(*) FROM payments WHERE app_id = ?) AS payment_count,
-            (SELECT COUNT(*) FROM webhook_deliveries WHERE app_id = ?) AS delivery_count`,
-  ).bind(appId, appId, appId).first<{ order_count: number; payment_count: number; delivery_count: number }>();
+    `SELECT (SELECT COUNT(*) FROM orders WHERE app_id = ? OR app_id IN (SELECT id FROM applications WHERE parent_application_id = ?)) AS order_count,
+            (SELECT COUNT(*) FROM payments WHERE app_id = ? OR app_id IN (SELECT id FROM applications WHERE parent_application_id = ?)) AS payment_count,
+            (SELECT COUNT(*) FROM webhook_deliveries WHERE app_id = ? OR app_id IN (SELECT id FROM applications WHERE parent_application_id = ?)) AS delivery_count`,
+  ).bind(appId, appId, appId, appId, appId, appId).first<{ order_count: number; payment_count: number; delivery_count: number }>();
   const orderCount = Number(usage?.order_count ?? 0);
   const paymentCount = Number(usage?.payment_count ?? 0);
   const deliveryCount = Number(usage?.delivery_count ?? 0);
@@ -493,11 +712,11 @@ export async function deleteApplication(request: Request, env: Env, appId: strin
 
   const result = await env['bin-pay'].prepare(
     `DELETE FROM applications
-     WHERE id = ? AND status = 'SUSPENDED'
-       AND NOT EXISTS (SELECT 1 FROM orders WHERE app_id = ?)
-       AND NOT EXISTS (SELECT 1 FROM payments WHERE app_id = ?)
-       AND NOT EXISTS (SELECT 1 FROM webhook_deliveries WHERE app_id = ?)`,
-  ).bind(appId, appId, appId, appId).run();
+     WHERE id = ? AND status = 'SUSPENDED' AND environment = 'live'
+       AND NOT EXISTS (SELECT 1 FROM orders WHERE app_id = ? OR app_id IN (SELECT id FROM applications WHERE parent_application_id = ?))
+       AND NOT EXISTS (SELECT 1 FROM payments WHERE app_id = ? OR app_id IN (SELECT id FROM applications WHERE parent_application_id = ?))
+       AND NOT EXISTS (SELECT 1 FROM webhook_deliveries WHERE app_id = ? OR app_id IN (SELECT id FROM applications WHERE parent_application_id = ?))`,
+  ).bind(appId, appId, appId, appId, appId, appId, appId).run();
   if ((result.meta?.changes ?? 0) !== 1) {
     const stillExists = await env['bin-pay'].prepare('SELECT id FROM applications WHERE id = ? LIMIT 1')
       .bind(appId).first<{ id: string }>();
@@ -646,7 +865,7 @@ export async function listWebhookDeliveries(request: Request, env: Env): Promise
   const appId = url.searchParams.get('app_id')?.trim() || null;
   if (appId && appId.length > 180) throw new HttpError(400, 'invalid_app_id', 'ID aplikasi filter terlalu panjang.');
 
-  const filters: string[] = [];
+  const filters: string[] = ["a.environment = 'live'"];
   const bindings: string[] = [];
   if (status) {
     filters.push('d.status = ?');
@@ -669,11 +888,12 @@ export async function listWebhookDeliveries(request: Request, env: Env): Promise
     ).bind(...bindings, queryLimit(request)).all<Record<string, unknown>>(),
     env['bin-pay'].prepare(
       `SELECT COUNT(*) AS total,
-              COALESCE(SUM(CASE WHEN status = 'PENDING' THEN 1 ELSE 0 END), 0) AS pending,
-              COALESCE(SUM(CASE WHEN status = 'IN_FLIGHT' THEN 1 ELSE 0 END), 0) AS in_flight,
-              COALESCE(SUM(CASE WHEN status = 'DELIVERED' THEN 1 ELSE 0 END), 0) AS delivered,
-              COALESCE(SUM(CASE WHEN status = 'DEAD' THEN 1 ELSE 0 END), 0) AS dead
-       FROM webhook_deliveries WHERE (? IS NULL OR app_id = ?)`,
+              COALESCE(SUM(CASE WHEN d.status = 'PENDING' THEN 1 ELSE 0 END), 0) AS pending,
+              COALESCE(SUM(CASE WHEN d.status = 'IN_FLIGHT' THEN 1 ELSE 0 END), 0) AS in_flight,
+              COALESCE(SUM(CASE WHEN d.status = 'DELIVERED' THEN 1 ELSE 0 END), 0) AS delivered,
+              COALESCE(SUM(CASE WHEN d.status = 'DEAD' THEN 1 ELSE 0 END), 0) AS dead
+       FROM webhook_deliveries d JOIN applications a ON a.id = d.app_id
+       WHERE a.environment = 'live' AND (? IS NULL OR d.app_id = ?)`,
     ).bind(appId, appId).first<Record<string, number>>(),
   ]);
   return jsonResponse({
@@ -741,7 +961,12 @@ export async function listPaymentEvents(request: Request, env: Env): Promise<Res
     `SELECT e.id, e.provider_event_id, e.event_type, e.payment_id, e.amount, e.currency,
             e.provider_reference, e.disposition, e.signature_verified, e.auth_verified, e.auth_method,
             e.received_at, e.processed_at
-     FROM payment_events e ORDER BY e.received_at DESC LIMIT ?`,
+     FROM payment_events e
+     WHERE e.payment_id IS NULL OR EXISTS (
+       SELECT 1 FROM payments p JOIN applications a ON a.id = p.app_id
+       WHERE p.id = e.payment_id AND a.environment = 'live'
+     )
+     ORDER BY e.received_at DESC LIMIT ?`,
   ).bind(queryLimit(request)).all<Record<string, unknown>>();
   return jsonResponse({ payment_events: rows.results ?? [] });
 }

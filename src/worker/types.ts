@@ -22,6 +22,7 @@ export interface AppAuth {
   appId: string;
   appName: string;
   credentialId: string;
+  environment: 'live' | 'sandbox';
   rotationPending?: boolean;
   rotationConfirmedAt?: string | null;
 }
@@ -50,6 +51,7 @@ export interface PaymentRow {
   order_description: string | null;
   external_reference: string | null;
   app_name: string;
+  app_environment?: 'live' | 'sandbox' | string;
   app_webhook_url?: string | null;
   app_webhook_secret_ciphertext?: string;
   return_url?: string | null;
@@ -73,5 +75,7 @@ export interface WebhookEventPayload {
     currency: string;
     status: string;
     paid_at?: string;
+    environment?: 'live' | 'sandbox';
+    test_mode?: boolean;
   };
 }

@@ -64,7 +64,7 @@ function canUseSupportMethod(method: SupportPaymentMethod): boolean {
 async function supportConfiguration(env: Env, requestId?: string): Promise<SupportConfiguration> {
   const app = await env['bin-pay'].prepare(
     `SELECT id, name, status FROM applications
-     WHERE id = ? AND slug = ? LIMIT 1`,
+     WHERE id = ? AND slug = ? AND environment = 'live' LIMIT 1`,
   ).bind(SUPPORT_APPLICATION_ID, SUPPORT_APPLICATION_SLUG).first<SupportApplicationRow>();
   if (!app || app.status !== 'ACTIVE') {
     throw new HttpError(503, 'support_checkout_not_configured', 'Checkout Support Developers belum diaktifkan di D1.');
@@ -112,7 +112,7 @@ async function supportConfiguration(env: Env, requestId?: string): Promise<Suppo
     ?? null;
 
   return {
-    auth: { appId: app.id, appName: app.name, credentialId: '' },
+    auth: { appId: app.id, appName: app.name, credentialId: '', environment: 'live' },
     creatorUserId: SUPPORT_CREATOR_USER_ID,
     unitPrice,
     paymentMethods,

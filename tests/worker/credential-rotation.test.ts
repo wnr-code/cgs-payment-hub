@@ -26,7 +26,7 @@ type Credential = {
   last_used_at: string | null;
 };
 
-async function rotationEnv() {
+async function rotationEnv(appEnvironment: 'live' | 'sandbox' = 'live') {
   const activeCiphertext = await encryptSecret(originalWebhookSecret, encryptionKey);
   const credentials: Credential[] = [{
     id: 'cred_original',
@@ -41,6 +41,7 @@ async function rotationEnv() {
   const writes: Array<{ sql: string; bindings: unknown[] }> = [];
   const application = {
     id: appId,
+    environment: appEnvironment,
     webhook_url: webhookUrl,
     webhook_secret_ciphertext: activeCiphertext,
     webhook_secret_pending_ciphertext: null as string | null,
@@ -65,7 +66,8 @@ async function rotationEnv() {
             return { id: 'adm_rotation_test', display_name: 'CGS Admin', status: 'ACTIVE' } as T;
           }
           if (sql.includes('SELECT id FROM applications WHERE id = ?')) {
-            return bindings[0] === appId ? { id: appId } as T : null;
+            const environmentMatches = !sql.includes("environment = 'live'") || application.environment === 'live';
+            return bindings[0] === appId && environmentMatches ? { id: appId } as T : null;
           }
           if (sql.includes('SELECT c.id AS credential_id')) {
             const credential = credentials.find((item) => item.secret_hash === bindings[0] && item.revoked_at === null);
@@ -73,6 +75,7 @@ async function rotationEnv() {
               credential_id: credential.id,
               app_id: credential.app_id,
               app_name: 'Legacy Customer App',
+              app_environment: application.environment,
               rotation_pending: credential.rotation_pending,
               rotation_confirmed_at: credential.rotation_confirmed_at,
             } as T : null;
@@ -82,13 +85,15 @@ async function rotationEnv() {
             return credential ? { rotation_confirmed_at: credential.rotation_confirmed_at } as T : null;
           }
           if (sql.includes('SELECT id, webhook_secret_pending_ciphertext FROM applications')) {
-            return application.id === bindings[0] ? {
-              id: application.id,
-              webhook_secret_pending_ciphertext: application.webhook_secret_pending_ciphertext,
-            } as T : null;
+            return application.id === bindings[0] &&
+              (!sql.includes("environment = 'live'") || application.environment === 'live') ? {
+                id: application.id,
+                webhook_secret_pending_ciphertext: application.webhook_secret_pending_ciphertext,
+              } as T : null;
           }
           if (sql.includes('SELECT webhook_secret_pending_ciphertext, webhook_secret_pending_verified_at')) {
-            return application.id === bindings[0] ? {
+            return application.id === bindings[0] &&
+              (!sql.includes("environment = 'live'") || application.environment === 'live') ? {
               webhook_secret_pending_ciphertext: application.webhook_secret_pending_ciphertext,
               webhook_secret_pending_verified_at: application.webhook_secret_pending_verified_at,
               webhook_secret_pending_last_tested_at: application.webhook_secret_pending_last_tested_at,
@@ -205,6 +210,29 @@ describe('application credential rotations', () => {
 
     expect(payload.installation.confirmation_endpoint)
       .toBe('POST https://pay.zevo.biz.id/api/v1/credentials/confirm-rotation');
+  });
+
+  it('keeps Sandbox credentials on the dedicated test-credential reissue path', async () => {
+    const { env, writes } = await rotationEnv('sandbox');
+    await expect(rotateApplicationApiKey(
+      adminRequest(`/api/v1/admin/applications/${appId}/api-key-rotation`), env, appId, 'req_rotate_sandbox_key',
+    )).rejects.toMatchObject({ status: 404, code: 'application_not_found' });
+    await expect(rotateApplicationWebhookSecret(
+      adminRequest(`/api/v1/admin/applications/${appId}/webhook-secret-rotation`), env, appId, 'req_rotate_sandbox_secret',
+    )).rejects.toMatchObject({ status: 404, code: 'application_not_found' });
+    await expect(confirmApplicationWebhookSecretRotation(
+      adminRequest(`/api/v1/admin/applications/${appId}/webhook-secret-rotation/confirm`), env, appId, 'req_confirm_sandbox_secret',
+    )).rejects.toMatchObject({ status: 404, code: 'application_not_found' });
+    await expect(confirmApplicationApiKeyRotation(
+      new Request('https://pay.cgs.my.id/api/v1/credentials/confirm-rotation', {
+        method: 'POST', headers: { authorization: `Bearer ${originalApiKey}` },
+      }),
+      env,
+      'req_confirm_sandbox_key',
+    )).rejects.toMatchObject({ status: 409, code: 'sandbox_key_rotation_unsupported' });
+
+    expect(writes.some(({ sql }) => sql.includes('INSERT INTO application_credentials'))).toBe(false);
+    expect(writes.some(({ sql }) => sql.includes('SET webhook_secret_pending_ciphertext = ?'))).toBe(false);
   });
 
   it('keeps the old API key active until the replacement itself confirms, then revokes old keys idempotently', async () => {
