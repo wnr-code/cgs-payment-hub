@@ -101,8 +101,8 @@ export async function getAdminOverview(request: Request, env: Env): Promise<Resp
     ).first<Record<string, number>>(),
     env['bin-pay'].prepare(
       `SELECT COUNT(*) AS total,
-              SUM(CASE WHEN status = 'PENDING' THEN 1 ELSE 0 END) AS pending,
-              SUM(CASE WHEN status = 'DEAD' THEN 1 ELSE 0 END) AS dead
+              SUM(CASE WHEN d.status = 'PENDING' THEN 1 ELSE 0 END) AS pending,
+              SUM(CASE WHEN d.status = 'DEAD' THEN 1 ELSE 0 END) AS dead
        FROM webhook_deliveries d
        JOIN applications a ON a.id = d.app_id AND a.environment = 'live'`,
     ).first<Record<string, number>>(),

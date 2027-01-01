@@ -55,6 +55,9 @@ describe('admin live and sandbox separation', () => {
     const recentDeliveries = queries.find(({ sql }) => sql.includes('SELECT d.id, d.status'))?.sql ?? '';
     expect(paymentAggregate).toContain("a.environment = 'live'");
     expect(deliveryAggregate).toContain("a.environment = 'live'");
+    expect(deliveryAggregate).toContain("WHEN d.status = 'PENDING'");
+    expect(deliveryAggregate).toContain("WHEN d.status = 'DEAD'");
+    expect(deliveryAggregate).not.toMatch(/WHEN\s+status\s*=/);
     expect(recentDeliveries).toContain("a.environment = 'live'");
   });
 
