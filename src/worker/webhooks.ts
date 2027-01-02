@@ -26,6 +26,7 @@ interface ProviderEventInput {
   netAmount: number | null;
   currency: string;
   paidAt: string;
+  paidAtSource: 'provider_paid_at' | 'provider_created_at' | 'received_at';
   authMethod: ProviderAuthMethod;
   signatureVerified: boolean;
 }
@@ -153,11 +154,10 @@ export function parseTrakteerProviderEvent(value: unknown, authMethod: ProviderA
     'provider_reference',
     180,
   ) ?? providerEventId;
-  const paidAtValue = optionalString(
-    data.paid_at ?? data.created_at ?? root.paid_at ?? root.created_at,
-    'paid_at',
-    64,
-  );
+  const paidAtValue = optionalString(data.paid_at ?? data.created_at ?? root.paid_at ?? root.created_at, 'paid_at', 64);
+  const paidAtSource: ProviderEventInput['paidAtSource'] = !paidAtValue ? 'received_at'
+    : data.paid_at != null ? 'provider_paid_at' : data.created_at != null ? 'provider_created_at'
+      : root.paid_at != null ? 'provider_paid_at' : root.created_at != null ? 'provider_created_at' : 'received_at';
   const now = new Date();
   const paidAt = paidAtValue ? new Date(paidAtValue) : now;
   if (Number.isNaN(paidAt.getTime()) || paidAt.getTime() > now.getTime() + 60_000) {
@@ -175,6 +175,7 @@ export function parseTrakteerProviderEvent(value: unknown, authMethod: ProviderA
     netAmount,
     currency,
     paidAt: paidAt.toISOString(),
+    paidAtSource,
     authMethod,
     signatureVerified: authMethod === 'hmac-sha256',
   };
@@ -260,6 +261,14 @@ async function authenticateTrakteerRequest(
   // fallback, but the provider row is still needed for event idempotency.
   const provider = await loadProviderAccount(env);
   return { provider, authMethod };
+}
+
+// Only the configured CINVO app's Coin attempts qualify for late settlement.
+export function canRecoverLateCinvoCoin(payment: PaymentRow, env: Env): boolean {
+  return Boolean(env.CINVO_CALLBACK_APP_ID && payment.app_id === env.CINVO_CALLBACK_APP_ID &&
+    typeof payment.external_reference === 'string' &&
+    /^coin-[a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$/i.test(payment.external_reference) &&
+    (payment.status === 'PENDING' || payment.status === 'EXPIRED'));
 }
 
 function isEligibleForProviderSettlement(payment: PaymentRow, now: string): boolean {
@@ -461,7 +470,8 @@ export async function handleTrakteerWebhook(
     return rejectedEventResponse(event, 'AMOUNT_MISMATCH', payment.id);
   }
   const settlementCheckedAt = new Date().toISOString();
-  if (!isEligibleForProviderSettlement(payment, settlementCheckedAt)) {
+  const lateCinvoCoin = canRecoverLateCinvoCoin(payment, env);
+  if (!isEligibleForProviderSettlement(payment, settlementCheckedAt) && !lateCinvoCoin) {
     await recordRejectedEvent(env, provider.id, event, bodyHash, payment, 'PAYMENT_NOT_PENDING', requestId);
     return rejectedEventResponse(event, 'PAYMENT_NOT_PENDING', payment.id);
   }
@@ -486,6 +496,7 @@ export async function handleTrakteerWebhook(
       ...paymentChannel,
       provider_reference: event.providerReference,
       paid_at: event.paidAt,
+      ...(env.CINVO_CALLBACK_APP_ID && payment.app_id === env.CINVO_CALLBACK_APP_ID ? { paid_at_source: event.paidAtSource } : {}),
     },
   };
   const payloadJson = JSON.stringify(webhookPayload);
@@ -520,12 +531,14 @@ export async function handleTrakteerWebhook(
            AND (
              (p.status = 'PENDING' AND p.expires_at > ?)
              OR (p.status = 'CANCELLED' AND p.cancelled_at IS NOT NULL)
+             OR (? = 1 AND p.app_id = ? AND p.status IN ('PENDING','EXPIRED') AND EXISTS
+               (SELECT 1 FROM orders o WHERE o.id=p.order_id AND o.app_id=p.app_id AND o.external_reference=?))
            )
        )
        ON CONFLICT(provider_account_id, provider_event_id) DO NOTHING`,
     ).bind(eventRowId, provider.id, event.providerEventId, event.eventType, payment.id, bodyHash,
       event.signatureVerified ? 1 : 0, event.authMethod, payment.amount, event.currency, event.providerReference,
-      JSON.stringify(summary), now, now, payment.id, provider.id, event.referenceCode, payment.amount, event.currency, now),
+      JSON.stringify(summary), now, now, payment.id, provider.id, event.referenceCode, payment.amount, event.currency, now, lateCinvoCoin ? 1 : 0, env.CINVO_CALLBACK_APP_ID ?? '', payment.external_reference ?? ''),
     env['bin-pay'].prepare(
       `UPDATE payments
        SET status = 'PAID', provider_account_id = ?, provider_reference = ?, provider_event_id = ?,
@@ -535,6 +548,8 @@ export async function handleTrakteerWebhook(
          AND (
            (status = 'PENDING' AND expires_at > ?)
            OR (status = 'CANCELLED' AND cancelled_at IS NOT NULL)
+           OR (? = 1 AND app_id = ? AND status IN ('PENDING','EXPIRED') AND EXISTS
+             (SELECT 1 FROM orders o WHERE o.id=payments.order_id AND o.app_id=payments.app_id AND o.external_reference=?))
          )
          AND EXISTS (
            SELECT 1 FROM payment_events e
@@ -544,12 +559,12 @@ export async function handleTrakteerWebhook(
          )`,
     ).bind(provider.id, event.providerReference, event.providerEventId, eventRowId, event.paidAt, now,
       payment.id, provider.id, event.referenceCode, payment.amount, event.currency, now,
-      eventRowId, provider.id, event.providerEventId, bodyHash, event.authMethod, event.signatureVerified ? 1 : 0),
+      lateCinvoCoin ? 1 : 0, env.CINVO_CALLBACK_APP_ID ?? '', payment.external_reference ?? '', eventRowId, provider.id, event.providerEventId, bodyHash, event.authMethod, event.signatureVerified ? 1 : 0),
     env['bin-pay'].prepare(
       `UPDATE orders SET status = 'PAID', paid_at = ?, updated_at = ?
-       WHERE id = ? AND status IN ('PENDING', 'CANCELLED')
+       WHERE id = ? AND (status IN ('PENDING', 'CANCELLED') OR (? = 1 AND status = 'EXPIRED' AND app_id = ? AND external_reference = ?))
          AND EXISTS (SELECT 1 FROM payments p WHERE p.order_id = orders.id AND p.status = 'PAID' AND p.paid_event_id = ?)`,
-    ).bind(event.paidAt, now, payment.order_id, eventRowId),
+    ).bind(event.paidAt, now, payment.order_id, lateCinvoCoin ? 1 : 0, env.CINVO_CALLBACK_APP_ID ?? '', payment.external_reference ?? '', eventRowId),
     ...(payment.app_webhook_url ? [env['bin-pay'].prepare(
       `INSERT INTO webhook_deliveries
          (id, app_id, payment_id, payment_event_id, target_url, payload_json, status, attempt_count,

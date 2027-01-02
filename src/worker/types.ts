@@ -1,6 +1,8 @@
 export interface Env {
   'bin-pay': D1Database;
   ASSETS: Fetcher;
+  CINVO_CALLBACK_SERVICE?: Fetcher;
+  CINVO_CALLBACK_APP_ID?: string;
   PUBLIC_BASE_URL?: string;
   /** Comma- or newline-separated additional HTTPS origins that serve this Worker. */
   PUBLIC_BASE_URLS?: string;
@@ -76,6 +78,7 @@ export interface WebhookEventPayload {
     currency: string;
     status: string;
     paid_at?: string;
+    paid_at_source?: 'provider_paid_at' | 'provider_created_at' | 'received_at';
     environment?: 'live' | 'sandbox';
     test_mode?: boolean;
   };

@@ -1,3 +1,4 @@
+import { cinvoCallbackTransport } from './outbox';
 import { authenticateAdmin } from './auth';
 import { writeAudit } from './audit';
 import { decryptSecret, hmacHex, randomId } from './crypto';
@@ -152,7 +153,7 @@ export async function verifyApplicationWebhook(
   let diagnostic: string | null = null;
 
   try {
-    const response = await fetch(webhookUrl, {
+    const response = await cinvoCallbackTransport(env, app.id, webhookUrl, {
       method: 'POST',
       redirect: 'manual',
       signal: controller.signal,

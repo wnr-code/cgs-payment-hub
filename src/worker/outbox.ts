@@ -25,6 +25,15 @@ function nextAttemptIso(attempt: number, nowMs = Date.now()): string {
   return new Date(nowMs + computeRetryDelaySeconds(attempt) * 1000).toISOString();
 }
 
+// Route only the exact CINVO receiver through its dedicated binding.
+export function cinvoCallbackTransport(env: Env, appId: string, url: string, init: RequestInit): Promise<Response> {
+  if (env.CINVO_CALLBACK_APP_ID && appId === env.CINVO_CALLBACK_APP_ID &&
+      url === 'https://cinvo.zevo.biz.id/api/zevo-pay/webhook' && env.CINVO_CALLBACK_SERVICE) {
+    return env.CINVO_CALLBACK_SERVICE.fetch(url, init);
+  }
+  return fetch(url, init);
+}
+
 async function processOne(env: Env, deliveryId: string): Promise<void> {
   const now = new Date();
   const nowIso = now.toISOString();
@@ -62,7 +71,7 @@ async function processOne(env: Env, deliveryId: string): Promise<void> {
     const controller = new AbortController();
     const timeout = setTimeout(() => controller.abort(), 8_000);
     try {
-      const response = await fetch(delivery.target_url, {
+      const response = await cinvoCallbackTransport(env, delivery.app_id, delivery.target_url, {
         method: 'POST',
         headers: {
           'content-type': 'application/json',
